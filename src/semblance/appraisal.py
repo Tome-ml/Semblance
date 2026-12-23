@@ -12,13 +12,28 @@ class Appraisal:
     familiarity: float
     remembered_adversity: float
     danger: float
+    outcome_support: float = 0.0
+    expected_consequence: float = 0.0
+
+    def gain(self, *, arousal=False):
+        habituation = self.familiarity
+        if arousal:
+            # Only observed harm can offset habituation to a familiar cue
+            habituation = max(0.0, habituation + min(0.0, self.expected_consequence))
+        return (
+            1
+            + 0.3 * self.danger
+            + 0.2 * self.uncertainty
+            - 0.25 * (habituation - self.remembered_adversity)
+        )
 
 
 def appraise(event, traits, prior, history, body, expectation):
-    count, impact = history
+    count, impact, evidence, feeling = history
     familiarity = count / (1 + count)
-    remembered = impact / (1 + count)
-    control = 0.65 * event.control + 0.35 * traits.agency
+    # Past feelings shape perceived danger but only observed consequences change confidence
+    remembered = (impact + feeling / (1 + count)) / (1 + evidence)
+    control = _unit(0.65 * event.control + 0.35 * traits.agency - 0.2 * (impact / (1 + evidence)))
     # The uniform prior has variance one twelfth
     uncertainty = _unit(
         0.5 * event.uncertainty + 0.3 * prior.uncertainty * 12**0.5 + 0.2 * (1 - familiarity)
@@ -39,4 +54,12 @@ def appraise(event, traits, prior, history, body, expectation):
         event.danger * (1 + 0.4 * (traits.caution - control) + 0.5 * (prior.probability - 0.5))
         + 0.35 * remembered
     )
-    return Appraisal(control, uncertainty, familiarity, remembered, danger)
+    return Appraisal(
+        control,
+        uncertainty,
+        familiarity,
+        remembered,
+        danger,
+        evidence / (1 + evidence),
+        -impact / (1 + evidence),
+    )

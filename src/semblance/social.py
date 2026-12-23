@@ -49,7 +49,8 @@ class SocialMemory:
             _remember(self._relationships, signal.source, relationship, min(64, self.limit or 64))
         self._social_load, self._social_time = load + weight, now
         valence *= 1 - max(0, before.valence if valence > 0 else -before.valence)
-        arousal *= 1 - before.arousal if arousal > 0 else before.arousal
+        if arousal < 0:
+            arousal *= before.arousal
         return Experience(
             now,
             "social " + signal.expression,
@@ -61,4 +62,5 @@ class SocialMemory:
             weight=weight,
             signal=signal,
             external_prior=expectation,
+            other_id=signal.source,
         )

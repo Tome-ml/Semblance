@@ -131,8 +131,8 @@ Preferences Preferences::restore(std::string_view bytes) {
 }
 
 std::string Character::save() const {
-    Writer out{"SC01"};
-    out(identity, learning);
+    Writer out{"SC02"};
+    out(identity, learning, recall_outcomes);
     out.number(limit);
     out.number(count);
     traits_io(out, personality);
@@ -147,12 +147,17 @@ std::string Character::save() const {
     for (auto &s : samples)
         sample_io(out, s);
     out.number(history.size());
-    for (auto &e : history)
+    for (auto &e : history) {
         event_io(out, e);
+        out(e.consequence, e.location, e.other_id);
+    }
     out.number(received.size());
     for (auto &key : received)
         out(key);
-    for (auto list : {&traces, &places, &relationships}) {
+    out.number(traces.size());
+    for (auto &t : traces)
+        out(t.key, t.time, t.amount, t.impact, t.evidence, t.feeling, t.location, t.other_id);
+    for (auto list : {&places, &relationships}) {
         out.number(list->size());
         for (auto &t : *list)
             out(t.key, t.time, t.amount, t.impact);
@@ -168,14 +173,18 @@ std::string Character::save() const {
 }
 
 Character Character::restore(std::string_view bytes) {
-    Reader in(bytes, "SC01");
+    const bool legacy = bytes.starts_with("SC01");
+    Reader in(bytes, legacy ? "SC01" : "SC02");
     std::string id;
     Personality traits;
     bool enabled, has_body, has_pending;
     in(id, enabled);
+    bool outcomes = true;
+    if (!legacy)
+        in(outcomes);
     auto cap = in.number(), count = in.number();
     traits_io(in, traits);
-    Character c(std::move(id), traits, enabled, cap);
+    Character c(std::move(id), traits, enabled, cap, {}, outcomes);
     c.count = count;
     auto &e = c.emotion;
     in(c.time, e.valence, e.arousal, e.fear, e.anger, e.distress, c.social_time, c.social_load,
@@ -209,13 +218,26 @@ Character Character::restore(std::string_view bytes) {
     for (auto n = retained; n; --n) {
         auto &event = c.history.emplace_back();
         event_io(in, event);
+        if (!legacy)
+            in(event.consequence, event.location, event.other_id);
         check(c.time && event.time <= *c.time);
         validate(event);
     }
     for (auto n = in.number(bound); n; --n)
         in(c.received.emplace_back());
-    for (auto list : {&c.traces, &c.places, &c.relationships}) {
-        uint64_t maximum = list == &c.places ? 32 : list == &c.relationships ? 64 : count;
+    for (auto n = in.number(retained); n; --n) {
+        auto &t = c.traces.emplace_back();
+        in(t.key, t.time, t.amount, t.impact);
+        if (legacy) {
+            t.feeling = t.impact; // SC01 only recorded emotional valence.
+            t.impact = 0;
+        } else
+            in(t.evidence, t.feeling, t.location, t.other_id);
+        check(!t.key.empty() && c.time && t.time <= *c.time && std::abs(t.impact) <= t.evidence &&
+              t.evidence <= t.amount && std::abs(t.feeling) <= t.amount);
+    }
+    for (auto list : {&c.places, &c.relationships}) {
+        uint64_t maximum = list == &c.places ? 32 : 64;
         for (auto n = in.number(std::min(bound, maximum)); n; --n) {
             auto &t = list->emplace_back();
             in(t.key, t.time, t.amount, t.impact);

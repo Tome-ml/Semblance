@@ -15,6 +15,212 @@ from semblance import (
 
 
 class Simulation(unittest.TestCase):
+    def test_impulses_pressure_and_recovery(self):
+        actor = Character("a")
+        actor.advance(0)
+        self.assertEqual(actor.observe(Experience(0, "shock", 0, 0.5)).arousal, 0.5)
+        self.assertEqual(actor.observe(Experience(0, "shock", 0, 0.5)).arousal, 0.75)
+        self.assertEqual(actor.observe(Experience(0, "calm", 0, -0.25)).arousal, 0.5)
+        self.assertEqual(actor.emotion_at(60).arousal, 0.25)
+        self.assertAlmostEqual(actor.observe(Experience(60, "shock", 0, 0.2)).arousal, 0.4)
+
+        def simulate(hz, sensitivity):
+            person = Character("a", Personality(arousal_sensitivity=sensitivity))
+            person.advance(0)
+            person.respond(Experience(0, "onset", 0, 0.12))
+            for i in range(1, 30 * hz + 1):
+                person.advance(i / hz, demand=0.6)
+            self.assertEqual(person.experience_count, 1)
+            state = person.emotion_at(30)
+            self.assertAlmostEqual(person.emotion_at(90).arousal, state.arousal / 2)
+            return state
+
+        coarse, fine = simulate(1, 1), simulate(60, 1)
+        for name in vars(coarse):
+            self.assertAlmostEqual(getattr(fine, name), getattr(coarse, name), places=12)
+        self.assertLess(simulate(4, 0.4).arousal, coarse.arousal)
+        self.assertLess(coarse.arousal, simulate(4, 1.6).arousal)
+        self.assertEqual(simulate(4, 0).arousal, 0)
+        intense = Character("a", Personality(arousal_sensitivity=1e308))
+        for _ in range(2):
+            self.assertEqual(intense.observe(Experience(0, "shock", 0, 10)).arousal, 1)
+
+    def test_same_present_different_history(self):
+        def trade(outcomes, *, recall=True, recall_outcomes=True):
+            actor = Character("guard", memory_limit=4, recall_outcomes=recall_outcomes)
+            cue = Experience(30, "trade", 0, 0.12, danger=0.45, location="port", other_id="trader")
+            for i, value in enumerate(outcomes):
+                # Zero immediate effects isolate memory from residual emotion
+                actor.observe(
+                    replace(cue, time_seconds=10 * i, arousal_delta=0, danger=0, consequence=value)
+                )
+            return actor.respond(cue, recall=recall)
+
+        histories = [[v] * 3 for v in (-1, 0, 1)]
+        for control in ({"recall": False}, {"recall_outcomes": False}):
+            decisions = [trade(values, **control) for values in histories]
+            self.assertEqual(decisions, [decisions[0]] * 3)
+
+        harm, neutral, benefit = [trade(values) for values in histories]
+        self.assertEqual(harm, trade(histories[0]))
+        self.assertEqual(harm.appraisal.familiarity, benefit.appraisal.familiarity)
+        self.assertGreater(harm.appraisal.danger, neutral.appraisal.danger)
+        self.assertLess(benefit.appraisal.danger, neutral.appraisal.danger)
+        self.assertGreater(benefit.appraisal.control, neutral.appraisal.control)
+        self.assertLess(neutral.appraisal.uncertainty, trade([]).appraisal.uncertainty)
+        for name in ("avoidance", "hesitation"):
+            self.assertGreater(getattr(harm, name), getattr(neutral, name))
+            self.assertGreater(getattr(neutral, name), getattr(benefit, name))
+        for name in ("initiative", "cooperation"):
+            self.assertLess(getattr(harm, name), getattr(neutral, name))
+            self.assertLess(getattr(neutral, name), getattr(benefit, name))
+
+    def test_pressure_replay_across_update_rates(self):
+        def pressure(hz):
+            actor = Character("guard", memory_limit=4)
+            actor.advance(0)
+            levels = {}
+            for tick in range(1, 180 * hz + 1):
+                t = tick / hz
+                actor.advance(t, demand=0.6 if t <= 60 else 0)
+                if t in (15, 45):
+                    actor.respond(Experience(t, "alert", 0, 0.12))
+                if t in (15, 45, 60, 120, 180):
+                    levels[t] = actor.emotion_at(t).arousal
+            self.assertEqual(actor.experience_count, 2)
+            return levels
+
+        reference = pressure(1)
+        for hz in (4, 60):
+            for t, a in pressure(hz).items():
+                self.assertAlmostEqual(a, reference[t], places=12)
+        self.assertEqual(reference, pressure(1))
+        self.assertAlmostEqual(reference[60] / 4, reference[180])
+
+    def test_threat_anticipation_and_safe_familiarity(self):
+        def encounter(history, *, place="gate", delay=0, recall=True, outcomes=True):
+            actor = Character("scout", recall_outcomes=outcomes)
+            for i, value in enumerate(history):
+                actor.observe(Experience(i, "attack", 0, 0, location="gate", consequence=value))
+            cue = Experience(10 + delay, "attack", -0.06, 0.12, danger=0.5, location=place)
+            return actor.respond(cue, recall=recall)
+
+        fresh = encounter([])
+        harmful = encounter([-0.5])
+        self.assertGreater(harmful.emotion.arousal, fresh.emotion.arousal)
+        self.assertGreater(harmful.avoidance, fresh.avoidance)
+        self.assertGreater(encounter([-1]).emotion.arousal, harmful.emotion.arousal)
+        self.assertGreater(encounter([-0.5] * 3).emotion.arousal, harmful.emotion.arousal)
+        self.assertLess(encounter([0] * 3).emotion.arousal, encounter([0]).emotion.arousal)
+        self.assertLess(encounter([0] * 3).hesitation, fresh.hesitation)
+        self.assertLess(encounter([0]).emotion.arousal, fresh.emotion.arousal)
+        self.assertEqual(encounter([-1], place="harbor"), fresh)
+        self.assertEqual(encounter([-1], recall=False), fresh)
+        self.assertEqual(encounter([-1], outcomes=False), encounter([0], outcomes=False))
+        self.assertEqual(encounter([-1], outcomes=False).emotion, encounter([0]).emotion)
+        self.assertGreater(encounter([-1, 1, 1]).appraisal.expected_consequence, 0)
+        self.assertAlmostEqual(encounter([-1], delay=12000).emotion.arousal, fresh.emotion.arousal)
+
+    def test_harm_offset_only_applies_to_positive_impulses(self):
+        actor = Character("scout")
+        actor.observe(Experience(0, "cue", 0, 0.6, consequence=-1))
+        response = actor.respond(Experience(0, "cue", 0.1, -0.1, consequence=1))
+        a = response.appraisal
+        self.assertEqual(a.expected_consequence, -0.5)
+        self.assertGreater(a.gain(arousal=True), a.gain())
+        self.assertAlmostEqual(response.emotion.arousal, 0.6 - 0.1 * a.gain())
+        self.assertAlmostEqual(response.emotion.valence, 0.1 * a.gain())
+        self.assertEqual(
+            actor.respond(Experience(0, "cue", 0, 0)).appraisal.expected_consequence, 0
+        )
+
+    def test_completed_consequences_are_causal_and_contextual(self):
+        cue = Experience(1, "trade", 0, 0.12, location="port", other_id="A")
+        for learning in (False, True):
+            for consequence in (-1, 0, 1):
+                actor = Character("a", learning=learning)
+                completed = replace(cue, consequence=consequence)
+                first = actor.respond(completed)
+                self.assertEqual(first, Character("fresh").respond(cue))
+                self.assertEqual(actor.expectation("trade").observations, 0)
+                for change in (dict(location="pass"), dict(other_id="B"), dict(label="aid")):
+                    seen = actor.respond(replace(cue, **change)).appraisal
+                    self.assertEqual(seen, first.appraisal)
+                again = actor.respond(cue)
+                self.assertEqual(again.appraisal.remembered_adversity, -consequence / 2)
+                self.assertEqual(again.appraisal.outcome_support, 0.5)
+                self.assertEqual(actor.replay(actor.memory, decisions=True)[-1], again)
+        for bad in (True, "hit", float("nan"), 1.1, -1.1):
+            self.assertRaises(ValueError, replace, cue, consequence=bad)
+        self.assertRaises(ValueError, replace, cue, location=None)
+        self.assertRaises(ValueError, replace, cue, other_id=2)
+        self.assertRaises(ValueError, replace, cue, consequence=-1, adverse_outcome=True)
+
+    def test_feelings_are_not_evidence_of_an_outcome(self):
+        actor = Character("a")
+        cue = Experience(0, "crossing", -0.6, 0)
+        actor.observe(cue)
+        seen = actor.respond(replace(cue, valence_delta=0)).appraisal
+        self.assertGreater(seen.remembered_adversity, 0)
+        self.assertEqual(seen.outcome_support, 0)
+        self.assertEqual(seen.expected_consequence, 0)
+        self.assertEqual(seen.gain(arousal=True), seen.gain())
+        self.assertEqual(seen.control, 0.5)
+        # A frightening but explicitly harmless experience is one neutral outcome
+        actor = Character("a")
+        actor.observe(replace(cue, consequence=0))
+        again = actor.respond(cue).appraisal
+        self.assertEqual(again.remembered_adversity, 0)
+        self.assertEqual(again.outcome_support, 0.5)
+
+    def test_binary_learning_has_one_evidence_channel(self):
+        for adverse in (False, True):
+            event = Experience(1, "cue", -0.5, 0.1, adverse)
+            probe = Experience(2, "cue", 0, 0.1, danger=0.4)
+            learner = Character("a", learning=True)
+            self.assertEqual(learner.respond(event), Character("a").respond(event))
+            self.assertEqual(learner.expectation("cue").observations, 1)
+            self.assertEqual(learner.respond(probe).appraisal.outcome_support, 0)
+            actor = Character("a")
+            actor.observe(event)
+            memory = actor.respond(probe).appraisal
+            self.assertGreater(memory.outcome_support, 0)
+            self.assertEqual(memory.remembered_adversity, memory.outcome_support * adverse)
+
+    def test_reversal_recency_and_salience(self):
+        cue = Experience(0, "trade", 0, 0, danger=0.4)
+
+        def recall(values, delay=0, weight=1):
+            actor = Character("a")
+            for i, value in enumerate(values):
+                actor.observe(replace(cue, time_seconds=i, consequence=value, weight=weight))
+            return actor.respond(replace(cue, time_seconds=len(values) + delay)).appraisal
+
+        harm = recall([-1])
+        self.assertGreater(recall([-1, -1]).danger, harm.danger)
+        self.assertLess(recall([0, 0]).uncertainty, recall([0]).uncertainty)
+        self.assertEqual(recall([None]).outcome_support, 0)
+        self.assertGreater(recall([0]).outcome_support, 0)
+        self.assertAlmostEqual(recall([-1, None]).danger, recall([-1], delay=1).danger)
+        self.assertLess(recall([-1], 120).danger, harm.danger)
+        self.assertLess(recall([-1], weight=0.25).danger, harm.danger)
+        self.assertAlmostEqual(recall([-1], 12000).danger, cue.danger)
+        self.assertGreater(recall([-1, -1, 1]).danger, cue.danger)
+        self.assertLess(recall([-1, -1, 1, 1]).danger, cue.danger)
+        self.assertLess(recall([-1, -1, 1, 1, 1]).danger, recall([-1, -1, 1, 1]).danger)
+
+    def test_long_running_bounded_replay(self):
+        actor = Character("a", memory_limit=3)
+        for i in range(20000):
+            actor.advance(i, demand=(i % 7) / 6)
+            event = Experience(i, "cue", 0, 0.12, consequence=(-1) ** i, location=str(i % 5))
+            decision = actor.respond(event)
+            self.assertEqual(decision.appraisal.familiarity, 0)
+            self.assertTrue(0 <= decision.emotion.arousal < 1)
+        self.assertEqual(actor.experience_count, 20000)
+        self.assertEqual(len(actor.memory), 3)
+        self.assertAlmostEqual(actor.emotion_at(30000).arousal, 0)
+
     def test_external_prior_precedence(self):
         cue = Experience(10, "cue", -0.1, 0.2, danger=0.5, external_prior=Expectation(9, 10))
         plain = replace(cue, external_prior=None)
@@ -98,6 +304,20 @@ class Simulation(unittest.TestCase):
         prior = agent.learn("alarm", True, witnessed=True)
         decision = agent.receive(SocialSignal(1, "e", "b", "a", "alarm", 0.8), expectation=prior)
         self.assertEqual(agent.replay(agent.memory, decisions=True), [decision])
+
+    def test_social_alarm_uses_capacity_once_and_remembers_the_source(self):
+        actor = Character("a")
+        actor.observe(Experience(0, "start", 0, 0.5))
+        alarm = SocialSignal(0, "first", "b", "a", "alarm", 1)
+        first = actor.receive(alarm)
+        a = first.appraisal
+        expected = 0.5 + 0.5 * 0.2 * 0.5 * (1 + 0.3 * a.danger + 0.2 * a.uncertainty)
+        self.assertAlmostEqual(first.emotion.arousal, expected)
+        other = actor.receive(replace(alarm, event_id="second", source="c", time_seconds=10))
+        familiar = actor.receive(replace(alarm, event_id="third", time_seconds=20))
+        self.assertEqual(other.appraisal.familiarity, 0)
+        self.assertGreater(familiar.appraisal.familiarity, 0)
+        self.assertEqual(familiar.appraisal.outcome_support, 0)
 
     def test_physiological_time(self):
         for profile in (Profile(), Profile(recovery=90)):

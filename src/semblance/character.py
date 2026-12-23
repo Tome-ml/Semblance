@@ -22,11 +22,13 @@ class Character:
         learning: bool = False,
         memory_limit: int | None = None,
         physiology: Profile | None = None,
+        recall_outcomes: bool = True,
     ):
         self.physiology = Physiology(physiology) if physiology is not None else None
         self.character_id = character_id
         self.personality = personality
         self.learning = learning
+        self.recall_outcomes = recall_outcomes
         self._expectations: dict[tuple[str, bool], Expectation] = {}
         self._history = Memory(memory_limit)
         self._social = SocialMemory(memory_limit)
@@ -146,11 +148,12 @@ class Character:
         self.advance_physiology(event.time_seconds)
         appraisal = None
         if decide:
+            history = trace if self.recall_outcomes else (trace[0], 0.0, 0.0, 0.0)
             appraisal = appraise(
                 event,
                 self.personality,
                 prior,
-                trace if recall else (0.0, 0.0),
+                history if recall else (0.0, 0.0, 0.0, 0.0),
                 self.physiology,
                 self.expectation,
             )
@@ -160,7 +163,7 @@ class Character:
         if self.learning and event.adverse_outcome is not None:
             self.learn(event.label, event.adverse_outcome)
         emotion = self._state.respond(event, before, appraisal, prior if self.learning else None)
-        self._history.record(event, trace)
+        self._history.record(event, trace, learning=self.learning)
         return self.tendencies(appraisal, emotion) if decide else emotion
 
     def replay(
@@ -177,6 +180,7 @@ class Character:
             memory_limit=self._history.events.maxlen,
             physiology=self.physiology.profile if self.physiology else None,
             learning=self.learning if learning is None else learning,
+            recall_outcomes=self.recall_outcomes,
         )
         results = []
         for event in observations:

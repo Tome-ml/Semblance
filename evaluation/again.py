@@ -1,41 +1,33 @@
+"""Align AGAIN gameplay and annotations, fit baselines and score arousal forecasts."""
+
 import csv
+import gc
 import json
 import math
+import time
+import tracemalloc
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import replace
-from itertools import groupby, pairwise
+from itertools import accumulate, groupby, pairwise
 from operator import itemgetter
 from pathlib import Path
+from random import Random
 from statistics import fmean, median
 
-from semblance import Character, Emotion, Experience
+from semblance import Character
 from semblance.emotion import EmotionalState
 
-GAMES = {
-    "TinyCars": "tiny",
-    "Solid": "solid",
-    "ApexSpeed": "apex",
-    "Heist!": "fps",
-    "Shootout": "gallery",
-    "TopDown": "topdown",
-    "Run'N'Gun": "gun",
-    "Pirates!": "platform",
-    "Endless": "endless",
-}
-GENRES = {
-    game: genre
-    for genre, games in {
-        "racing": ("tiny", "solid", "apex"),
-        "shooter": ("fps", "gallery", "topdown"),
-        "platform": ("gun", "platform", "endless"),
-    }.items()
-    for game in games
-}
-TITLES = {"platform": "Platformer", "shooter": "Shooter", "racing": "Racing"}
+if __package__:
+    from . import controls, events
+    from .controls import signs as directions
+else:
+    import controls
+    import events
+    from controls import signs as directions
 
 
-def records(path, fields, counts, channels=None):
+def records(path, fields, counts, channels=None, signals=None):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.reader(stream)
         header = next(reader, [])
@@ -43,13 +35,17 @@ def records(path, fields, counts, channels=None):
         if "[control]video_name" in header:
             control.append("[control]video_name")
         channels = channels or {}
-        required = set(control + fields).union(*channels.values())
+        signals = signals or {}
+        required = set(control + fields).union(*channels.values(), *signals.values())
         columns = Counter(header)
         if any(columns[k] != 1 for k in required):
             raise ValueError(f"Missing or ambiguous columns in {path.name}")
         index = {name: i for i, name in enumerate(header)}
         select = itemgetter(*(index[k] for k in control + fields))
-        events = {genre: itemgetter(*(index[k] for k in keys)) for genre, keys in channels.items()}
+        flags_by_genre = {
+            genre: itemgetter(*(index[k] for k in keys)) for genre, keys in channels.items()
+        }
+        extra = {genre: [index[k] for k in names] for genre, names in signals.items()}
         previous = None
         row_count, duplicates = path.stem + "_rows", path.stem + "_duplicates"
         for row in reader:
@@ -61,16 +57,21 @@ def records(path, fields, counts, channels=None):
                 continue
             previous = row
             person, name, session, genre, *values = select(row)
-            game = GAMES.get(name)
-            if not person or not session or not game or genre != TITLES[GENRES[game]]:
+            game = events.GAMES.get(name)
+            if not person or not session or not game or genre != events.TITLES[events.GENRES[game]]:
                 raise ValueError("Invalid AGAIN identity or genre")
             if len(control) == 5 and values.pop(0) != f"{person}_{game}_{session}.webm":
                 raise ValueError("Video identity does not match log")
-            if events:
-                flags = tuple(map(float, events[genre](row)))
+            if flags_by_genre:
+                flags = tuple(map(float, flags_by_genre[genre](row)))
                 if not all(0 <= x < math.inf for x in flags):
                     raise ValueError("Invalid event channel")
                 values.append(any(flags))
+            if extra:
+                sample = tuple(float(row[i]) for i in extra[genre])
+                if not all(0 <= x < math.inf for x in sample):
+                    raise ValueError("Invalid gameplay signal")
+                values.append(sample)
             yield (person, game, session), values
 
 
@@ -109,10 +110,9 @@ def align(samples, trace, counts):
         last = window
         x = fmean(s[1] for s in log)
         visible = any(s[2] for s in log)
-        activity = fmean(s[3] for s in log)
         # The protocol assumes annotations lag gameplay by one second
         target = trace[bisect_right(times, (t + 1) * 1000) - 1][1]
-        blocks[-1].append((t, x, visible, target, activity))
+        blocks[-1].append((t, x, visible, target, tuple(s[4] for s in log)))
     kept = [b for b in blocks if len(b) >= 3]
     short = sum(n for n, b in zip(block_sizes, blocks, strict=True) if len(b) < 3)
     total = sum(block_sizes)
@@ -135,7 +135,7 @@ def check_clean(root, gameplay, counts, test_ids):
         if not math.isfinite(t) or not math.isfinite(epoch) or key not in gameplay:
             raise ValueError("Invalid cleaned time or unknown gameplay session")
         if key != previous:
-            by_epoch = {s[4]: s for s in gameplay[key]}
+            by_epoch = {s[3]: s for s in gameplay[key]}
             if len(by_epoch) != len(gameplay[key]) or key in clean:
                 raise ValueError("Ambiguous gameplay epoch or interleaved clean sessions")
             epochs = set()
@@ -174,7 +174,7 @@ def spread(values):
 def load(root, partition, smoke=False):
     raw = root / "raw_data"
     channels = json.loads(Path(__file__).with_name("protocol.json").read_text(encoding="utf8"))[
-        "again_amendment"
+        "again"
     ]["positive_channels"]
     counts = Counter()
     gameplay, annotations = defaultdict(list), defaultdict(list)
@@ -183,16 +183,15 @@ def load(root, partition, smoke=False):
         "[control]time_stamp",
         "[control]epoch",
         "visible_bot_count",
-        "[string]key_press_count",
     ]
-    for key, (t, epoch, bots, presses, active) in records(
-        raw / "raw_data.csv", fields, counts, channels
+    for key, (t, epoch, bots, active, sample) in records(
+        raw / "raw_data.csv", fields, counts, channels, events.SIGNALS
     ):
-        stamp, clock, bots, presses = map(float, (t, epoch, bots, presses))
-        if not all(0 <= v < math.inf for v in (stamp, clock, bots, presses)):
+        stamp, clock, bots = map(float, (t, epoch, bots))
+        if not all(0 <= v < math.inf for v in (stamp, clock, bots)):
             raise ValueError("Invalid game measurement")
         seconds = round(stamp - offsets.setdefault(key, stamp), 5)
-        gameplay[key].append((seconds, active, bots > 0, presses > 0, clock))
+        gameplay[key].append((seconds, active, bots > 0, clock, sample))
     fields = ["[control]time_stamp", "arousal_value", "[control]epoch", "validity"]
     restarts = set()
     for key, (t, y, epoch, valid) in records(raw / "raw_annotation.csv", fields, counts):
@@ -252,61 +251,13 @@ def load(root, partition, smoke=False):
         bins_per_person=spread(list(bins.values())),
         eligible_people=len(bins),
         games=dict(Counter(k[1] for k in sessions)),
-        genres=dict(Counter(GENRES[k[1]] for k in sessions)),
+        genres=dict(Counter(events.GENRES[k[1]] for k in sessions)),
     )
-    return sessions, inventory, partition("again", bins, smoke)
-
-
-def forecasts(block, slope=1.0, *, rise=False, headroom=False, isolate=False):
-    def impulse(character, event):
-        if not headroom:
-            return event
-        room = 1 - character.emotion_at(event.time_seconds).arousal
-        return replace(event, arousal_delta=event.arousal_delta * room)
-
-    # Two slots preserve recall for both visibility states
-    simple, appraisal, memory, pooled = (Character("participant", memory_limit=2) for _ in range(4))
-    probe = EmotionalState(memory.personality)
-    neutral = Emotion()
-    previous = smooth = activity = None
-    seen = set()
-    cumulative = last = 0.0
-    for t, x, visible, target, *_ in block:
-        delta = (max(0.0, x - last) if rise else x) * slope
-        last = x
-        event = Experience(t, str(visible), 0.0, delta)
-        isolated = 0.0
-
-        # Steady cues still count toward familiarity
-        if x:
-            simple.observe(impulse(simple, event))
-            appraisal.respond(impulse(appraisal, event), recall=False)
-            cue = impulse(memory, event)
-            decision = memory.respond(cue)
-            pooled.respond(impulse(pooled, Experience(t, "all", 0.0, delta)))
-            if isolate:
-                isolated = probe.respond(cue, neutral, decision.appraisal, None).arousal
-        cumulative += x
-        activity = x if activity is None else (x + activity) / 2
-        scores = dict(
-            A=probe.respond(event, neutral, None, None).arousal,
-            B=simple.emotion_at(t).arousal,
-            C=appraisal.emotion_at(t).arousal,
-            D=memory.emotion_at(t).arousal,
-            pooled=pooled.emotion_at(t).arousal,
-            event_ewma=activity,
-            elapsed=t,
-            cumulative=cumulative,
-            previous=previous,
-            rating_ewma=smooth,
-        )
-        if isolate:
-            scores["isolated"] = isolated
-        yield scores, bool(x and visible in seen), target
-        if x:
-            seen.add(visible)
-        previous = target
-        smooth = target if smooth is None else (target + smooth) / 2
+    split = partition("again", bins, smoke)
+    if smoke:
+        selected = set(split["train"] + split["test"])
+        sessions = {k: v for k, v in sessions.items() if k[0] in selected}
+    return sessions, inventory, split
 
 
 def ranks(values):
@@ -322,59 +273,9 @@ def ranks(values):
     return result
 
 
-def directions(values):
-    return [(b > a) - (b < a) for a, b in pairwise(values)]
-
-
 def correlation(a, b):
     denom = math.sqrt(sum(v * v for v in a) * sum(v * v for v in b))
     return sum(i * j for i, j in zip(a, b)) / denom if denom else 0.0
-
-
-def score(block, predictions, coverage, mapping=None):
-    scores, repeated, y = zip(*predictions)
-    changes = directions(y)
-    ties = changes.count(0)
-    metrics = dict(target_ties=ties / len(changes), flat_target=float(ties == len(changes)))
-    targets = ranks(y), ranks(y[1:])
-    reduced = [False] + [b[1] < a[1] for a, b in pairwise(block)]
-    coverage.update(
-        blocks=1,
-        bins=len(y),
-        changes=len(changes),
-        target_ties=ties,
-        flat_target_blocks=int(metrics["flat_target"]),
-        repeated=sum(repeated),
-        reduced=sum(reduced),
-        privileged_changes=len(y) - 2,
-    )
-    trends = {}
-    for name in scores[0]:
-        x = [row[name] for row in scores]
-        start = int(x[0] is None)
-        metrics[name] = correlation(ranks(x[start:]), targets[start])
-        if name in ("A", "B", "C", "D", "pooled"):
-            coverage[name + "_ceiling"] += x.count(1.0)
-            coverage[name + "_floor"] += x.count(0.0)
-            coverage[name + "_flat_blocks"] += int(min(x) == max(x))
-        trends[name] = directions(x[start:])
-        matches = [dx == dy for dx, dy in zip(trends[name], changes[start:], strict=True)]
-        metrics[name + "_direction"] = fmean(matches)
-        for group, mask in (("repeated", repeated), ("reduced", reduced)):
-            selected = [m for m, keep in zip(matches, mask[start + 1 :]) if keep]
-            if selected:
-                metrics[name + "_" + group] = fmean(selected)
-    for a, b in (("B", "A"), ("C", "B"), ("D", "C"), ("D", "pooled")):
-        coverage[f"{a}-{b}_direction_disagreements"] += sum(
-            i != j for i, j in zip(trends[a], trends[b], strict=True)
-        )
-    if any(repeated):
-        metrics["D_minus_C_repeated"] = metrics["D"] - metrics["C"]
-    if len({r[2] for r in block if r[1]}) == 2:
-        metrics["D_minus_pooled_both"] = metrics["D"] - metrics["pooled"]
-    if mapping:
-        metrics.update(sign_errors(block, changes, trends["D"], mapping))
-    return metrics
 
 
 def average(records):
@@ -385,72 +286,6 @@ def average(records):
     return {k: fmean(v) for k, v in values.items()}
 
 
-def fit(sessions):
-    import numpy as np
-
-    # Each participant carries equal weight regardless of session length
-    design = defaultdict(list)
-    for (person, _, _), blocks in sessions.items():
-        for block in blocks:
-            lag = None
-            changes = directions(row[3] for row in block)
-            for row, change in zip(block[1:], changes, strict=True):
-                design[person].append((row[1], int(row[2]), change, lag))
-                lag = change
-    if not design:
-        return None
-    data = []
-    for rows in design.values():
-        lag_count = sum(row[-1] is not None for row in rows)
-        data.extend((*r, 1 / len(rows), 1 / lag_count) for r in rows)
-    x, bot, y, lag, w, lag_w = np.array(data, float).T
-    if not x.any():
-        return None
-    slope = (w * x @ y) / (w * x @ x)
-    current = np.column_stack([np.ones(len(x)), x, bot])
-    use = np.isfinite(lag)
-    ar = np.column_stack([np.ones(use.sum()), lag[use]])
-
-    def solve(features, target, weights):
-        root = np.sqrt(weights)
-        return np.linalg.lstsq(features * root[:, None], target * root, rcond=None)[0].tolist()
-
-    return dict(slope=float(slope), context=solve(current, y, w), ar=solve(ar, y[use], lag_w[use]))
-
-
-def sign_errors(block, changes, predicted, mapping):
-    b, event, bot = mapping["context"]
-    intercept, coef = mapping["ar"]
-    errors = []
-    for i, (lag, target) in enumerate(pairwise(changes), 2):
-        context = b + event * block[i][1] + bot * block[i][2]
-        ar = intercept + coef * lag
-        errors.append(
-            dict(
-                context_mae=abs(target - context),
-                ar_mae=abs(target - ar),
-                constant_mae=abs(target),
-                D_direction_mae=abs(target - predicted[i - 1]),
-            )
-        )
-    return average(errors)
-
-
-def evaluate(sessions, trace=None, mapping=None):
-    results, coverage = {}, Counter()
-    slope = mapping["slope"] if mapping else 1.0
-    for key, blocks in sessions.items():
-        reports = []
-        for block in blocks:
-            predictions = list(forecasts(block, slope))
-            report = score(block, predictions, coverage, mapping)
-            if trace:
-                trace(key, block, predictions, report)
-            reports.append(report)
-        results[key] = average(reports)
-    return results, coverage
-
-
 def people(results):
     by_person = defaultdict(list)
     for key, report in results.items():
@@ -458,275 +293,494 @@ def people(results):
     return {p: average(rows) for p, rows in by_person.items()}
 
 
-def differences(fixed, contrast):
-    output = {}
-    for name, first, second in (
-        ("B-A", "B", "A"),
-        ("C-B", "C", "B"),
-        ("D-C", "D_minus_C_repeated", None),
-        ("D-pooled", "D_minus_pooled_both", None),
-        ("D-ewma", "D", "event_ewma"),
-        ("D-time", "D", "elapsed"),
-        ("D-cumulative", "D", "cumulative"),
-    ):
-        output[name] = contrast(
-            [p[first] - (p[second] if second else 0.0) for p in fixed.values() if first in p],
-            primary=name in ("B-A", "C-B", "D-C"),
+STATES = (
+    "demand",
+    "onset",
+    "onset_no_recall",
+    "onset_familiarity",
+    "no_recall",
+    "familiarity",
+    "outcomes",
+    "uniform",
+    "shuffled",
+)
+COMBINED = {
+    "time_activity": None,
+    "telemetry": None,
+    "combined_onset_no_recall": "onset_no_recall",
+    "combined_onset_familiarity": "onset_familiarity",
+    "combined_no_recall": "no_recall",
+    "combined_familiarity": "familiarity",
+    "combined_outcomes": "outcomes",
+    "combined_uniform": "uniform",
+    "combined_shuffled": "shuffled",
+}
+PRIMARY = {
+    "outcomes-familiarity",
+    "combined_outcomes-combined_familiarity",
+    "combined_outcomes-time_activity",
+}
+MATCHED = (
+    "onset_familiarity-onset_no_recall",
+    "familiarity-no_recall",
+    "outcomes-no_recall",
+    "outcomes-familiarity",
+    "outcomes-uniform",
+    "outcomes-shuffled",
+)
+COMPARISONS = (
+    *MATCHED,
+    "combined_outcomes-combined_uniform",
+    "combined_outcomes-combined_shuffled",
+    "combined_outcomes-telemetry",
+    "combined_no_recall-telemetry",
+    "telemetry-time_activity",
+    "no_recall-onset_no_recall",
+    "familiarity-onset_familiarity",
+    "no_recall-demand",
+    "outcomes-demand",
+    "outcomes-time",
+    "outcomes-activity",
+    "combined_no_recall-time_activity",
+    "combined_familiarity-time_activity",
+    "combined_outcomes-time_activity",
+    "combined_familiarity-combined_no_recall",
+    "combined_outcomes-combined_no_recall",
+    "combined_outcomes-combined_familiarity",
+    "combined_no_recall-combined_onset_no_recall",
+    "combined_familiarity-combined_onset_familiarity",
+)
+TOL = 1e-12
+
+
+class UniformDamping(EmotionalState):
+    """Keep danger and control intact while disabling only the offset to habituation."""
+
+    def respond(self, experience, before, appraisal, prior):
+        return super().respond(
+            experience, before, replace(appraisal, expected_consequence=0.0), prior
         )
-    return output
 
 
-def coverage(sessions):
-    counts = Counter(people=len({k[0] for k in sessions}), sessions=len(sessions))
-    intensities = []
-    for blocks in sessions.values():
-        repeated = both = False
-        for block in blocks:
-            active = [r[2] for r in block if r[1]]
-            distinct = len(set(active))
-            repeated |= len(active) > distinct
-            both |= distinct == 2
-            counts["visible_active"] += sum(active)
-            counts["active"] += len(active)
-            counts["visible"] += sum(r[2] for r in block)
-            intensities.extend(r[1] for r in block)
-        counts["sessions_repeated"] += repeated
-        counts["sessions_both"] += both
-    return dict(
-        counts,
-        bins=len(intensities),
-        event_fraction=spread(intensities),
-        mean_event_fraction=fmean(intensities),
-        full_event_bins=intensities.count(1.0),
+def simulate(name, inputs, *, diagnostics=True):
+    recall = name in ("onset_familiarity", "familiarity", "outcomes", "uniform", "shuffled")
+    actor = Character(
+        "participant",
+        memory_limit=len(events.LABELS),
+        recall_outcomes=name not in ("familiarity", "onset_familiarity"),
     )
+    if name == "uniform":
+        actor._state = UniformDamping(actor.personality)
+    if name == "shuffled":
+        rng = Random(inputs[0].seed)
+        past = []
+    actor.advance(inputs[0].t - 3)
+    levels, appraisals = [], {}
+    for w in inputs:
+        actor.advance(w.t, demand=w.activity)
+        cue = w.onset if name in ("onset", "onset_no_recall", "onset_familiarity") else w.rich
+        if cue and name != "demand":
+            if name == "onset":
+                actor.observe(cue)
+            else:
+                if name == "shuffled":
+                    actor._history = controls.shuffled_history(past, rng)
+                decision = actor.respond(cue, recall=recall)
+                if name == "shuffled":
+                    past.append(cue)
+                if diagnostics:
+                    appraisals[w.t] = decision.appraisal
+        levels.append(actor.emotion_at(w.t).arousal)
+    return levels, appraisals
 
 
-def transfer(train, test, original, contrast):
-    mapping = fit(train)
-    if mapping is None:
-        return {"status": "UNTESTED", "reason": "No training events"}
-    remapped, counts = evaluate(test, mapping=mapping)
-    scores = people(remapped)
-    summary = average(scores.values())
-    return dict(
-        slope=mapping["slope"],
-        D=summary["D"],
-        event_ewma=summary["event_ewma"],
-        D_ceiling=counts["D_ceiling"],
-        D_floor=counts["D_floor"],
-        D_gain=contrast([p["D"] - original[k]["D"] for k, p in scores.items()]),
-        sign_regressions={k: mapping[k] for k in ("context", "ar")},
-        sign_mae={k: v for k, v in summary.items() if k.endswith("_mae")},
-        ranks={m: summary[m] for m in ("A", "B", "C", "pooled")},
-    )
-
-
-def run(sessions, trace, contrast):
-    train, test = sessions["train"], sessions["test"]
-    results, counts = evaluate(test, trace)
-    fixed = people(results)
-    output = dict(
-        partition={arm: coverage(rows) for arm, rows in sessions.items()},
-        test_counts=counts,
-        fixed=average(fixed.values()),
-        rank_differences=differences(fixed, contrast),
-        participant_D=spread([p["D"] for p in fixed.values()]),
-        domains={},
-        exploratory={},
-    )
-    keys = {
-        k: [[(t, activity, bot, y) for t, x, bot, y, activity in b] for b in blocks]
-        for arm in sessions.values()
-        for k, blocks in arm.items()
+def telemetry(inputs):
+    """Linear control with the same current event information and running totals."""
+    cues = [w.rich for w in inputs]
+    harm = [e.danger if e else 0.0 for e in cues]
+    net = [(e.consequence or 0.0) if e else 0.0 for e in cues]
+    return {
+        "pressure": [w.activity for w in inputs],
+        "harm": harm,
+        "net": net,
+        "known": [int(e is not None and e.consequence is not None) for e in cues],
+        "total_harm": list(accumulate(harm)),
+        "total_net": list(accumulate(net)),
+        **{
+            "cue/" + label: [int(e is not None and e.label == label) for e in cues]
+            for label in events.LABELS
+        },
     }
-    key_results, _ = evaluate({k: keys[k] for k in test})
-    for level, group in (("all", lambda g: "all"), ("game", str), ("genre", GENRES.get)):
-        for label in sorted({group(k[1]) for k in test}):
-            development = {k: v for k, v in train.items() if level == "all" or group(k[1]) != label}
-            held = {k: v for k, v in test.items() if group(k[1]) == label}
-            original = people({k: results[k] for k in held})
-            domain = f"{level}/{label}"
-            if level != "all":
-                scores = average(original.values())
-                output["domains"][domain] = dict(
-                    people=len(original),
-                    sessions=len(held),
-                    both_people=sum("D_minus_pooled_both" in v for v in original.values()),
-                    both_sessions=sum("D_minus_pooled_both" in results[k] for k in held),
-                    ranks={
-                        m: scores[m]
-                        for m in (
-                            "A",
-                            "B",
-                            "C",
-                            "D",
-                            "pooled",
-                            "event_ewma",
-                            "elapsed",
-                            "cumulative",
-                        )
-                    },
-                    repeated=scores.get("D_minus_C_repeated"),
-                    both=scores.get("D_minus_pooled_both"),
+
+
+def predict(inputs, coefficients=None):
+    paths = {
+        "time": [w.t for w in inputs],
+        "activity": list(accumulate(w.activity for w in inputs)),
+    }
+    appraisals = {}
+    for name in STATES:
+        paths[name], appraisals[name] = simulate(name, inputs)
+    for name, beta in (coefficients or {}).items():
+        features = paths | telemetry(inputs) if name == "telemetry" else paths
+        paths[name] = combine(features, beta)
+    return paths, appraisals
+
+
+def combine(paths, beta):
+    rows = zip(*(paths[name] for name in beta), strict=True)
+    return [math.sumprod(beta.values(), row) for row in rows]
+
+
+def fit(train):
+    """Within-block regression. No test blocks or test normalization."""
+    import numpy as np
+
+    sessions = Counter(key[0] for key in train)
+    signals = list(telemetry([]))
+    features = ["time", "activity", *filter(None, COMBINED.values()), *signals]
+    design = []
+    for (person, _, _), blocks in train.items():
+        for inputs, target in blocks:
+            paths, _ = predict(inputs)
+            paths.update(telemetry(inputs))
+            n = len(inputs)
+            y = np.array(ranks(target)) / n
+            matrix = np.column_stack([*(paths[k] for k in features), y])
+            weight = 1 / math.sqrt(sessions[person] * len(blocks) * n)
+            design.append((matrix - matrix.mean(axis=0)) * weight)
+    data = np.vstack(design)
+    coefficients = {}
+    for name, state in COMBINED.items():
+        keys = ["time", "activity"]
+        if name == "telemetry":
+            keys.extend(signals)
+        elif state:
+            keys.append(state)
+        x = data[:, [features.index(k) for k in keys]]
+        beta, _, rank, _ = np.linalg.lstsq(x, data[:, -1], rcond=None)
+        if rank != len(keys) and name != "telemetry":
+            raise ValueError(f"Unidentifiable combination {name}")
+        coefficients[name] = dict(zip(keys, beta.tolist(), strict=True))
+    return coefficients
+
+
+def partition(sessions, split):
+    arms = {name: {} for name in split}
+    counts = {name: Counter() for name in arms}
+    membership = {p: arm for arm, ids in split.items() for p in ids}
+    if len(membership) != sum(map(len, split.values())):
+        raise ValueError("Overlapping participants")
+    if membership.keys() != {key[0] for key in sessions}:
+        raise ValueError("Participant and session rosters differ")
+    for key, blocks in sessions.items():
+        arm = membership[key[0]]
+        rows = arms[arm][key] = []
+        for i, block in enumerate(blocks):
+            seed = Random(f"41703/{key}/{i}").getrandbits(64)
+            inputs, flags = events.prepare(
+                key[1], ((r[0], r[1], r[2], r[4]) for r in block), seed=seed
+            )
+            counts[arm].update(flags)
+            rows.append((inputs, [r[3] for r in block]))
+    return arms, counts
+
+
+def diagnostics(inputs, paths, appraisals, state_counts, changes):
+    quiet = [i for i, w in enumerate(inputs) if i and not w.activity and w.rich is None]
+    for name in STATES:
+        x = paths[name]
+        drops = [x[i - 1] - x[i] for i in quiet]
+        state_counts[name].update(
+            bins=len(x),
+            ceiling=x.count(1.0),
+            near=sum(a >= 0.95 for a in x),
+            quiet=len(quiet),
+            declining=sum(d > TOL for d in drops),
+            total_drop=sum(drops),
+        )
+    for pair in MATCHED:
+        new, old = pair.split("-")
+        x, y = paths[new], paths[old]
+        delta = [a - b for a, b in zip(x, y, strict=True)]
+        a, b = appraisals[new], appraisals[old]
+        if a.keys() != b.keys():
+            raise ValueError("Mismatched event times")
+        shifts = [
+            max(
+                abs(getattr(a[t], k) - getattr(b[t], k))
+                for k in ("control", "danger", "uncertainty")
+            )
+            for t in a
+        ]
+        changes[pair].update(
+            windows=len(x),
+            changed=sum(abs(v) > TOL for v in delta),
+            higher=sum(v > TOL for v in delta),
+            lower=sum(v < -TOL for v in delta),
+            absolute=sum(map(abs, delta)),
+            signed=sum(delta),
+            transitions=len(x) - 1,
+            direction_flips=sum(i != j for i, j in zip(directions(x), directions(y), strict=True)),
+            decisions=len(shifts),
+            appraisal_changed=sum(v > TOL for v in shifts),
+            appraisal_absolute=sum(shifts),
+        )
+
+
+def rates(states, changes):
+    for c in states.values():
+        c["saturation"] = c["ceiling"] / c["bins"]
+        c["near_saturation"] = c["near"] / c["bins"]
+        c["quiet_drop"] = c["total_drop"] / c["quiet"] if c["quiet"] else None
+        c["quiet_decline_rate"] = c["declining"] / c["quiet"] if c["quiet"] else None
+    for c in changes.values():
+        c["changed_fraction"] = c["changed"] / c["windows"]
+        c["mean_abs"] = c["absolute"] / c["windows"]
+        c["mean_signed"] = c["signed"] / c["windows"]
+        c["mean_abs_if_changed"] = c["absolute"] / c["changed"] if c["changed"] else None
+        c["mean_appraisal_shift"] = (
+            c["appraisal_absolute"] / c["decisions"] if c["decisions"] else None
+        )
+
+
+def calibrate(train, coefficients):
+    changes = {}
+    for (person, _, _), blocks in train.items():
+        for inputs, target in blocks:
+            paths, _ = predict(inputs, coefficients)
+            controls.collect(changes, person, paths, target)
+    return controls.calibrate(changes)
+
+
+def score(paths, target, thresholds=None):
+    target_ranks, signs = ranks(target), directions(target)
+    scores = {"tie_direction": signs.count(0) / len(signs)}
+    for name, path in paths.items():
+        scores[name] = correlation(ranks(path), target_ranks)
+        scores[name + "_direction"] = fmean(
+            i == j for i, j in zip(directions(path), signs, strict=True)
+        )
+        if thresholds is not None:
+            scores[name + "_calibrated"] = fmean(
+                i == j for i, j in zip(directions(path, thresholds[name]), signs, strict=True)
+            )
+    return scores
+
+
+def encounters(inputs, paths, appraisals, target, counts, groups, key):
+    """Score only actual encounters. Keep each direction relative to the adjacent window."""
+    positions = defaultdict(list)
+    harm = defaultdict(list)
+    for i, w in enumerate(inputs):
+        e = w.rich
+        if e is None:
+            continue
+        a = appraisals["outcomes"][w.t]
+        group = "repeat" if a.familiarity else "first"
+        positions[group].append(i)
+        c = counts[group]
+        c["events"] += 1
+        previous = harm[e.memory_key]
+        if previous:
+            c["multiple_prior_harms" if len(previous) > 1 else "one_prior_harm"] += 1
+            c["prior_death"] += max(previous) == 1.0
+            c["arousal_above_uniform_after_harm"] += (
+                paths["outcomes"][i] > paths["uniform"][i] + TOL
+            )
+        if e.consequence is not None and a.outcome_support:
+            c["known_pairs"] += 1
+            c["absolute_error"] += abs(e.consequence - a.expected_consequence)
+        if e.danger:
+            previous.append(e.danger)
+
+    for group, indices in positions.items():
+        transitions = [i for i in indices if i]
+        counts[group]["transitions"] += len(transitions)
+        eligible = len(indices) >= 3
+        counts[group]["rank_blocks"] += eligible
+        report = {}
+        target_ranks = ranks([target[i] for i in indices]) if eligible else []
+        observed = directions(target)
+        for name in (
+            "time_activity",
+            "telemetry",
+            "no_recall",
+            "familiarity",
+            "outcomes",
+            "uniform",
+            "shuffled",
+            "combined_no_recall",
+            "combined_familiarity",
+            "combined_outcomes",
+            "combined_shuffled",
+        ):
+            path = paths[name]
+            if eligible:
+                report[name] = correlation(ranks([path[i] for i in indices]), target_ranks)
+            if transitions:
+                predicted = directions(path)
+                report[name + "_direction"] = fmean(
+                    predicted[i - 1] == observed[i - 1] for i in transitions
                 )
-            input_only = people({k: key_results[k] for k in held})
-            output["exploratory"][domain] = dict(
-                training_people=len({k[0] for k in development}),
-                test_people=len(original),
-                events=transfer(development, held, original, contrast),
-                keypress=transfer(
-                    {k: keys[k] for k in development},
-                    {k: keys[k] for k in held},
-                    input_only,
-                    contrast,
-                ),
-            )
-    return output
+        if report:
+            groups[group][key].append(report)
 
 
-def trajectories(block, slope):
-    paths = defaultdict(list)
-    for mapping in ("raw", "scaled", "rise"):
-        for rule in ("add", "headroom"):
-            original = mapping == "raw" and rule == "add"
-            stream = forecasts(
-                block,
-                slope if mapping == "scaled" else 1.0,
-                rise=mapping == "rise",
-                headroom=rule == "headroom",
-                isolate=original,
-            )
-            for scores, _, _ in stream:
-                for arm in ("B", "C", "D", "pooled"):
-                    paths[f"{mapping}/{rule}/{arm}"].append(scores[arm])
-                if rule == "add":
-                    paths[f"{mapping}/A"].append(scores["A"])
-                if original:
-                    for name in ("isolated", "elapsed", "cumulative", "event_ewma"):
-                        paths[name].append(scores[name])
-
-    demand = Character("participant")
-    left = block[0][0] - 3
-    demand.advance(left)
-    level = 0.0
-    for t, x, *_ in block:
-        demand.advance(t, demand=x)
-        paths["sustained"].append(demand.emotion_at(t).arousal)
-        retain = 0.5 ** ((t - left) / demand.personality.recovery_half_life_seconds)
-        level = retain * level + (1 - retain) * x
-        paths["matched_ewma"].append(level)
-        left = t
-    return dict(paths)
+def encounter_report(groups, counts, contrast):
+    report = {}
+    for group, sessions in groups.items():
+        c = counts[group]
+        participants = people({k: average(blocks) for k, blocks in sessions.items()})
+        ranked = [p for p in participants.values() if "outcomes" in p]
+        report[group] = dict(
+            c,
+            direction_people=sum("outcomes_direction" in p for p in participants.values()),
+            rank_people=len(ranked),
+            mean_surprise=c["absolute_error"] / c["known_pairs"] if c["known_pairs"] else None,
+            scores=average(participants.values()),
+            paired_rank={
+                name: contrast([p["outcomes"] - p[name] for p in ranked])
+                for name in ("no_recall", "familiarity", "uniform", "shuffled")
+            },
+        )
+    return report
 
 
-def residual(values, clock):
-    # Centered ranks need no intercept
-    slope = sum(v * t for v, t in zip(values, clock)) / sum(t * t for t in clock)
-    return [v - slope * t for v, t in zip(values, clock)]
-
-
-def saturation(test, slope, contrast, trace):
+def summarize(test, coefficients, contrast, thresholds=None):
+    states, changes = defaultdict(Counter), defaultdict(Counter)
     counts = defaultdict(Counter)
-    runs, first_hits, results = [], [], {}
+    groups = defaultdict(lambda: defaultdict(list))
+    deltas = {}
+    results = {}
     for key, blocks in test.items():
         reports = []
-        for block in blocks:
-            paths = trajectories(block, slope)
-            trace(key, block, paths)
-            predicted = paths["raw/add/D"]
-            if 1.0 in predicted:
-                first_hits.append(predicted.index(1.0) + 1)
-                runs.extend(
-                    sum(1 for _ in group) for value, group in groupby(predicted) if value == 1.0
-                )
-            y = [row[3] for row in block]
-            changes = directions(y)
-            clock = ranks(paths["elapsed"])
-            target = ranks(y)
-            adjusted = residual(target, clock)
-            metrics = {"no_change_direction": changes.count(0) / len(changes)}
-            for name, values in paths.items():
-                ranked = ranks(values)
-                trend = directions(values)
-                metrics[name] = correlation(ranked, target)
-                metrics[name + "_direction"] = fmean(
-                    a == b for a, b in zip(changes, trend, strict=True)
-                )
-                if name != "elapsed":
-                    detrended = residual(ranked, clock)
-                    metrics[name + "_partial"] = correlation(detrended, adjusted)
-                    counts[name]["degenerate_partial_blocks"] += not (
-                        any(detrended) and any(adjusted)
-                    )
-                counts[name]["ties"] += trend.count(0)
-                if name not in ("elapsed", "cumulative"):
-                    counts[name]["ceiling"] += values.count(1.0)
-                    counts[name]["at_least_095"] += sum(v >= 0.95 for v in values)
-            reports.append(metrics)
+        for inputs, target in blocks:
+            paths, appraisals = predict(inputs, coefficients)
+            diagnostics(inputs, paths, appraisals, states, changes)
+            encounters(inputs, paths, appraisals, target, counts, groups, key)
+            controls.collect(deltas, key[0], paths, target)
+            reports.append(score(paths, target, thresholds))
         results[key] = average(reports)
-
-    paired = people(results)
-    mean = average(paired.values())
-    summary = {
-        name: dict(
-            rank=mean[name],
-            direction=mean[name + "_direction"],
-            time_adjusted=mean.get(name + "_partial"),
-            **count,
+    rates(states, changes)
+    participants = people(results)
+    means = average(participants.values())
+    models = {}
+    for name in ("time", "activity", *STATES, *coefficients):
+        models[name] = dict(
+            rank=means[name],
+            direction=means[name + "_direction"],
+            rank_interval=contrast([p[name] for p in participants.values()]).get("interval"),
+            direction_interval=contrast(
+                [p[name + "_direction"] for p in participants.values()]
+            ).get("interval"),
         )
-        for name, count in counts.items()
-    }
-    base, rise, room, both = "raw/add/D", "rise/add/D", "raw/headroom/D", "rise/headroom/D"
-    planned = dict(
-        rise=contrast([p[rise] - p[base] for p in paired.values()], primary=True),
-        headroom=contrast([p[room] - p[base] for p in paired.values()], primary=True),
-        interaction=contrast(
-            [(p[both] - p[rise]) - (p[room] - p[base]) for p in paired.values()], primary=True
-        ),
-    )
-    comparisons = {}
-    candidates = (
-        base,
-        room,
-        rise,
-        both,
-        "scaled/add/D",
-        "scaled/headroom/D",
-        "sustained",
-        "matched_ewma",
-    )
-    for name in candidates:
-        for ref in (base, "cumulative"):
-            if name != ref and not (ref == base and name in (rise, room)):
-                comparisons[f"{name} minus {ref}"] = contrast(
-                    [p[name] - p[ref] for p in paired.values()]
-                )
+        if thresholds is not None:
+            models[name]["calibrated_direction"] = means[name + "_calibrated"]
+            models[name]["calibrated_gain_interval"] = contrast(
+                [p[name + "_calibrated"] - p[name + "_direction"] for p in participants.values()]
+            ).get("interval")
+    pairs = {}
+    for pair in COMPARISONS:
+        new, old = pair.split("-")
+        pairs[pair] = contrast(
+            [p[new] - p[old] for p in participants.values()], primary=pair in PRIMARY
+        )
+        pairs[pair]["direction_gain"] = means[new + "_direction"] - means[old + "_direction"]
+        pairs[pair]["direction_interval"] = contrast(
+            [p[new + "_direction"] - p[old + "_direction"] for p in participants.values()]
+        ).get("interval")
+
     domains = {}
-    for level, group in (("game", str), ("genre", GENRES.get)):
-        for label in sorted({group(k[1]) for k in results}):
-            subset = people({k: row for k, row in results.items() if group(k[1]) == label})
-            scores = average(subset.values())
-            domains[f"{level}/{label}"] = dict(
-                people=len(subset),
-                ranks={k: scores[k] for k in (*candidates, "cumulative", "event_ewma")},
+    for level, group in (("game", str), ("genre", events.GENRES.get)):
+        for domain in sorted({group(k[1]) for k in results}):
+            subset = {k: v for k, v in results.items() if group(k[1]) == domain}
+            participants = people(subset)
+            domains[level + "/" + domain] = dict(
+                people=len(participants),
+                sessions=len(subset),
+                scores={
+                    k: v
+                    for k, v in average(participants.values()).items()
+                    if not k.endswith("_calibrated")
+                },
             )
-    hits = counts[base]["ceiling"]
-    alone = counts["isolated"]["ceiling"]
     return dict(
-        slope=slope,
-        bins=sum(len(b) for blocks in test.values() for b in blocks),
-        blocks=sum(map(len, test.values())),
-        people=len(paired),
-        continued_ceiling=hits - len(runs),
-        impulse_sufficient=alone,
-        carry_required=hits - alone,
-        blocks_hitting_ceiling=len(first_hits),
-        first_hit_bin=spread(first_hits) if first_hits else None,
-        runs=len(runs),
-        run_bins=spread(runs) if runs else None,
-        no_change_direction=mean["no_change_direction"],
-        scores=summary,
-        planned=planned,
-        comparisons=comparisons,
+        models=models,
+        paired=pairs,
+        no_change_direction=means["tie_direction"],
+        direction=controls.direction_report(deltas, thresholds) if thresholds is not None else {},
+        encounters=encounter_report(groups, counts, contrast),
+        states=states,
+        recall=changes,
         domains=domains,
+    )
+
+
+def forecast_one(inputs, name, coefficients):
+    if name in STATES:
+        return simulate(name, inputs, diagnostics=False)[0]
+    paths = {}
+    if name != "activity":
+        paths["time"] = [w.t for w in inputs]
+    if name != "time":
+        paths["activity"] = list(accumulate(w.activity for w in inputs))
+    if name in paths:
+        return paths[name]
+    if name == "telemetry":
+        paths.update(telemetry(inputs))
+    if state := COMBINED[name]:
+        paths[state] = simulate(state, inputs, diagnostics=False)[0]
+    return combine(paths, coefficients[name])
+
+
+def benchmark(test, coefficients):
+    blocks = [inputs for session in test.values() for inputs, _ in session]
+    n = sum(map(len, blocks))
+    times = {name: [] for name in ("time", "activity", *STATES, *coefficients)}
+    names = list(times)
+    for run in range(6):
+        for name in names:
+            start = time.perf_counter_ns()
+            for inputs in blocks:
+                forecast_one(inputs, name, coefficients)
+            if run:
+                times[name].append((time.perf_counter_ns() - start) / n / 1000)
+        names = names[7:] + names[:7]
+    report = {}
+    for name, samples in times.items():
+        gc.collect()
+        tracemalloc.start()
+        try:
+            for inputs in blocks:
+                forecast_one(inputs, name, coefficients)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        report[name] = dict(us_per_window=spread(samples), peak_python_bytes=peak)
+    return report
+
+
+def run(folder, partition_people, smoke, contrast):
+    sessions, inventory, split = load(folder, partition_people, smoke)
+    arms, signals = partition(sessions, split)
+    del sessions
+    sizes = {
+        name: dict(
+            people=len(split[name]),
+            sessions=len(arm),
+            bins=sum(len(inputs) for blocks in arm.values() for inputs, _ in blocks),
+        )
+        for name, arm in arms.items()
+    }
+    coefficients = fit(arms["train"])
+    thresholds = calibrate(arms["train"], coefficients)
+    return dict(
+        partition=sizes,
+        inventory=inventory,
+        signal_windows=signals,
+        coefficients=coefficients,
+        primary=sorted(PRIMARY),
+        **summarize(arms["test"], coefficients, contrast, thresholds),
+        resources=benchmark(arms["test"], coefficients),
     )

@@ -7,12 +7,10 @@ import json
 import math
 import os
 import platform
-import subprocess
 import sys
-import time
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import datetime
 from itertools import pairwise
 from pathlib import Path
 from statistics import fmean, median
@@ -23,8 +21,9 @@ from semblance import Character, Experience, Personality
 
 EVALUATION = Path(__file__).resolve().parent
 ROOT = EVALUATION.parent
-PROTOCOL = "13ce92291ae695aff6fa4510834e37e0b7108ba01eaa6684bda7f7664755a7cb"
-STUDIES = ("again", "sicorello", "grommisch", "rowland")
+PROTOCOL = "e726c16cf32ee4e49645020ddbb3ed9d7276a2a9d7804cdc0a5de7bb6707351a"
+SURVEYS = ("sicorello", "grommisch", "rowland")
+STUDIES = ("again", "choices", *SURVEYS)
 
 
 def digest(path):
@@ -93,12 +92,11 @@ def download(request, path, item):
     if size != item["bytes"] or digest(part) != item["sha256"]:
         part.unlink()
         raise ValueError(f"Source differs from manifest: {path.name}")
-    return part.replace(path).stat()
+    part.replace(path)
 
 
 def acquire(root, study, source, again_folder=None):
     folder = root / "data" / ("again" if study == "again" else "")
-    receipts = []
     for item in source["files"]:
         path = external(folder / item["name"])
         if not path.exists():
@@ -108,20 +106,12 @@ def acquire(root, study, source, again_folder=None):
                 if study == "again"
                 else Request(item["url"])
             )
-            info = download(request, path, item)
+            download(request, path, item)
         else:
             info = path.stat()
             if info.st_size != item["bytes"] or digest(path) != item["sha256"]:
                 raise ValueError(f"Cache differs from manifest: {path}")
-        receipts.append(
-            dict(
-                name=item["name"],
-                bytes=info.st_size,
-                sha256=item["sha256"],
-                cached_utc=datetime.fromtimestamp(info.st_mtime, UTC).isoformat(),
-            )
-        )
-    return folder, receipts
+    return folder
 
 
 def token(study, person):
@@ -466,7 +456,7 @@ def stability(test):
     )
 
 
-def evaluate_esm(study, groups, split, trace):
+def evaluate_esm(study, groups, split):
     arms, counts = {}, {}
     for arm, people in split.items():
         reasons = Counter()
@@ -547,7 +537,6 @@ def evaluate_esm(study, groups, split, trace):
         individual[p] = scores
         second = rows[len(rows) // 2 :]
         tail[p] = metrics(second, "level")["mae"] - metrics(second, "AR")["mae"]
-        trace(p, rows, scores)
 
     comparisons = [
         ("AR", "level"),
@@ -597,84 +586,25 @@ def evaluate_esm(study, groups, split, trace):
     )
 
 
-def execute(study, source, root, out, smoke, again_folder=None):
-    folder, receipts = acquire(root, study, source, again_folder)
-    start = time.perf_counter()
+def execute(study, source, root, smoke, again_folder=None):
+    folder = acquire(root, study, source, again_folder)
     if study == "again":
         if __package__:
             from . import again
         else:
             import again
-        sessions, inventory, split = again.load(folder, partition, smoke)
-    else:
-        groups, inventory = read_esm(study, folder / receipts[0]["name"])
-        split = partition(study, groups, smoke)
-    path = external(out / f"{study}.jsonl")
-    with path.open("w", encoding="utf8", newline="\n") as stream:
+        return again.run(folder, partition, smoke, contrast)
 
-        def record(file=stream, **fields):
-            print(json.dumps(fields, separators=(",", ":"), allow_nan=False), file=file)
-
-        for arm, ids in split.items():
-            for p in ids:
-                record(
-                    person=token(study, p),
-                    partition=arm,
-                    raw_rows=None if study == "again" else len(groups[p]),
-                )
-
-        if study == "again":
-
-            def game_trace(key, block, predictions, report):
-                record(
-                    person=token(study, key[0]),
-                    session=token(study, str(key)),
-                    game=key[1],
-                    bins=block,
-                    predictions=predictions,
-                    scores=report,
-                )
-
-            arms = {arm: {} for arm in split}
-            membership = {p: arm for arm, ids in split.items() for p in ids}
-            for key, blocks in sessions.items():
-                if key[0] in membership:
-                    arms[membership[key[0]]][key] = blocks
-            result = again.run(arms, game_trace, contrast)
-            followup = external(out / "saturation.jsonl")
-            with followup.open("w", encoding="utf8", newline="\n") as log:
-
-                def record_paths(key, block, paths):
-                    record(log, session=token(study, str(key)), start=block[0][0], paths=paths)
-
-                slope = result["exploratory"]["all/all"]["events"].get("slope")
-                if slope is None:
-                    raise ValueError("Saturation replay requires training events for calibration")
-                diagnosis = again.saturation(arms["test"], slope, contrast, record_paths)
-            original = diagnosis["scores"]["raw/add/D"]
-            if (
-                original["rank"] != result["fixed"]["D"]
-                or original["ceiling"] != result["test_counts"]["D_ceiling"]
-            ):
-                raise ValueError("Saturation replay did not reproduce the reference condition")
-            result["saturation"] = dict(diagnosis, trace_sha256=digest(followup))
+    if study == "choices":
+        if __package__:
+            from . import choices
         else:
+            import choices
+        return choices.run(folder / source["files"][0]["name"], smoke, contrast)
 
-            def esm_trace(p, rows, scores):
-                person = token(study, p)
-                record(person=person, scores=scores)
-                for h, y, preds in rows:
-                    record(person=person, history=asdict(h), predictions=preds, target=y)
-
-            result = evaluate_esm(study, groups, split, esm_trace)
-    return dict(
-        status="SMOKE" if smoke else "RUN",
-        sources=receipts,
-        inventory=inventory,
-        **result,
-        trace_sha256=digest(path),
-        seconds=time.perf_counter() - start,
-    )
+    groups, inventory = read_esm(study, folder / source["files"][0]["name"])
+    split = partition(study, groups, smoke)
+    return dict(inventory=inventory, **evaluate_esm(study, groups, split))
 
 
 def source_hashes():
@@ -686,10 +616,9 @@ def source_hashes():
         EVALUATION / "validate.py",
         EVALUATION / "again.py",
         EVALUATION / "provenance.json",
-        ROOT / "tests/compare.py",
-        ROOT / "tests/native.cpp",
-        *sorted(ROOT.glob("native/**/*.cpp")),
-        *sorted(ROOT.glob("native/**/*.hpp")),
+        EVALUATION / "events.py",
+        EVALUATION / "choices.py",
+        EVALUATION / "controls.py",
     ]
     hashes = {path.relative_to(ROOT).as_posix(): digest(path) for path in sources}
     for path in sorted(runtime.rglob("*.py")):
@@ -707,30 +636,22 @@ def main():
     parser.add_argument(
         "--root", type=Path, default=Path.home() / ".cache" / "semblance" / "continuity"
     )
-    parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--smoke", action="store_true", help="Check a small subset of each study")
     parser.add_argument("--again-folder", help="Authorized Drive folder ID for missing AGAIN CSVs")
     args = parser.parse_args()
+    import numpy
+
+    if digest(EVALUATION / "protocol.json") != PROTOCOL:
+        parser.error("Protocol differs from the evaluation specification")
     try:
         root = external(args.root.expanduser().resolve())
         out = external(root / ("smoke" if args.smoke else "output") / args.study)
         hashes = source_hashes()
     except ValueError as error:
         parser.error(str(error))
-    protocol = (EVALUATION / "protocol.json").read_bytes()
-    if hashlib.sha256(protocol).hexdigest() != PROTOCOL:
-        parser.error("Protocol differs from the frozen specification")
-    import numpy
 
-    try:
-        revision = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, stderr=subprocess.DEVNULL
-        ).strip()
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        revision = "UNKNOWN"
     report = dict(
         protocol_sha256=PROTOCOL,
-        base_revision=revision,
-        executed_utc=datetime.now(UTC).isoformat(),
         source_sha256=hashes,
         environment=dict(
             python=platform.python_version(),
@@ -738,56 +659,40 @@ def main():
             system=platform.platform(),
             machine=platform.machine(),
         ),
-        personality=asdict(Personality()),
         seed=41703,
         studies={},
     )
-    out.mkdir(mode=0o700, parents=True, exist_ok=True)
-    external(out / "protocol.json").write_bytes(protocol)
     manifest = json.loads((EVALUATION / "provenance.json").read_text(encoding="utf8"))
-    selected = {"all": STUDIES, "esm": STUDIES[1:]}.get(args.study, (args.study,))
+    selected = {"all": STUDIES, "esm": SURVEYS}.get(args.study, (args.study,))
     for study in selected:
         try:
-            result = execute(study, manifest[study], root, out, args.smoke, args.again_folder)
-            if study == "again":
-                print(
-                    study,
-                    result["status"],
-                    {
-                        k: round(v["mean"], 5) if "mean" in v else None
-                        for k, v in result["rank_differences"].items()
-                    },
-                )
-                s = result["saturation"]
-                print(
-                    f"D ceiling in {s['scores']['raw/add/D']['ceiling']}/{s['bins']} windows, "
-                    f"{s['carry_required']} required retained arousal"
-                )
-            else:
-                test = result["partition"]["test"]
-                delta = result["paired_mae_gain"]["AR_vs_level"]["mean"]
-                print(
-                    study,
-                    result["status"],
-                    test["eligible_people"],
-                    "held-out people,",
-                    test["pairs"],
-                    f"pairs, MAE gain over personal level {delta:.5f}",
-                )
+            result = execute(study, manifest[study], root, args.smoke, args.again_folder)
         except (OSError, ValueError, KeyError, csv.Error, numpy.linalg.LinAlgError) as exc:
-            result = dict(status="NOT RUN", reason=str(exc))
-            print(study, result["status"], exc, file=sys.stderr)
+            print(study, exc, file=sys.stderr)
+            return 1
+        result["status"] = "SMOKE" if args.smoke else "RUN"
         report["studies"][study] = result
+        if study == "again":
+            for name, row in result["models"].items():
+                print(
+                    name,
+                    f"rank {row['rank']:.5f} direction {row['direction']:.2%} calibrated {row['calibrated_direction']:.2%}",
+                )
+        elif study == "choices":
+            print(study, result["people"], "participants", result["accuracy"])
+        else:
+            delta = result["paired_mae_gain"]["AR_vs_level"]["mean"]
+            print(study, f"MAE gain over personal level {delta:.5f}")
+
+    out.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = external(out / "results.json")
     path.write_text(
         json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
         encoding="utf8",
         newline="\n",
     )
-    checksum = digest(path)
-    print(path, checksum)
-    external(out / "results.sha256").write_text(checksum + "  results.json\n", encoding="ascii")
-    return int(any(s["status"] == "NOT RUN" for s in report["studies"].values()))
+    print(path)
+    return 0
 
 
 if __name__ == "__main__":

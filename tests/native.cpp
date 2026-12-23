@@ -29,6 +29,30 @@ int main(int argc, char **) {
     if (argc > 1)
         for (int length : {111, 112, 119, 120, 240})
             row(Random(std::string(length, 'x')).uniform(0, 1));
+    for (bool learning : {false, true})
+        for (bool outcomes : {false, true}) {
+            Character actor("a", {}, learning, 4, {}, outcomes);
+            std::optional<double> values[] = {-1., 0., 1., -.5, {}, {}, {}};
+            for (int i = 0; i < 7; ++i) {
+                Experience event{i * 30., "visit", 0, .12};
+                event.location = "gate";
+                event.other_id = i != 3 ? "b" : "c";
+                event.danger = .4;
+                event.consequence = values[i];
+                if (i == 5)
+                    event.outcome = true;
+                auto d = actor.respond(event);
+                auto a = d.appraisal;
+                check(a.outcome_support == 0 || (outcomes && i != 0 && i != 3));
+                if (argc > 1)
+                    row(a.control, a.uncertainty, a.familiarity, a.remembered_adversity, a.danger,
+                        a.outcome_support, a.expected_consequence, d.emotion.arousal, d.avoidance,
+                        d.hesitation, d.initiative, d.cooperation);
+                auto data = actor.save();
+                actor = Character::restore(data);
+                check(actor.save() == data && actor.memory().size() <= 4);
+            }
+        }
     for (double half_life : {60., 4096.}) {
         Character probe("continuity", {.half_life = half_life});
         probe.observe({0, "report", 0., .75});
@@ -69,9 +93,10 @@ int main(int argc, char **) {
                     if (argc > 1) {
                         row(place, pressure, p.probability(), p.uncertainty(), p.influence(),
                             a.control, a.uncertainty, a.familiarity, a.remembered_adversity,
-                            a.danger, e.valence, e.arousal, e.fear, e.anger, e.distress,
-                            e.composure(), d.self_preservation, d.cooperation, d.hesitation,
-                            d.avoidance, d.withdrawal, d.initiative, c.emotion_at(t + .1).distress,
+                            a.danger, a.outcome_support, a.expected_consequence, e.valence,
+                            e.arousal, e.fear, e.anger, e.distress, e.composure(),
+                            d.self_preservation, d.cooperation, d.hesitation, d.avoidance,
+                            d.withdrawal, d.initiative, c.emotion_at(t + .1).distress,
                             received.has_value(), other.uncertainty(), task.load,
                             task.motor_stability, task.attention_stability, task.latency_cost);
                         if (body)
@@ -83,6 +108,14 @@ int main(int argc, char **) {
                     check(c.save() == data && c.memory().size() <= 8);
                 }
             }
+    Character scout("scout");
+    scout.observe({.time = 0, .label = "attack", .valence = 0, .arousal = 0, .consequence = -.5});
+    auto restored = Character::restore(scout.save());
+    Experience threat{.time = 10, .label = "attack", .valence = -.06, .arousal = .12, .danger = .5};
+    auto recalled = restored.respond(threat);
+    auto fresh = scout.respond(threat, false);
+    check(recalled.appraisal.expected_consequence < 0 &&
+          recalled.emotion.arousal > fresh.emotion.arousal && recalled.avoidance > fresh.avoidance);
     Character limited("sample", {}, true, 1);
     const std::string label(64, 'x');
     limited.observe({0, label, -.1, .2, true});
@@ -90,6 +123,9 @@ int main(int argc, char **) {
     check(limited.memory().size() == 1 && limited.memory().front().label == label);
     check(limited.expectation(label).observations == 2);
     Character boundary("a");
+    Character intense("a", {.arousal_sensitivity = 1e308});
+    for (int i = 0; i < 2; ++i)
+        check(intense.observe({0, "shock", 0, 10}).arousal == 1);
     boundary.observe({-1e308, "cue", -.1, .4});
     check(boundary.emotion_at(1e308, 0).arousal == .4);
     boundary.context("first", 4, 1);
@@ -104,6 +140,8 @@ int main(int argc, char **) {
     Character a("two", {}, true, 8, Profile{});
     a.advance(0);
     auto initial = a.save();
+    rejects([&] { a.respond({0, "cue", 0, 0, false, .5, .5, 0, 1, {}, 0.}); });
+    rejects([&] { a.respond({0, "cue", 0, 0, {}, .5, .5, 0, 1, {}, 1.1}); });
     rejects([&] { a.respond({0, "cue"}, true, Expectation{0, -2, 0}); });
     check(a.save() == initial);
     SocialSignal retry{0, "one", "peer", "two", Expression(3), .8};

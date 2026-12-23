@@ -18,6 +18,29 @@ from semblance import (
 def expected():
     for length in (111, 112, 119, 120, 240):
         yield (random.Random("x" * length).random(),)
+    for learning, outcomes in product((False, True), repeat=2):
+        actor = Character("a", learning=learning, memory_limit=4, recall_outcomes=outcomes)
+        for i, value in enumerate((-1, 0, 1, -0.5, None, None, None)):
+            event = Experience(
+                i * 30,
+                "visit",
+                0,
+                0.12,
+                True if i == 5 else None,
+                danger=0.4,
+                consequence=value,
+                location="gate",
+                other_id="b" if i != 3 else "c",
+            )
+            d = actor.respond(event)
+            yield (
+                *vars(d.appraisal).values(),
+                d.emotion.arousal,
+                d.avoidance,
+                d.hesitation,
+                d.initiative,
+                d.cooperation,
+            )
     for half_life in (60.0, 4096.0):
         probe = Character("continuity", Personality(recovery_half_life_seconds=half_life))
         probe.observe(Experience(0, "report", 0.0, 0.75))

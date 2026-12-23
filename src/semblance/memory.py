@@ -39,6 +39,13 @@ class Experience:
     signal: SocialSignal | None = None
     external_prior: Expectation | None = None
     stimulus: float | None = None
+    consequence: float | None = None
+    location: str = ""
+    other_id: str = ""
+
+    @property
+    def memory_key(self):
+        return self.label, self.location, self.other_id
 
     def __post_init__(self):
         if not isinstance(self.label, str) or not self.label:
@@ -55,6 +62,14 @@ class Experience:
             raise ValueError("External stimulus must be between -1 and 1")
         if self.adverse_outcome is not None and type(self.adverse_outcome) is not bool:
             raise ValueError("An observed outcome must be true, false or unknown")
+        if not isinstance(self.location, str) or not isinstance(self.other_id, str):
+            raise ValueError("Location and other_id must be strings")
+        if self.consequence is not None and (
+            type(self.consequence) not in (float, int)
+            or not -1 <= self.consequence <= 1
+            or self.adverse_outcome is not None
+        ):
+            raise ValueError("Supply either a signed consequence in [-1, 1] or a binary outcome")
         if not all(0 <= x <= 1 for x in (self.control, self.uncertainty, self.danger)):
             raise ValueError("Control, uncertainty and danger must be between zero and one")
         if not 0 < self.weight <= 1:
@@ -75,7 +90,7 @@ class Memory:
             raise ValueError("memory_limit must be positive")
         self.events = deque(maxlen=memory_limit)
         self.experience_count = 0
-        self._traces: dict[str, tuple[float, float, float]] = {}
+        self._traces: dict[tuple[str, str, str], tuple[float, float, float, float, float]] = {}
         self._contexts = {}
 
     def context(self, key: str, now: float, demand: float) -> tuple[float, float]:
@@ -105,16 +120,26 @@ class Memory:
         )
         return familiarity, residual
 
-    def recall(self, event: Experience) -> tuple[float, float]:
-        when, count, impact = self._traces.get(event.label, (event.time_seconds, 0.0, 0.0))
+    def recall(self, event: Experience) -> tuple[float, float, float, float]:
+        when, count, impact, evidence, feeling = self._traces.get(
+            event.memory_key, (event.time_seconds, 0.0, 0.0, 0.0, 0.0)
+        )
         decay = 0.5 ** ((event.time_seconds - when) / 120.0)
-        return count * decay, impact * decay
+        return count * decay, impact * decay, evidence * decay, feeling * decay
 
-    def record(self, experience, trace=None):
-        count, impact = self.recall(experience) if trace is None else trace
+    def record(self, experience, trace=None, *, learning=False):
+        count, impact, evidence, feeling = self.recall(experience) if trace is None else trace
         weight = experience.weight
-        valence = max(-1.0, min(1.0, experience.valence_delta))
-        trace = experience.time_seconds, count + weight, impact - weight * valence
-        _remember(self._traces, experience.label, trace, self.events.maxlen)
+        value = experience.consequence
+        if experience.adverse_outcome is not None:
+            # A binary observation belongs to the Bayesian channel when enabled.
+            value = None if learning else -float(experience.adverse_outcome)
+        elif value is None and experience.valence_delta:
+            feeling -= weight * max(-1.0, min(1.0, experience.valence_delta))
+        if value is not None:
+            impact -= weight * value
+            evidence += weight
+        trace = experience.time_seconds, count + weight, impact, evidence, feeling
+        _remember(self._traces, experience.memory_key, trace, self.events.maxlen)
         self.events.append(experience)
         self.experience_count += 1

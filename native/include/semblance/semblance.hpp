@@ -25,7 +25,16 @@ struct Emotion {
 
 struct Appraisal {
     double control, uncertainty, familiarity, remembered_adversity, danger;
-    double gain() const { return 1 + .3 * danger + .2 * uncertainty - .25 * familiarity; }
+    double outcome_support = 0, expected_consequence = 0;
+    double gain(bool arousal = false) const {
+        double habituation = familiarity;
+        if (arousal && expected_consequence < 0) {
+            habituation += expected_consequence;
+            if (habituation < 0)
+                habituation = 0;
+        }
+        return 1 + .3 * danger + .2 * uncertainty - .25 * (habituation - remembered_adversity);
+    }
 };
 
 struct Decision {
@@ -54,6 +63,8 @@ struct Experience {
     std::optional<bool> outcome = {};
     double control = .5, uncertainty = .5, danger = 0, weight = 1;
     std::optional<double> stimulus = {};
+    std::optional<double> consequence = {};
+    std::string location = {}, other_id = {};
 };
 
 enum class Expression { alarm, reassurance, ambiguity };
@@ -112,7 +123,8 @@ public:
 class Character {
 public:
     Character(std::string id, Personality traits = {}, bool learning = false,
-              size_t memory_limit = 0, std::optional<Profile> body = {});
+              size_t memory_limit = 0, std::optional<Profile> body = {},
+              bool recall_outcomes = true);
     const Personality &traits() const { return personality; }
     const std::string &id() const { return identity; }
     const std::optional<Physiology> &body() const { return physiology; }
@@ -139,7 +151,7 @@ public:
 private:
     std::string identity;
     Personality personality;
-    bool learning;
+    bool learning, recall_outcomes;
     size_t limit;
     uint64_t count = 0;
     Emotion emotion;
@@ -156,13 +168,19 @@ private:
         std::string key;
         double time, amount, impact;
     };
-    std::deque<Trace> traces, places, relationships;
+    struct EventTrace : Trace {
+        double evidence = 0, feeling = 0;
+        std::string location, other_id;
+    };
+    std::deque<EventTrace> traces;
+    std::deque<Trace> places, relationships;
     std::array<std::map<std::string, Expectation>, 2> beliefs;
     void cue(double, double familiarity, double influence);
     static bool valid_context(std::string_view);
     static void validate(const Profile &);
     static void validate(const Experience &);
-    Appraisal appraise(const Experience &, const Expectation &, double mass, double impact);
+    Appraisal appraise(const Experience &, const Expectation &, double mass, double impact,
+                       double evidence, double feeling);
     Emotion record(const Experience &, const Expectation &, Appraisal *, bool recall);
 };
 

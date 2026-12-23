@@ -65,23 +65,27 @@ class EmotionalState:
         self._emotion = state
         self._emotion_time = time_seconds
 
+    @staticmethod
+    def _arousal(current, impulse):
+        if impulse > 0:
+            impulse = min(1.0, impulse) * (1 - current)
+        return _unit(current + impulse)
+
     def respond(self, experience, before, appraisal, prior):
         scale = 1 + 0.4 * (prior.probability - 0.5) if prior is not None else 1.0
-        if appraisal:
-            scale *= (
-                1
-                + 0.3 * appraisal.danger
-                + 0.2 * appraisal.uncertainty
-                - 0.25 * appraisal.familiarity
-            )
         scale *= experience.weight
+        gain = appraisal.gain() if appraisal else 1.0
         valence = (
-            before.valence + experience.valence_delta * self.personality.valence_sensitivity * scale
+            before.valence
+            + experience.valence_delta * self.personality.valence_sensitivity * (scale * gain)
         )
-        arousal = (
-            before.arousal + experience.arousal_delta * self.personality.arousal_sensitivity * scale
+        if appraisal and experience.arousal_delta > 0:
+            gain = appraisal.gain(arousal=True)
+        arousal = self._arousal(
+            before.arousal,
+            experience.arousal_delta * self.personality.arousal_sensitivity * (scale * gain),
         )
-        valence, arousal = max(-1.0, min(1.0, valence)), _unit(arousal)
+        valence = max(-1.0, min(1.0, valence))
         fear, anger, distress = before.fear, before.anger, before.distress
         if appraisal:
             negative = max(0.0, -valence)
