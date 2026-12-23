@@ -1,0 +1,103 @@
+import math
+import random
+import subprocess
+import sys
+from itertools import islice, product
+
+from semblance import (
+    Character,
+    Experience,
+    Personality,
+    PreferenceLearner,
+    Profile,
+    SocialSignal,
+    performance,
+)
+
+
+def expected():
+    for length in (111, 112, 119, 120, 240):
+        yield (random.Random("x" * length).random(),)
+    for half_life in (60.0, 4096.0):
+        probe = Character("continuity", Personality(recovery_half_life_seconds=half_life))
+        probe.observe(Experience(0, "report", 0.0, 0.75))
+        for gap in (0.0, 60.0, 780.0, 6420.0, 32220.0):
+            yield (probe.emotion_at(gap).arousal,)
+    profile = Profile.individual("one")
+    for learning, recall, body in product((False, True), repeat=3):
+        actor = Character(
+            "one", learning=learning, memory_limit=8, physiology=profile if body else None
+        )
+        rng = random.Random("background/one")
+        yield (
+            rng.betavariate(3, 2),
+            rng.triangular(-9, 9, 0),
+            profile.resting,
+            profile.sensitivity,
+            profile.recovery,
+        )
+        for i in range(60):
+            t = i * 2.125
+            actor.advance(t, 0.82, demand=i % 4 / 4, exertion=i % 5 / 5)
+            place = actor.context("site", t, i % 2)
+            p = actor.expectation("cue")
+            event = Experience(
+                t, "cue", -0.2 if i % 3 else 0.1, 0.08, control=0.3, uncertainty=0.8, danger=0.6
+            )
+            d = actor.respond(event, recall=recall)
+            if i % 3 != 1:
+                actor.learn("cue", bool(i % 2), retention=0.95)
+            prior = actor.learn("other", bool(i % 2), witnessed=True, retention=0.95, weight=0.5)
+            cue = ("alarm", "reassurance", "ambiguity")[i % 3]
+            signal = SocialSignal(t, str(i), "peer", "one", cue, 0.48)
+            received = actor.receive(signal, recall=recall, expectation=prior)
+            task = performance(
+                actor.personality,
+                d.appraisal,
+                d.emotion,
+                i / 60,
+                0.4,
+                i % 2,
+                p.influence,
+                actor.physiology,
+            )
+            yield (
+                *place,
+                p.probability,
+                p.uncertainty,
+                p.influence,
+                *vars(d.appraisal).values(),
+                *vars(d.emotion).values(),
+                d.emotion.composure,
+                *islice(vars(d).values(), 2, None),
+                actor.emotion_at(t + 0.1).distress,
+                received is not None,
+                prior.uncertainty,
+                *vars(task).values(),
+            )
+            if body:
+                b = actor.physiology
+                yield (
+                    b.activation,
+                    b.strain,
+                    b.recovered,
+                    b.exertion if b.exertion is not None else -1,
+                )
+    pref = PreferenceLearner("abc", retention=0.95)
+    for i in range(100):
+        p = pref.observe("one", "side", "a" if i % 7 else "b")
+        yield p.evidence, p.probabilities["a"], p.uncertainty("a"), p.majority_lower_bound("a")
+
+
+if __name__ == "__main__":
+    lines = subprocess.check_output([sys.argv[1], "compare"], text=True).splitlines()
+    worst = 0
+    for i, (reference, line) in enumerate(zip(expected(), lines, strict=True)):
+        for j, (a, b) in enumerate(zip(reference, map(float, line.split()), strict=True)):
+            # Math libraries can round differently over 60 steps
+            if not (
+                a == b if isinstance(a, bool) else math.isclose(a, b, abs_tol=2e-13, rel_tol=2e-13)
+            ):
+                raise AssertionError((i, j, a, b))
+            worst = max(worst, abs(a - b))
+    print(len(lines), "matching rows, maximum absolute difference", worst)

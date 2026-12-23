@@ -1,0 +1,58 @@
+import sys
+from importlib.metadata import distribution
+from importlib.resources import files
+from importlib.util import find_spec
+from pathlib import Path
+
+import semblance
+from semblance import (
+    Appraisal,
+    Character,
+    Expectation,
+    Experience,
+    Personality,
+    PreferenceLearner,
+    SocialSignal,
+    performance,
+)
+
+assert find_spec("numpy") is None
+root = files("semblance")
+assert Path(root).resolve().is_relative_to(Path(sys.prefix).resolve())
+dist = distribution("tome-ml-semblance")
+assert not dist.requires and dist.version == sys.argv[1]
+assert set(semblance.__all__) == {
+    "Character",
+    "Personality",
+    "Experience",
+    "Emotion",
+    "Appraisal",
+    "Decision",
+    "SocialSignal",
+    "Expectation",
+    "Preference",
+    "PreferenceLearner",
+    "Measurement",
+    "Physiology",
+    "Profile",
+    "Performance",
+    "performance",
+}
+for directory in (root, root / "learning"):
+    assert (directory / "__init__.py").is_file()
+    assert all(file.read_bytes() for file in directory.iterdir() if file.name.endswith(".py"))
+(resource,) = (p for p in dist.files if p.as_posix().endswith(".dist-info/licenses/LICENSE"))
+assert resource.read_binary()
+
+actor = Character("Mira", Personality(), learning=True)
+response = actor.respond(Experience(10, "river", -0.1, 0.2))
+assert isinstance(response.appraisal, Appraisal)
+assert performance(actor.personality, response.appraisal, response.emotion, 0.5, 0.4, 0.1)
+assert isinstance(actor.learn("river", True), Expectation)
+assert actor.expectation("river").probability == 2 / 3
+signal = SocialSignal(11, "message", "peer", "Mira", "alarm", 0.48)
+assert actor.receive(signal) is not None
+learner = PreferenceLearner(["red", "blue"])
+learner.observe("Mira", "side", "blue")
+assert learner.predict("Mira", "side").probabilities["blue"] == 2 / 3
+print("Installed Semblance package and resources passed")

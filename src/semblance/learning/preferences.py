@@ -1,0 +1,87 @@
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Preference:
+    probabilities: dict[str, float]
+    observations: int
+    evidence: float
+
+    def majority_lower_bound(self, choice: str) -> float:
+        """Cantelli lower bound on majority probability under the weighting model"""
+        squared = max(0.0, self.probabilities[choice] - 0.5) ** 2
+        return squared / (squared + self.uncertainty(choice) ** 2) if squared else 0.0
+
+    def uncertainty(self, choice: str) -> float:
+        """Posterior standard deviation of the choice probability"""
+        p = self.probabilities[choice]
+        return (p * (1 - p) / (self.evidence + len(self.probabilities) + 1)) ** 0.5
+
+
+class PreferenceLearner:
+    """Each context starts with one permanent Dirichlet count per choice"""
+
+    def __init__(self, choices: Iterable[str], *, retention: float = 1.0):
+        self.choices = tuple(choices)
+        if (
+            len(self.choices) < 2
+            or any(not isinstance(c, str) or not c for c in self.choices)
+            or len(set(self.choices)) != len(self.choices)
+        ):
+            raise ValueError("Provide at least two distinct choices without duplicates")
+        if type(retention) not in (float, int) or not 0 <= retention <= 1:
+            raise ValueError("Retention must be between zero and one")
+        self.retention = retention
+        self._counts: dict[tuple[str, str], tuple[int, dict[str, float]]] = {}
+
+    def predict(self, agent: str, context: str) -> Preference:
+        n, weights = self._counts.get((agent, context), (0, {}))
+        evidence = sum(weights.values())
+        total = evidence + len(self.choices)
+        return Preference({c: (weights.get(c, 0) + 1) / total for c in self.choices}, n, evidence)
+
+    def observe(self, agent: str, context: str, choice: str) -> Preference:
+        """Return the prediction before counting this choice"""
+        if choice not in self.choices:
+            raise ValueError("Unknown choice")
+        prediction = self.predict(agent, context)
+        if prediction.observations >= 2**53 - 1:
+            raise ValueError("Preference count limit reached")
+        weights = (
+            self._counts[agent, context][1]
+            if prediction.observations
+            else dict.fromkeys(self.choices, 0)
+        )
+        for category in weights:
+            weights[category] *= self.retention
+        weights[choice] += 1
+        self._counts[agent, context] = prediction.observations + 1, weights
+        return prediction
+
+    def state(self, agent: str, context: str) -> dict:
+        n, weights = self._counts.get((agent, context), (0, {}))
+        return {
+            "observations": n,
+            "weights": weights.copy() if weights else dict.fromkeys(self.choices, 0),
+        }
+
+    def restore(self, agent: str, context: str, state: dict) -> None:
+        if not isinstance(state, dict):
+            raise ValueError("Invalid preference state")
+        n, weights = state.get("observations"), state.get("weights")
+        if (
+            type(n) is not int
+            or not 0 <= n <= 2**53 - 1
+            or not isinstance(weights, dict)
+            or weights.keys() != set(self.choices)
+            or any(type(w) not in (int, float) or not 0 <= w <= n for w in weights.values())
+            or sum(weights.values()) > n
+            or (n and max(weights.values()) < 1)
+        ):
+            raise ValueError("Invalid preference counts")
+        self._counts[agent, context] = n, {c: weights[c] for c in self.choices}
+
+    def replay(self, observations: Iterable[tuple[str, str, str]]) -> list[Preference]:
+        fresh = PreferenceLearner(self.choices, retention=self.retention)
+        return [fresh.observe(*observation) for observation in observations]

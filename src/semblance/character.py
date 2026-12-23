@@ -1,0 +1,196 @@
+from collections.abc import Iterable
+from dataclasses import replace
+
+from .appraisal import Appraisal, appraise
+from .decisions import Decision, tendencies
+from .emotion import Emotion, EmotionalState
+from .learning.expectations import Expectation
+from .memory import Experience, Memory, SocialSignal
+from .personality import Personality
+from .physiology import Measurement, Physiology, Profile
+from .social import SocialMemory
+
+_NEUTRAL = Expectation()
+
+
+class Character:
+    def __init__(
+        self,
+        character_id: str,
+        personality: Personality = Personality(),
+        *,
+        learning: bool = False,
+        memory_limit: int | None = None,
+        physiology: Profile | None = None,
+    ):
+        self.physiology = Physiology(physiology) if physiology is not None else None
+        self.character_id = character_id
+        self.personality = personality
+        self.learning = learning
+        self._expectations: dict[tuple[str, bool], Expectation] = {}
+        self._history = Memory(memory_limit)
+        self._social = SocialMemory(memory_limit)
+        self._state = EmotionalState(personality)
+
+    @property
+    def experience_count(self):
+        return self._history.experience_count
+
+    @property
+    def memory(self) -> tuple[Experience, ...]:
+        return tuple(self._history.events)
+
+    @property
+    def latest(self) -> Experience | None:
+        return self._history.events[-1] if self._history.events else None
+
+    def expectation(self, label: str, *, witnessed: bool = False) -> Expectation:
+        return self._expectations.get((label, witnessed), _NEUTRAL)
+
+    def learn(
+        self,
+        label: str,
+        adverse: bool,
+        *,
+        witnessed: bool = False,
+        retention: float = 1.0,
+        weight: float = 1.0,
+    ) -> Expectation:
+        """Update expectations without repeating the emotional response"""
+        if not isinstance(label, str) or not label or type(witnessed) is not bool:
+            raise ValueError("Expected a named binary outcome with an explicit evidence channel")
+        prior = self.expectation(label, witnessed=witnessed)
+        posterior = prior.updated(adverse, retention, weight)
+        if not self.learning:
+            return prior
+        self._expectations[label, witnessed] = posterior
+        return posterior
+
+    def emotion_at(self, time_seconds: float, *, recovery_rate: float = 1.0) -> Emotion:
+        return self._state.emotion_at(time_seconds, recovery_rate=recovery_rate)
+
+    def measure(self, sample: Measurement):
+        if self.physiology is not None:
+            return self.physiology.measure(sample, self)
+
+    def advance_physiology(self, now, demand=0.0, exertion=None):
+        body = self.physiology
+        if body is not None:
+            adjustment = (
+                self.expectation("physiology/recovery/" + body.context).influence
+                if body.context
+                else 0.0
+            )
+            body.advance(now, demand, exertion, adjustment=adjustment)
+
+    def advance(
+        self,
+        time_seconds: float,
+        recovery_rate: float = 1.0,
+        *,
+        demand: float = 0.0,
+        physiological_demand: float | None = None,
+        exertion: float | None = None,
+    ) -> None:
+        """Apply sustained demand without recording another event or outcome"""
+        if not 0 <= demand <= 1:
+            raise ValueError("Demand must be between zero and one")
+        state = self.emotion_at(time_seconds, recovery_rate=recovery_rate)
+        self.advance_physiology(
+            time_seconds, demand if physiological_demand is None else physiological_demand, exertion
+        )
+        self._state.advance(time_seconds, recovery_rate, demand, state)
+
+    def context(self, key: str, now: float, demand: float) -> tuple[float, float]:
+        return self._history.context(key, now, demand)
+
+    def receive(
+        self, signal: SocialSignal, *, recall: bool = True, expectation: Expectation | None = None
+    ) -> Decision | None:
+        if (
+            signal.recipient != self.character_id
+            or signal.source == self.character_id
+            or self._social.seen(signal.event_id)
+        ):
+            return None
+        if expectation is not None and not isinstance(expectation, Expectation):
+            raise TypeError("Expected an Expectation")
+        before = self.emotion_at(signal.time_seconds)
+        event = self._social.interpret(
+            signal, self.personality, before, recall, expectation if self.learning else None
+        )
+        if event:
+            # The social prior already shaped susceptibility
+            return self._apply(event, before, None, decide=True, recall=recall)
+
+    def respond(
+        self, event: Experience, *, recall: bool = True, expectation: Expectation | None = None
+    ) -> Decision:
+        """Use expectations from before the outcome to score tendencies independently"""
+        before = self.emotion_at(event.time_seconds)
+        if self.learning and expectation is not None:
+            event = replace(event, external_prior=expectation)
+        return self._apply(event, before, event.external_prior, decide=True, recall=recall)
+
+    def tendencies(self, appraisal: Appraisal, e: Emotion) -> Decision:
+        return tendencies(self.personality, appraisal, e)
+
+    def observe(self, experience: Experience) -> Emotion:
+        """Update emotion without appraisal or a decision"""
+        before = self.emotion_at(experience.time_seconds)
+        return self._apply(experience, before, experience.external_prior)
+
+    def _apply(self, event, before, prior, *, decide=False, recall=True):
+        prior = prior if self.learning and prior is not None else self.expectation(event.label)
+        trace = self._history.recall(event)
+        self.advance_physiology(event.time_seconds)
+        appraisal = None
+        if decide:
+            appraisal = appraise(
+                event,
+                self.personality,
+                prior,
+                trace if recall else (0.0, 0.0),
+                self.physiology,
+                self.expectation,
+            )
+        elif self.physiology is not None:
+            cue = event.danger if event.stimulus is None else event.stimulus
+            self.physiology.cue(event.time_seconds, cue)
+        if self.learning and event.adverse_outcome is not None:
+            self.learn(event.label, event.adverse_outcome)
+        emotion = self._state.respond(event, before, appraisal, prior if self.learning else None)
+        self._history.record(event, trace)
+        return self.tendencies(appraisal, emotion) if decide else emotion
+
+    def replay(
+        self,
+        observations: Iterable[Experience | SocialSignal | Measurement],
+        *,
+        learning: bool | None = None,
+        decisions: bool = False,
+        recall: bool = True,
+    ) -> list[Emotion] | list[Decision]:
+        fresh = Character(
+            self.character_id,
+            self.personality,
+            memory_limit=self._history.events.maxlen,
+            physiology=self.physiology.profile if self.physiology else None,
+            learning=self.learning if learning is None else learning,
+        )
+        results = []
+        for event in observations:
+            if isinstance(event, Measurement):
+                fresh.measure(event)
+            elif isinstance(event, Experience) and event.signal is None:
+                results.append(
+                    fresh.respond(event, recall=recall) if decisions else fresh.observe(event)
+                )
+            else:
+                prior = None
+                if isinstance(event, Experience):
+                    event, prior = event.signal, event.external_prior
+                response = fresh.receive(event, recall=recall, expectation=prior)
+                if response:
+                    results.append(response if decisions else response.emotion)
+        return results

@@ -1,0 +1,357 @@
+{
+  "openESM": {
+    "citation": "Siepe BS, Haslbeck JMB, Kloft M, Büchner A, Zhang Y, Fried EI, Heck DW (2026). Introducing openESM: A database of openly available experience sampling datasets. Behavior Research Methods. 10.3758/s13428-026-03112-y",
+    "metadata": "https://github.com/bsiepe/openesm/tree/a48b7bb1fcbccdf412490be32cd0e4ca426a6b2c",
+    "distribution": "Zenodo metadata accessible. TSV requests returned HTTP 403 (network traffic restriction). Used original studies linked by openESM. All three original codebooks match Zenodo MD5. Original data SHA-256 checked against OSF, or Git blob SHA-1 against the pinned Sicorello tree before SHA-256 pinning.",
+    "rights": "Harmonized releases are CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/). Credit original authors, openESM and versions, link terms and identify changes. Commercial permission for those releases is excluded. Original GitHub/OSF files have no separate license identified in repository metadata. Public research analysis only. Confirm rights before redistribution or commercial use.",
+    "transformation": "Publisher standardizes names, missingness and metadata. This run reads author originals directly, selects momentary items, orders within ID, computes past-only features and excludes unavailable pairs per protocol. No static records, participant means from the authors or pooling."
+  },
+  "again": {
+    "title": "The Arousal Video Game AnnotatIoN (AGAIN) Dataset",
+    "authors": "David Melhart, Antonios Liapis, Georgios N. Yannakakis",
+    "publication": "IEEE Transactions on Affective Computing 13(4), 2022. 10.1109/TAFFC.2022.3188851",
+    "landing": "https://again.institutedigitalgames.com/",
+    "version": "UNKNOWN. No numbered release in datapackage.json. Identify the snapshot by the file checksums.",
+    "license": "The package lists MIT and LICENSE.md covers software and associated documentation, copyright 2020 Institute of Digital Games, University of Malta. Retain permission and copyright notices. The signed terms require citation of Melhart, Liapis and Yannakakis in publications and presentations and allow terms to change. This analysis uses authorized research access. Redistribution and commercial rights for participant records remain unverified.",
+    "reported": "124 Mechanical Turk players with complete logs and videos, 1116 two-minute games (nine games in three genres). First-person retrospective continuous unbounded PAGAN RankTrace. Approximately 4 Hz gameplay. Authors exclude 121 incomplete, inactive or unusual sessions and normalize per session (122 people, 995 sessions).",
+    "transform": "Protocol again-1a. Both streams begin at the start countdown. Annotations include the end countdown. Hold the final valid trace at gameplay time plus one second, before reset. Only raw gameplay supplies model inputs. The event dictionary uses development people for a binary crosswalk to cleaned telemetry. The full sample check joins on matching session and epoch, including repeated cleaned times. Neither author exclusions nor normalized magnitudes enter forecasts.",
+    "files": [
+      {
+        "name": "raw_data/biographical_data.csv",
+        "bytes": 17186,
+        "sha256": "dfbbd7a335d90ff2b89c0024dc839829035a2f618b1f20470bb92f002658169d",
+        "modified_utc": "2020-11-13T12:46:27.558Z",
+        "retrieved_utc": "2026-12-18T16:13:22+00:00"
+      },
+      {
+        "name": "raw_data/raw_annotation.csv",
+        "bytes": 70326744,
+        "sha256": "2d1690be1a70448e587c0671e1fed454f0760df35f089997a49d71e1a8601e44",
+        "modified_utc": "2020-11-13T12:46:06.000Z",
+        "retrieved_utc": "2026-12-18T16:13:32+00:00"
+      },
+      {
+        "name": "raw_data/raw_data.csv",
+        "bytes": 198703728,
+        "sha256": "5056f43f0b27777a5750284090211c8b50a4a7f6dc210261c5766e072fd58ff8",
+        "modified_utc": "2020-11-13T12:41:12.000Z",
+        "retrieved_utc": "2026-12-18T16:13:51+00:00"
+      },
+      {
+        "name": "clean_data/clean_data.csv",
+        "bytes": 262748207,
+        "sha256": "77d3a1570e06ba8cf40ed07f3da5eaaf1c877e3da9587669c0603ac00a10cf1b",
+        "modified_utc": "2020-11-13T14:10:47.807Z",
+        "retrieved_utc": "2026-12-18T16:14:09+00:00"
+      },
+      {
+        "name": "clean_data/outliers.csv",
+        "bytes": 21555,
+        "sha256": "087a4f6e2d53f00f817607efae768b6be5875b77e9ce74fd172a1b884ef44e89",
+        "modified_utc": "2020-11-13T13:24:14.000Z",
+        "retrieved_utc": "2026-12-18T16:13:15+00:00"
+      }
+    ],
+    "variables": {
+      "[control]player_id, session_id, game, genre": "Raw IDs as text and publisher titles. Verify against ParticipantID, video_name and the nine game codes. One independent split unit per person.",
+      "raw_data [control]time_stamp, epoch": "Seconds on the game clock minus first sample at recorded precision, cross-checked by Unix epoch in ms. Use (t-3,t] windows. No filling empty windows.",
+      "raw_annotation [control]time_stamp, epoch, validity, arousal_value": "Video position in ms, recording timestamp in ms, completion flag and relative first-person arousal. Hold validity 1 through t+1 s until the next adjustment, never the terminal reset.",
+      "visible_bot_count": "Average visible bots per engine sample. Any positive sample in the window defines the visible context. No threat interpretation.",
+      "event channels": "Fraction of samples with any positive value among the genre-specific activity, contact and action channels listed in the protocol amendment. Presence proxy only. The full event count formula is unavailable.",
+      "[string]key_press_count": "Number of key presses. Fraction of positive samples for the exploratory cross-domain activity control.",
+      "clean_data [general]event_intensity": "Publisher session-normalized event count. Audit its positive flag at shared raw epochs only. Ignore cleaned arousal and time_passed."
+    },
+    "documentation": [
+      {
+        "name": "README.md",
+        "bytes": 6699,
+        "sha256": "e03cc52e8abc7cdbbbcde6b6585f19b2c21d0ee62a1bdd0270af5b963243355c",
+        "modified_utc": "2020-11-13T13:41:54.081Z",
+        "retrieved_utc": "2026-12-18T16:19:16+00:00"
+      },
+      {
+        "name": "LICENSE.md",
+        "bytes": 1125,
+        "sha256": "31b235505b34a78684a3cb8dc30d43ddb324027b99a7f25d3c2dac9601adbc32",
+        "modified_utc": "2020-11-13T08:45:06.000Z",
+        "retrieved_utc": "2026-12-18T16:19:20+00:00"
+      },
+      {
+        "name": "datapackage.json",
+        "bytes": 46482,
+        "sha256": "3f58b839bad09f8bab452d57d7e3875cda9b9316b5e294c4690e9e82ed0211cc",
+        "modified_utc": "2021-02-05T12:52:40.000Z",
+        "retrieved_utc": "2026-12-18T16:14:04+00:00"
+      }
+    ],
+    "distribution": "Authors' authorized Google Drive folder. Five CSVs checked against Drive byte counts, MD5 and SHA-256. No media. Restricted URLs and file IDs omitted. The supplied data dictionary contains trailing commas and describes UUIDs as floats. IDs were read as text. All five CSVs use UTF-8 and comma delimiters.",
+    "computed": {
+      "raw_people": 124,
+      "raw_sessions": 1116,
+      "source_games": {
+        "endless": 124,
+        "platform": 124,
+        "gun": 124,
+        "apex": 124,
+        "solid": 124,
+        "tiny": 124,
+        "fps": 124,
+        "gallery": 124,
+        "topdown": 124
+      },
+      "raw_data_rows": 521100,
+      "raw_annotation_rows": 307065,
+      "clean_data_rows": 487176,
+      "cleaned": {
+        "clean_sessions": 995,
+        "clean_people": 122,
+        "outlier_sessions": 121,
+        "outlier_people": 48,
+        "repeated_epochs": 23579,
+        "train_matches": 312953,
+        "train_disagreements": 0,
+        "timestamp_disagreements": 0,
+        "clean_positive": 303611,
+        "unmatched_epoch": 1674,
+        "test_matches": 172549,
+        "test_disagreements": 0
+      },
+      "gameplay_step_s": {
+        "min": 0.001,
+        "median": 0.258,
+        "max": 7.8389
+      },
+      "annotation_step_ms": {
+        "min": 0,
+        "median": 33,
+        "max": 124207
+      },
+      "missing_consumed_fields": 0,
+      "usable_sessions": 1099,
+      "usable_bins": 43973,
+      "genres": {
+        "racing": 365,
+        "platform": 366,
+        "shooter": 368
+      },
+      "exclusions": {
+        "raw_data_duplicates": 1,
+        "raw_annotation_duplicates": 3,
+        "restart_rows": 4843,
+        "terminal_ties": 57,
+        "invalid_start": 2,
+        "missing_reset": 14,
+        "clock_mismatch": 1,
+        "excluded_game_rows": 7970,
+        "excluded_final_rows": 4296,
+        "boundary_rows": 11782,
+        "short_block_rows": 26,
+        "short_block_windows": 13,
+        "empty_windows": 11
+      },
+      "notes": "Missingness concerns required fields for each genre. Blank fields specific to other genres are inapplicable. Annotation intervals refer to successive logged changes, including terminal ties. The later zero at a tied endpoint closes the trace. Boundary rows fall at time zero or outside complete, scoreable windows. Empty windows break history. Discard blocks shorter than three windows. Cleaned session exclusions are independent of the endpoint and clock checks."
+    }
+  },
+  "sicorello": {
+    "title": "Emotion Regulation Difficulties in Daily Life: Assessment, Dynamics, and Links to Stress-Affective States and Traits",
+    "authors": "Sicorello M, Heyse W, Pruessner L, Elsaesser M, Kolar DR",
+    "publication": "PsyArXiv 2025, 10.31234/osf.io/k7mgv_v1. Catalog DOI 10.31234/osf.io/8mzvu concerns the separate German scale validation (Sicorello, Elsaesser and Kolar).",
+    "version": "d1d18278a8dfde923e511b3a322d606886300bc6",
+    "reported": "227 mostly student adults aged 18–61, German EMA, six semi-random prompts/day over ten days. 8628 observations after aborted, missing, incomplete S-DERS and closely spaced submissions removed. Reverse scoring and totals by authors.",
+    "variables": {
+      "PARTICIPANT_ID": "person",
+      "EXPORT_TZ, STARTED_TS, COMPLETED_TS": "Berlin wall clock, minute precision, same-day ordering and seconds between questionnaires",
+      "AFFECT_ESM_Y": "momentary grid arousal 1–10, target. Axis confirmed in authors' script 6",
+      "NE.EVENT": "worst negative experience since last survey 1–7, prior reported exposure",
+      "S.DERS_Total_EMAmean": "21-item difficulty regulating emotions, mean 1–5, prior report"
+    },
+    "landing": "https://openesmdata.org/datasets/0073_sicorello/",
+    "harmonized_doi": "10.5281/zenodo.22809936",
+    "harmonized_version": "2.0.0",
+    "files": [
+      {
+        "name": "SDERSvalid_DailyLife_data_preprocessed.csv",
+        "url": "https://raw.githubusercontent.com/MaurizioSicorello/SDERSvalid_Analysis/d1d18278a8dfde923e511b3a322d606886300bc6/data/SDERSvalid_DailyLife_data_preprocessed.csv",
+        "bytes": 5885193,
+        "sha256": "bf0a21074f8b806005cb211b96ff58fd07515ee8e05162e224adb63ed0642523",
+        "retrieved_utc": "2026-12-18T15:06:16+00:00"
+      },
+      {
+        "name": "SDERSvalid_Codebook.xlsx",
+        "url": "https://raw.githubusercontent.com/MaurizioSicorello/SDERSvalid_Analysis/d1d18278a8dfde923e511b3a322d606886300bc6/data/SDERSvalid_Codebook.xlsx",
+        "bytes": 34889,
+        "sha256": "443d127e41a2090752ed385df6c347d599b7da8edb92acc94cb471148adc2dbc",
+        "retrieved_utc": "2026-12-18T15:06:15+00:00"
+      }
+    ]
+  },
+  "grommisch": {
+    "title": "Modeling individual differences in emotion regulation repertoire in daily life with multilevel latent profile analysis",
+    "authors": "Grommisch G, Koval P, Hinton JDX, Gleeson J, Hollenstein T, Kuppens P, Lischetzke T",
+    "publication": "Emotion 20(8), 2020, 1462–1474. 10.1037/emo0000669",
+    "version": "OSF r7jw6, wjcze",
+    "reported": "179 adults (FEEL), semi-fixed over 21 days, 9–10 prompts/day per publication (catalog nominal 9). Sliders initialized at 50. No beep clock, no distraction item. Ignore author aggregates.",
+    "variables": {
+      "SEMA_ID": "person",
+      "DayNr, RowNr": "study day and observation counter, ordinal",
+      "HAP": "momentary happiness 0–100, target",
+      "STR": "momentary stress 0–100, prior report",
+      "REAP": "mean of two reappraisal items since last survey 0–100, prior report"
+    },
+    "landing": "https://openesmdata.org/datasets/0032_grommisch/",
+    "harmonized_doi": "10.5281/zenodo.22953059",
+    "harmonized_version": "2.0.0",
+    "files": [
+      {
+        "name": "Feel1_Grommisch_et.al.(2019).dat",
+        "url": "https://osf.io/download/wjcze/",
+        "bytes": 3138434,
+        "sha256": "ce59979763e1dd9b10d10a03abacdaa6a53f8fa227e8330649e94a6b4498699d",
+        "retrieved_utc": "2026-12-18T15:06:19+00:00"
+      },
+      {
+        "name": "Variable_Codebook_Feel1_Grommisch_et.al.(2019).pdf",
+        "url": "https://osf.io/download/b5s97/",
+        "bytes": 312784,
+        "sha256": "03aaf3e4f93d9aca0b7650869a02aea26d70f0d2c46682a8c6b640b53563992a",
+        "retrieved_utc": "2026-12-18T15:06:18+00:00"
+      }
+    ]
+  },
+  "rowland": {
+    "title": "Mindfulness and Affect-Network Density: Does Mindfulness Facilitate Disengagement from Affective Experiences in Daily Life?",
+    "authors": "Rowland Z, Wenzel M",
+    "publication": "Mindfulness 11, 2020, 1253–1266. 10.1007/s12671-020-01335-4",
+    "version": "OSF jmz2n, m5fcy",
+    "reported": "125 undergraduate students, six random prompts/day for 40 days. Authors limit affect to 10:00–20:00 and 45–200 minute spacings. Original CSV has integer ratings in 0–100. Author script requests centering in analysis. Catalog centering label must not be applied to these original inputs.",
+    "variables": {
+      "subjno": "person",
+      "dayno, beep": "day and prompt number 1–6, ordinal",
+      "group": "CSV codes 1 and 2 conflict with codebook 0 and 1. Inventory only, no inferred assignment",
+      "emo1_m": "momentary happiness 0–100, target"
+    },
+    "landing": "https://openesmdata.org/datasets/0006_rowland/",
+    "harmonized_doi": "10.5281/zenodo.17347352",
+    "harmonized_version": "1.0.0",
+    "files": [
+      {
+        "name": "data_affect.csv",
+        "url": "https://osf.io/download/m5fcy/",
+        "bytes": 833962,
+        "sha256": "7de37ab9ef0e86f14f6755e5817e0dcf985da358c594ff12152a5d48fa12e656",
+        "retrieved_utc": "2026-12-18T15:06:18+00:00"
+      },
+      {
+        "name": "Readme_sep19.pdf",
+        "url": "https://osf.io/download/5t4yg/",
+        "bytes": 32733,
+        "sha256": "6a1c2cae293c6481b177e585429a08e88a43fd139007c2e15863bd3516fb0495",
+        "retrieved_utc": "2026-12-18T15:06:18+00:00"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "name": "index.html",
+      "url": "https://again.institutedigitalgames.com/",
+      "bytes": 11406,
+      "sha256": "dd245ad9115f9de1afdeb2d0f2cbe14655baf53a32a46dcc1eaec9212e8c9bb7",
+      "retrieved_utc": "2026-12-18T15:01:55+00:00"
+    },
+    {
+      "name": "viewform",
+      "url": "https://docs.google.com/forms/d/e/1FAIpQLSf0z3oZhzz7EaFWnSY8grx6lwGB7PsIXggffh5gfLuIbMJSdA/viewform?usp=sf_link",
+      "bytes": 101955,
+      "sha256": "16b6b240acfbc4a03b96a63f84f5d0d2cccb888265d3a9c4c733d9b4f932ffaa",
+      "retrieved_utc": "2026-12-18T15:02:12+00:00"
+    },
+    {
+      "name": "the_arousal_video_game_annotation_dataset.pdf",
+      "url": "https://antoniosliapis.com/papers/the_arousal_video_game_annotation_dataset.pdf",
+      "bytes": 5377052,
+      "sha256": "3f560302a1a1387bfbc51b90755abb11ded46ff3de07bc347c6e3fd702bb4ad4",
+      "retrieved_utc": "2026-12-18T15:05:27+00:00"
+    },
+    {
+      "name": "data/index.html",
+      "url": "https://openesmdata.org/docs/data/",
+      "bytes": 20994,
+      "sha256": "81cd985ce72674a34182dda201b12d2d2435cc303f16b993d011cded6d50284d",
+      "retrieved_utc": "2026-12-18T15:05:50+00:00"
+    },
+    {
+      "name": "SDERSvalid_dailyLife_manuscript.docx",
+      "url": "https://osf.io/preprints/psyarxiv/k7mgv_v1/download",
+      "bytes": 4801750,
+      "sha256": "2bb50a0840addf24b255935521dfee35bc02678f4f9a418683afe2f9541a0b9b",
+      "retrieved_utc": "2026-12-18T15:07:30+00:00"
+    },
+    {
+      "name": "6_SDERSvalid_dailyLife_H4toH7.R",
+      "url": "https://raw.githubusercontent.com/MaurizioSicorello/SDERSvalid_Analysis/d1d18278a8dfde923e511b3a322d606886300bc6/scripts/6_SDERSvalid_dailyLife_H4toH7.R",
+      "bytes": 36061,
+      "sha256": "ac987bad4db9ea899dc67fa195f2754859ee9f12c7f09e1ebe7ec5f5751b8389",
+      "retrieved_utc": "2026-12-18T15:07:28+00:00"
+    },
+    {
+      "name": "Syntax1_IndividualNetworks.R",
+      "url": "https://osf.io/download/8srwq/",
+      "bytes": 3143,
+      "sha256": "e311c40f0273ded1769ecceb457bcc3d12450fb6efcba28e71c2445742ce485a",
+      "retrieved_utc": "2026-12-18T15:06:54+00:00"
+    },
+    {
+      "name": "0073_sicorello/index.html",
+      "url": "https://openesmdata.org/datasets/0073_sicorello/",
+      "bytes": 41971,
+      "sha256": "09c5c0f3d765a2887fdf0e049cafb40e3219c464f02e38bd3d570ad5bc04c5d2",
+      "retrieved_utc": "2026-12-18T15:04:45+00:00"
+    },
+    {
+      "name": "sicapi",
+      "url": "https://zenodo.org/api/records/22809936",
+      "bytes": 4249,
+      "sha256": "b3a20831cb7ce58cbf6a5062fc55fff912be101a57fcbf4ac38db0788f59746a",
+      "retrieved_utc": "2026-12-18T15:05:00+00:00"
+    },
+    {
+      "name": "0032_grommisch/index.html",
+      "url": "https://openesmdata.org/datasets/0032_grommisch/",
+      "bytes": 23341,
+      "sha256": "80d28f50698d96a757854cb32238a81b608514d810eec78d1db1514945d1329f",
+      "retrieved_utc": "2026-12-18T15:04:45+00:00"
+    },
+    {
+      "name": "gromapi",
+      "url": "https://zenodo.org/api/records/22953059",
+      "bytes": 4802,
+      "sha256": "c897724c21bc6484c07c20fc9b72055ef854f8e523f9a7d9550e560a7e1aa057",
+      "retrieved_utc": "2026-12-18T15:05:00+00:00"
+    },
+    {
+      "name": "0006_rowland/index.html",
+      "url": "https://openesmdata.org/datasets/0006_rowland/",
+      "bytes": 18661,
+      "sha256": "4bcb8098386a54e5ec707a7c661aa4c1a914d593780da0ab05f84bf03a0a2fa2",
+      "retrieved_utc": "2026-12-18T15:04:45+00:00"
+    },
+    {
+      "name": "rowapi",
+      "url": "https://zenodo.org/api/records/17347352",
+      "bytes": 5036,
+      "sha256": "cc90a7ee0ca1e8b959c5f94e156e4c6985e3334129ca7dea34529fbc955966c3",
+      "retrieved_utc": "2026-12-18T15:05:00+00:00"
+    },
+    {
+      "name": "annotation.js",
+      "url": "https://raw.githubusercontent.com/davidmelhart/PAGAN/5decc6d1c4315274f2323cd8cf2d5dc705141cb6/static/js/annotation.js",
+      "sha256": "56a21d6452a42d071b262e7323d9a98859e44df0df47581992535d765935eaf8",
+      "bytes": 46836,
+      "retrieved_utc": "2026-12-18T15:16:26+00:00"
+    }
+  ],
+  "exploratory_addendum": {
+    "after": "First complete analysis under 9d79d372ca4ccca96bbea43ec94c74125e09b74a5e5d8da8ace95ca2c3e9ce77. Existing estimates and primary criteria remain frozen. Same participants reused.",
+    "checks": "Does elapsed time improve on constant partial carry? On Sicorello, minimize the identical development MAE for prefix + k(last-prefix), 0<=k<=1, by weighted median. Compare time profile vs fixed k and EWMA. For auxiliary covariates, also refit the AR reference on the identical available training rows. Report paired exploratory 95% intervals. No new model selection or independent confirmation."
+  }
+}

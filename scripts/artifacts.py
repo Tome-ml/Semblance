@@ -1,0 +1,345 @@
+"""Verify Semblance packages using only the Python standard library"""
+
+import argparse
+import hashlib
+import json
+import re
+import tarfile
+import tomllib
+import zipfile
+from email import message_from_bytes
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+VERSION = PROJECT["version"]
+DIST_NAME = PROJECT["name"].replace("-", "_")
+BASE = f"{DIST_NAME}-{VERSION}"
+WHEEL = BASE + "-py3-none-any.whl"
+SDIST = BASE + ".tar.gz"
+SDK_ROOT = f"Semblance-{VERSION}-windows-x64"
+SDK = SDK_ROOT + ".zip"
+PINS = "semblance-pins.json"
+CONFIG = "lib/cmake/Semblance/"
+HEADER = "include/semblance/semblance.hpp"
+LIB = "lib/Semblance.lib"
+SDK_FILES = {
+    f"{SDK_ROOT}/{name}": name
+    for name in (
+        HEADER,
+        LIB,
+        CONFIG + "SemblanceConfig.cmake",
+        CONFIG + "SemblanceConfig-release.cmake",
+        CONFIG + "SemblanceConfigVersion.cmake",
+    )
+} | {f"{SDK_ROOT}/LICENSE": CONFIG + "LICENSE"}
+ASSETS = (SDK, WHEEL)
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def encoded(value):
+    return (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
+
+
+def build_tag(commit):
+    require(re.fullmatch("[0-9a-f]{40}", commit), "Expected a full Git commit")
+    return f"v{VERSION}-build.{commit}"
+
+
+def check_versions(tag=None, commit=None):
+    require(
+        re.fullmatch(r"\d+\.\d+\.\d+", VERSION)
+        and PROJECT["name"] == "tome-ml-semblance"
+        and PROJECT["license"] == "Apache-2.0"
+        and not PROJECT.get("dependencies")
+        and PROJECT["requires-python"] == ">=3.12",
+        "Unexpected Python package metadata",
+    )
+    cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    require(
+        f"project(Semblance VERSION {VERSION} LANGUAGES CXX)" in cmake, "CMake version mismatch"
+    )
+    if tag is not None and tag != "v" + VERSION:
+        require(
+            commit is not None and tag == build_tag(commit),
+            "Tag does not match Semblance version and commit",
+        )
+
+
+def validate_python(out):
+    check_versions()
+    info = BASE + ".dist-info/"
+    sources = {
+        p.relative_to(ROOT / "src").as_posix() for p in (ROOT / "src/semblance").rglob("*.py")
+    }
+    require(
+        {"semblance/__init__.py", "semblance/learning/__init__.py"} <= sources,
+        "Missing Python package sources",
+    )
+    with tarfile.open(out / SDIST) as src, zipfile.ZipFile(out / WHEEL) as wheel:
+        for data in (src.extractfile(BASE + "/PKG-INFO").read(), wheel.read(info + "METADATA")):
+            meta = message_from_bytes(data)
+            require(
+                meta["Name"] == PROJECT["name"]
+                and meta["Version"] == VERSION
+                and meta["License-Expression"] == PROJECT["license"]
+                and meta.get_all("License-File") == ["LICENSE"]
+                and not meta.get_all("Requires-Dist")
+                and meta["Requires-Python"] == ">=3.12",
+                "Distribution metadata mismatch",
+            )
+        require(
+            b"Root-Is-Purelib: true" in wheel.read(info + "WHEEL"), "Expected a pure Python wheel"
+        )
+        wheel_files = {"src/" + name: name for name in sources}
+        wheel_files["LICENSE"] = info + "licenses/LICENSE"
+        metadata = ("METADATA", "WHEEL", "RECORD", "top_level.txt")
+        expected = [*wheel_files.values(), *(info + name for name in metadata)]
+        require(sorted(wheel.namelist()) == sorted(expected), "Unexpected wheel payload")
+
+        inputs = {
+            *wheel_files,
+            "README.md",
+            "pyproject.toml",
+            "tests/test_character.py",
+            "tests/test_performance.py",
+            "tests/test_validation.py",
+        }
+        generated = ("PKG-INFO", "SOURCES.txt", "dependency_links.txt", "top_level.txt")
+        sdist = inputs | {"PKG-INFO", "setup.cfg"}
+        sdist.update(f"src/{DIST_NAME}.egg-info/{name}" for name in generated)
+        for member in src:
+            if member.isdir():
+                continue
+            name = member.name.removeprefix(BASE + "/")
+            require(
+                member.isfile() and member.name.startswith(BASE + "/") and name in sdist,
+                f"Unexpected sdist file {name}",
+            )
+            sdist.remove(name)
+            if name in inputs:
+                data = (ROOT / name).read_bytes()
+                require(src.extractfile(member).read() == data, f"Source mismatch: {name}")
+                if name in wheel_files:
+                    require(wheel.read(wheel_files[name]) == data, f"Wheel mismatch: {name}")
+        require(not sdist, f"Missing sdist files: {sorted(sdist)}")
+
+
+def check_sdk(files, windows):
+    library = LIB if windows else "lib/libsemblance.a"
+    names = {library if name == LIB else name for name in SDK_FILES.values()}
+    require(files.keys() == names and all(files.values()), "Unexpected or missing SDK files")
+    require(files[library].startswith(b"!<arch>\n"), "Expected a static library")
+    require(files[CONFIG + "LICENSE"] == (ROOT / "LICENSE").read_bytes(), "SDK license mismatch")
+    require(files[HEADER] == (ROOT / "native" / HEADER).read_bytes(), "SDK header mismatch")
+    require(
+        f'set(PACKAGE_VERSION "{VERSION}")'.encode()
+        in files[CONFIG + "SemblanceConfigVersion.cmake"],
+        "SDK version mismatch",
+    )
+
+
+def read_sdk(prefix, windows):
+    files = {}
+    for path in prefix.rglob("*"):
+        require(not path.is_symlink() and not path.is_junction(), f"Unexpected link in SDK: {path}")
+        if path.is_file():
+            files[path.relative_to(prefix).as_posix()] = path.read_bytes()
+    check_sdk(files, windows)
+    return files
+
+
+def toolchain(build):
+    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
+    required = {
+        f"CMAKE_PROJECT_VERSION:STATIC={VERSION}",
+        "CMAKE_GENERATOR_PLATFORM:INTERNAL=x64",
+        "BUILD_TESTING:BOOL=ON",
+    }
+    require(required.issubset(cache), "Expected the tested Windows x64 build")
+    (compiler,) = (build / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake")
+    settings = compiler.read_text(encoding="utf-8")
+    version = re.search(r'set\(CMAKE_CXX_COMPILER_VERSION "([\d.]+)"', settings)
+    generator = next(
+        line.split("=", 1)[1] for line in cache if line.startswith("CMAKE_GENERATOR:INTERNAL=")
+    )
+    require(
+        version
+        and 'set(CMAKE_CXX_COMPILER_ID "MSVC")' in settings
+        and tuple(map(int, version[1].split("."))) >= (19, 43),
+        "Expected MSVC 19.43 or newer",
+    )
+    return dict(
+        compiler="MSVC " + version[1],
+        cmake=compiler.parent.name,
+        generator=generator,
+        runtime="MD",
+        floatingPoint="precise",
+    )
+
+
+def identity(commit):
+    require(re.fullmatch("[0-9a-f]{40}", commit), "Expected a full Git commit")
+    return dict(
+        project="Semblance",
+        version=VERSION,
+        commit=commit,
+        license="Apache-2.0",
+        configuration="sdk",
+        buildType="Release",
+        platform="windows",
+        architecture="x64",
+    )
+
+
+def package_sdk(path, files):
+    check_sdk(files, True)
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, installed in sorted(SDK_FILES.items()):
+            archive.writestr(
+                zipfile.ZipInfo(name), files[installed], compress_type=zipfile.ZIP_DEFLATED
+            )
+
+
+def read_archive(path):
+    with zipfile.ZipFile(path) as archive:
+        require(
+            sorted(archive.namelist()) == sorted(SDK_FILES)
+            and all(0 < i.file_size <= 128 << 20 for i in archive.infolist()),
+            "Unexpected SDK archive",
+        )
+        files = {name: archive.read(name) for name in SDK_FILES}
+    check_sdk({installed: files[name] for name, installed in SDK_FILES.items()}, True)
+    return files
+
+
+def source_digest():
+    """Hash Semblance sources in a stable order with normalized line endings."""
+    result = hashlib.sha256()
+    files = {}
+    paths = [
+        ROOT / name
+        for name in ("CMakeLists.txt", "pyproject.toml", "LICENSE", "README.md", "native", "src")
+    ]
+    while paths:
+        path = paths.pop()
+        require(not path.is_symlink() and not path.is_junction(), f"Unexpected source link: {path}")
+        if path.is_dir():
+            paths.extend(
+                child
+                for child in path.iterdir()
+                if child.name != "__pycache__" and not child.name.endswith(".egg-info")
+            )
+        else:
+            files[path.relative_to(ROOT).as_posix()] = path
+    for name, path in sorted(files.items()):
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+        result.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+    return result.hexdigest()
+
+
+def describe(out, commit, repository, tools, *, trusted=None):
+    require(
+        re.fullmatch(r"MSVC 19\.\d+\.[\d.]+", tools.get("compiler", ""))
+        and int(tools["compiler"].split(".")[1]) >= 43
+        and tools.get("generator", "").startswith("Visual Studio ")
+        and tools.get("cmake")
+        and tools.get("runtime") == "MD"
+        and tools.get("floatingPoint") == "precise",
+        "Incompatible SDK toolchain",
+    )
+    assets = {}
+    for name in ASSETS:
+        path = out / name
+        with path.open("rb") as stream:
+            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+        if trusted is not None:
+            require(checksum == trusted["assets"][name]["sha256"], f"Untrusted asset: {name}")
+        assets[name] = dict(size=path.stat().st_size, sha256=checksum)
+    release = encoded(dict(identity(commit), repository=repository, assets=assets, toolchain=tools))
+    pins = dict(
+        repository=repository,
+        version=VERSION,
+        revision=commit,
+        directory=".",
+        sha256=source_digest(),
+        wheel=WHEEL,
+        sdk=SDK,
+        assets=assets,
+        toolchain=tools,
+        manifestSha256=digest(release),
+    )
+    pin_bytes = encoded(pins)
+    sums = {name: detail["sha256"] for name, detail in assets.items()}
+    sums[SDIST] = digest((out / SDIST).read_bytes())
+    sums.update({"release.json": pins["manifestSha256"], PINS: digest(pin_bytes)})
+    checksums = "".join(f"{sha}  {name}\n" for name, sha in sorted(sums.items())).encode()
+    return {"release.json": release, PINS: pin_bytes, "SHA256SUMS": checksums}
+
+
+def write_release(out, commit, repository, tools):
+    for name, data in describe(out, commit, repository, tools).items():
+        (out / name).write_bytes(data)
+
+
+def verify(out, commit, repository, *, pins=None, destination=None):
+    trusted = json.loads(pins.read_bytes()) if pins else None
+    if pins:
+        require(
+            trusted["revision"] == commit
+            and trusted["repository"] == repository
+            and trusted["version"] == VERSION,
+            "Untrusted release identity",
+        )
+    manifest = json.loads((out / "release.json").read_bytes())
+    require(
+        all(manifest.get(k) == v for k, v in identity(commit).items()),
+        "Invalid release.json identity",
+    )
+    expected = describe(out, commit, repository, manifest["toolchain"], trusted=trusted)
+    require(
+        {p.name for p in out.iterdir()} == {*ASSETS, SDIST, *expected}
+        and all(p.is_file() and not p.is_symlink() for p in out.iterdir()),
+        "Unexpected release files",
+    )
+    files = read_archive(out / SDK)
+    validate_python(out)
+    for name, data in expected.items():
+        require((out / name).read_bytes() == data, f"Invalid {name}")
+    if pins:
+        require(
+            json.loads(expected[PINS]) == trusted,
+            "Pins differ from the trusted copy",
+        )
+    if destination:
+        destination.mkdir(parents=True)
+        for name, data in files.items():
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument(
+        "--repository", help="Expected owner/repo (omit for a local build without a remote)"
+    )
+    parser.add_argument("--tag")
+    parser.add_argument("--pins", type=Path)
+    parser.add_argument("--extract", type=Path)
+    args = parser.parse_args()
+    check_versions(args.tag, args.commit)
+    if args.extract and not args.pins:
+        parser.error("Use --pins with a trusted file before extraction")
+    verify(args.directory, args.commit, args.repository, pins=args.pins, destination=args.extract)
+    print("Verified Semblance", VERSION, args.commit)

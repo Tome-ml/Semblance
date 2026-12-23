@@ -1,0 +1,191 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace semblance {
+
+struct Personality {
+    double valence_sensitivity = 1, arousal_sensitivity = 1, half_life = 60;
+    double agency = .5, affiliation = .5, caution = .5, social_susceptibility = .5;
+};
+
+struct Emotion {
+    double valence = 0, arousal = 0, fear = 0, anger = 0, distress = 0;
+    double composure() const { return 1 - (fear + anger + distress + arousal) / 4; }
+};
+
+struct Appraisal {
+    double control, uncertainty, familiarity, remembered_adversity, danger;
+    double gain() const { return 1 + .3 * danger + .2 * uncertainty - .25 * familiarity; }
+};
+
+struct Decision {
+    Appraisal appraisal;
+    Emotion emotion;
+    double self_preservation, cooperation, hesitation, avoidance, withdrawal, initiative;
+};
+
+struct Expectation {
+    double adverse = 0, support = 0;
+    uint64_t observations = 0;
+    bool consistent() const {
+        return observations < (1ULL << 53) && adverse >= 0 && adverse <= support &&
+               support <= observations;
+    }
+    double probability() const { return (adverse + 1) / (support + 2); }
+    double uncertainty() const;
+    double influence() const { return (2 * probability() - 1) * support / (support + 2); }
+    Expectation updated(bool outcome, double retention = 1, double weight = 1) const;
+};
+
+struct Experience {
+    double time;
+    std::string label;
+    double valence, arousal;
+    std::optional<bool> outcome = {};
+    double control = .5, uncertainty = .5, danger = 0, weight = 1;
+    std::optional<double> stimulus = {};
+};
+
+enum class Expression { alarm, reassurance, ambiguity };
+
+struct SocialSignal {
+    double time;
+    std::string event, source, recipient;
+    Expression expression;
+    double intensity;
+};
+
+struct Profile {
+    double resting = .08, sensitivity = 1, onset = 15, recovery = 60, strain = 90, physical = 40,
+           coupling = .1;
+    static Profile individual(std::string_view id);
+};
+
+struct Measurement {
+    double time;
+    std::string context;
+    double excess;
+    bool independent = false, contaminated = false, followup = false;
+};
+
+struct Physiology {
+    Profile profile;
+    double acute = 0, strain = 0, peak = 0, demand = 0;
+    std::optional<double> time, exertion;
+    double activation() const {
+        return 1 - (1 - profile.resting) * (1 - acute) * (1 - exertion.value_or(0));
+    }
+    double recovered() const { return peak ? 1 - acute / peak : 1; }
+};
+
+struct Performance {
+    double load, motor_stability, attention_stability, latency_cost;
+};
+Performance performance(const Personality &, const Appraisal &, const Emotion &, double proficiency,
+                        double resilience, double pressure, double expectation = 0,
+                        const std::optional<Physiology> &body = {});
+
+// String seeds reproduce Python random sequences
+class Random {
+    std::array<uint32_t, 624> words;
+    size_t cursor = words.size();
+    uint32_t next();
+    double gamma(double shape);
+
+public:
+    explicit Random(std::string_view seed);
+    double uniform(double low = 0, double high = 1);
+    double beta(double a, double b);
+    double triangular(double radius);
+};
+
+class Character {
+public:
+    Character(std::string id, Personality traits = {}, bool learning = false,
+              size_t memory_limit = 0, std::optional<Profile> body = {});
+    const Personality &traits() const { return personality; }
+    const std::string &id() const { return identity; }
+    const std::optional<Physiology> &body() const { return physiology; }
+    const std::deque<Experience> &memory() const { return history; }
+    uint64_t experience_count() const { return count; }
+    Emotion emotion_at(double time, double recovery_rate = 1) const;
+    void advance(double time, double recovery_rate = 1, double demand = 0,
+                 std::optional<double> body_demand = {}, std::optional<double> exertion = {});
+    void advance_body(double time, double demand = 0, std::optional<double> exertion = {});
+    void reset_body(double time);
+    std::optional<Expectation> measure(const Measurement &);
+    Expectation expectation(const std::string &label, bool witnessed = false) const;
+    Expectation learn(const std::string &label, bool adverse, bool witnessed = false,
+                      double retention = 1, double weight = 1);
+    std::pair<double, double> context(const std::string &key, double now, double demand);
+    Decision tendencies(const Appraisal &, const Emotion &) const;
+    Decision respond(const Experience &, bool recall = true, std::optional<Expectation> prior = {});
+    Emotion observe(const Experience &);
+    std::optional<Decision> receive(const SocialSignal &, bool recall = true,
+                                    std::optional<Expectation> prior = {});
+    std::string save() const;
+    static Character restore(std::string_view data);
+
+private:
+    std::string identity;
+    Personality personality;
+    bool learning;
+    size_t limit;
+    uint64_t count = 0;
+    Emotion emotion;
+    std::optional<double> time;
+    std::optional<Physiology> physiology;
+    std::string body_context;
+    std::optional<double> last_sample, social_time;
+    std::optional<Measurement> pending;
+    std::deque<Measurement> samples;
+    double social_load = 0;
+    std::deque<Experience> history;
+    std::deque<std::string> received;
+    struct Trace {
+        std::string key;
+        double time, amount, impact;
+    };
+    std::deque<Trace> traces, places, relationships;
+    std::array<std::map<std::string, Expectation>, 2> beliefs;
+    void cue(double, double familiarity, double influence);
+    static bool valid_context(std::string_view);
+    static void validate(const Profile &);
+    static void validate(const Experience &);
+    Appraisal appraise(const Experience &, const Expectation &, double mass, double impact);
+    Emotion record(const Experience &, const Expectation &, Appraisal *, bool recall);
+};
+
+struct Preference {
+    std::vector<double> probabilities;
+    uint64_t observations;
+    double evidence;
+    double uncertainty(size_t choice) const;
+    double majority_lower_bound(size_t choice) const;
+};
+
+class Preferences {
+    std::vector<double> weights;
+    uint64_t observations = 0;
+    double retention;
+
+public:
+    explicit Preferences(size_t categories, double retention = 1);
+    double discount() const { return retention; }
+    Preference predict() const;
+    Preference observe(size_t choice);
+    std::string save() const;
+    static Preferences restore(std::string_view data);
+};
+
+} // namespace semblance

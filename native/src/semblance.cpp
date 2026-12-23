@@ -1,0 +1,468 @@
+#include <semblance/semblance.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+#include <stdexcept>
+
+namespace semblance {
+namespace {
+bool valid(double x) {
+    return x >= 0 && x <= 1;
+}
+double unit(double x) {
+    return std::clamp(x, 0., 1.);
+}
+double decay(double dt, double half) {
+    return std::pow(.5, dt / half);
+}
+void require(bool ok) {
+    if (!ok)
+        throw std::invalid_argument("Invalid Semblance observation or parameter");
+}
+} // namespace
+
+void Character::validate(const Experience &e) {
+    require(!e.label.empty() && std::isfinite(e.valence) && std::isfinite(e.arousal) &&
+            valid(e.control) && valid(e.uncertainty) && valid(e.danger) && e.weight > 0 &&
+            e.weight <= 1 && std::abs(e.stimulus.value_or(0)) <= 1);
+}
+
+Performance performance(const Personality &traits, const Appraisal &a, const Emotion &e,
+                        double proficiency, double resilience, double pressure, double expectation,
+                        const std::optional<Physiology> &body) {
+    double strain = body ? body->strain : 0, exertion = body ? body->exertion.value_or(0) : 0;
+    for (double v : {proficiency, resilience, pressure, strain, exertion, a.control, a.uncertainty,
+                     a.familiarity, a.danger, e.fear, e.distress, e.anger, e.arousal, traits.agency,
+                     traits.caution})
+        require(valid(v));
+    require(std::abs(expectation) <= 1 && std::isfinite(a.remembered_adversity));
+    double control = .7 * a.control + .3 * traits.agency;
+    double threat = unit(a.danger + .15 * expectation);
+    double demand = .32 * pressure + .28 * e.distress + .20 * e.fear + .20 * threat;
+    double load = unit(demand * (1 + .25 * e.arousal * (1 - control)) + .18 * strain);
+    double cost =
+        load * (1 - .35 * resilience) * (1 - .30 * proficiency) * (1 - .18 * a.familiarity);
+    double motor = cost * (.55 + .25 * (1 - e.composure()) + .20 * (1 - control)) + .2 * exertion;
+    double attention = cost * (.45 + .35 * a.uncertainty + .20 * (1 - control));
+    return {load, 1 - unit(motor), 1 - attention,
+            attention * (.45 + .35 * traits.caution + .20 * a.uncertainty)};
+}
+
+double Expectation::uncertainty() const {
+    double p = probability();
+    return std::sqrt(p * (1 - p) / (support + 3));
+}
+
+Expectation Expectation::updated(bool outcome, double retention, double weight) const {
+    require(consistent() && observations + 1 < (1ULL << 53) && valid(retention) && valid(weight) &&
+            weight > 0);
+    return {adverse * retention + weight * outcome, support * retention + weight, observations + 1};
+}
+
+Preferences::Preferences(size_t categories, double r) : weights(categories), retention(r) {
+    require(categories >= 2 && valid(r));
+}
+
+Preference Preferences::predict() const {
+    double mass = std::accumulate(weights.begin(), weights.end(), 0.);
+    Preference p{weights, observations, mass};
+    for (double &x : p.probabilities)
+        x = (x + 1) / (mass + weights.size());
+    return p;
+}
+
+double Preference::uncertainty(size_t choice) const {
+    double p = probabilities.at(choice);
+    return std::sqrt(p * (1 - p) / (evidence + probabilities.size() + 1));
+}
+
+double Preference::majority_lower_bound(size_t choice) const {
+    const double margin = std::max(0., probabilities.at(choice) - .5);
+    const double deviation = uncertainty(choice);
+    return margin ? margin * margin / (margin * margin + deviation * deviation) : 0;
+}
+
+Preference Preferences::observe(size_t choice) {
+    require(choice < weights.size() && observations < (1ULL << 53) - 1);
+    auto prior = predict();
+    for (auto &x : weights)
+        x *= retention;
+    weights[choice] += 1;
+    ++observations;
+    return prior;
+}
+
+Character::Character(std::string id, Personality p, bool learn, size_t n,
+                     std::optional<Profile> body)
+    : identity(std::move(id)), personality(p), learning(learn), limit(n) {
+    require(std::isfinite(p.valence_sensitivity) && p.valence_sensitivity >= 0 &&
+            std::isfinite(p.arousal_sensitivity) && p.arousal_sensitivity >= 0 &&
+            std::isfinite(p.half_life) && p.half_life > 0 && valid(p.agency) &&
+            valid(p.affiliation) && valid(p.caution) && valid(p.social_susceptibility));
+    if (body) {
+        validate(*body);
+        physiology.emplace().profile = *body;
+    }
+}
+
+void Character::validate(const Profile &p) {
+    require(p.resting >= 0 && p.resting <= .5 && p.sensitivity >= .25 && p.sensitivity <= 2 &&
+            p.coupling >= 0 && p.coupling <= .2);
+    for (double half : {p.onset, p.recovery, p.strain, p.physical})
+        require(half >= 1 && half <= 600);
+}
+
+Expectation Character::expectation(const std::string &key, bool witnessed) const {
+    const auto &channel = beliefs[witnessed];
+    auto it = channel.find(key);
+    return it == channel.end() ? Expectation{} : it->second;
+}
+
+Expectation Character::learn(const std::string &key, bool adverse, bool witnessed, double retention,
+                             double weight) {
+    require(!key.empty());
+    auto &channel = beliefs[witnessed];
+    const auto it = channel.lower_bound(key);
+    const auto prior = it != channel.end() && it->first == key ? it->second : Expectation{};
+    const auto posterior = prior.updated(adverse, retention, weight);
+    if (!learning)
+        return prior;
+    return channel.insert_or_assign(it, key, posterior)->second;
+}
+
+Emotion Character::emotion_at(double now, double rate) const {
+    require(std::isfinite(now) && valid(rate) && (!time || now >= *time));
+    if (!time || now == *time || rate == 0)
+        return emotion;
+    double r = decay((now - *time) * rate, personality.half_life);
+    return {emotion.valence * r, emotion.arousal * r, emotion.fear * r, emotion.anger * r,
+            emotion.distress * r};
+}
+
+void Character::advance(double now, double rate, double demand, std::optional<double> body_demand,
+                        std::optional<double> exertion) {
+    require(valid(demand));
+    auto next = emotion_at(now, rate);
+    advance_body(now, body_demand.value_or(demand), exertion);
+    const auto &p = personality;
+    double drive = demand * p.arousal_sensitivity / 12;
+    if (drive && time && now > *time) {
+        double total = rate / p.half_life + drive;
+        double keep = std::pow(.5, (now - *time) * total);
+        double load = (1 - keep) * drive / total;
+        double vulnerability = (1 + p.caution - p.agency) / 2;
+        next.valence = emotion.valence * keep - load * std::min(.8, .45 * p.valence_sensitivity);
+        next.arousal = emotion.arousal * keep + load * .85;
+        next.fear = emotion.fear * keep + load * (.22 + .55 * vulnerability);
+        next.distress = emotion.distress * keep + load * (.18 + .52 * vulnerability);
+    }
+    emotion = next;
+    time = now;
+}
+
+void Character::reset_body(double now) {
+    require(std::isfinite(now));
+    if (!physiology)
+        return;
+    *physiology = Physiology{.profile = physiology->profile, .time = now, .exertion = {}};
+    samples.clear();
+    pending.reset();
+    last_sample.reset();
+    body_context.clear();
+}
+
+void Character::advance_body(double now, double demand, std::optional<double> exertion) {
+    if (!physiology)
+        return;
+    require(std::isfinite(now) && valid(demand) && valid(exertion.value_or(0)));
+    if (!physiology->time || now < *physiology->time)
+        return reset_body(now);
+    auto &b = *physiology;
+    double dt = now - *b.time;
+    b.time = now;
+    if (demand || exertion.value_or(0))
+        pending.reset();
+    if (!dt)
+        return;
+    if (!std::isfinite(dt))
+        return reset_body(now);
+    const auto &p = b.profile;
+    b.demand = demand;
+    double target = unit(demand * p.sensitivity);
+    double adjustment =
+        body_context.empty() ? 0 : expectation("physiology/recovery/" + body_context).influence();
+    bool rising = target > b.acute;
+    double half = rising ? p.onset : p.recovery * (1 + .2 * adjustment);
+    double k = std::log(2.) / half, j = std::log(2.) / p.strain;
+    double a = std::exp(-k * dt), s = std::exp(-j * dt);
+    double cross = std::abs(k - j) < 1e-10 ? j * dt * s : j * (a - s) / (j - k);
+    b.strain = unit(target + (b.strain - target) * s + (b.acute - target) * cross);
+    b.acute = unit(target + (b.acute - target) * a);
+    if (rising)
+        b.peak = b.acute;
+    if (exertion)
+        b.exertion = unit(*exertion + (b.exertion.value_or(0) - *exertion) *
+                                          std::exp(-std::log(2.) * dt / p.physical));
+    else
+        b.exertion.reset();
+}
+
+void Character::cue(double intensity, double familiarity, double influence) {
+    auto &b = *physiology;
+    if (!intensity)
+        return;
+    pending.reset();
+    if (intensity < 0)
+        b.acute *= 1 + intensity;
+    else {
+        double pulse = intensity * b.profile.sensitivity * (1 + .2 * familiarity * influence);
+        if (pulse > b.acute)
+            b.acute = b.peak = unit(pulse);
+    }
+}
+
+bool Character::valid_context(std::string_view key) {
+    if (key.size() <= 64)
+        return !key.empty();
+    // Python limits keys to 64 Unicode code points
+    unsigned remaining = 0, count = 0;
+    for (unsigned char byte : key) {
+        if (remaining) {
+            if ((byte & 0xc0) != 0x80)
+                return false;
+            --remaining;
+        } else {
+            if (++count > 64 || (byte >= 0x80 && byte < 0xc2) || byte > 0xf4)
+                return false;
+            remaining = (byte >= 0xc2) + (byte >= 0xe0) + (byte >= 0xf0);
+        }
+    }
+    return remaining == 0;
+}
+
+std::optional<Expectation> Character::measure(const Measurement &s) {
+    require(std::isfinite(s.time) && valid(s.excess) && valid_context(s.context));
+    if (!physiology || (last_sample && s.time <= *last_sample) ||
+        (physiology->time && s.time < *physiology->time))
+        return {};
+    const auto previous = pending;
+    const bool independent = s.independent && !s.contaminated;
+    if (independent)
+        advance(s.time);
+    pending.reset();
+    last_sample = s.time;
+    if (!independent)
+        return {};
+    if (s.followup) {
+        if (!previous || previous->context != s.context || s.time - previous->time < 59 ||
+            s.time - previous->time > 61)
+            return {};
+        return learn("physiology/recovery/" + s.context, s.excess > previous->excess / 2, false,
+                     .95);
+    }
+    if (s.excess < .05)
+        return {};
+    pending = s;
+    auto it = std::ranges::find(samples, s.context, &Measurement::context);
+    if (it == samples.end()) {
+        if (samples.size() == 64)
+            samples.pop_front();
+        samples.push_back(s);
+        return {};
+    }
+    const double elapsed = s.time - it->time, change = s.excess - it->excess;
+    *it = s;
+    if (elapsed <= 61 || std::abs(change) < .05)
+        return {};
+    return learn("physiology/response/" + s.context, change > 0, false, .95);
+}
+
+std::pair<double, double> Character::context(const std::string &key, double now, double demand) {
+    require(valid_context(key) && std::isfinite(now) && valid(demand));
+    require(places.empty() || now >= places.back().time);
+    auto it = std::ranges::find(places, key, &Trace::key);
+    double residual = 0, exposure = 0;
+    if (it != places.end()) {
+        const double dt = now - it->time;
+        const double gain = dt <= 3 && it + 1 == places.end() ? 1. / 25 : 0;
+        const double rate = gain + 1. / 480, equilibrium = gain / rate;
+        residual = it->impact * decay(dt, 80);
+        exposure = equilibrium + (it->amount - equilibrium) * std::pow(.5, dt * rate);
+        places.erase(it);
+    }
+    if (places.size() == std::min<size_t>(32, limit ? limit : 32))
+        places.pop_front();
+    places.push_back({key, now, exposure, std::max(residual, demand)});
+    return {exposure, residual};
+}
+
+Decision Character::tendencies(const Appraisal &a, const Emotion &e) const {
+    const auto &p = personality;
+    const double composure = e.composure();
+    const double preserve = unit(.5 * a.danger + .3 * e.fear + .2 * p.caution);
+    return {
+        a,
+        e,
+        preserve,
+        unit(.55 * p.affiliation + .3 * composure + .15 * std::max(e.valence, 0.) - .3 * e.anger),
+        unit(.4 * a.uncertainty + .3 * e.fear + .3 * (1 - a.control)),
+        unit(.6 * preserve + .25 * e.fear + .15 * a.uncertainty),
+        unit(.4 * preserve + .4 * e.distress + .2 * (1 - a.control)),
+        unit(.4 * p.agency + .3 * a.control + .3 * composure - .3 * preserve - .2 * a.uncertainty)};
+}
+
+Appraisal Character::appraise(const Experience &e, const Expectation &prior, double mass,
+                              double impact) {
+    double familiarity = mass / (1 + mass), remembered = impact / (1 + mass);
+    double control = .65 * e.control + .35 * personality.agency;
+    double uncertainty = unit(.5 * e.uncertainty + .3 * prior.uncertainty() * std::sqrt(12.) +
+                              .2 * (1 - familiarity));
+    if (physiology) {
+        double stimulus = e.stimulus.value_or(e.danger);
+        double load = .5 * (physiology->acute + physiology->strain);
+        double shift = physiology->profile.coupling * stimulus * load * (1 - control);
+        control = unit(control - shift);
+        uncertainty = unit(uncertainty + shift);
+        if (stimulus) {
+            body_context = e.label;
+            cue(stimulus, familiarity, expectation("physiology/response/" + e.label).influence());
+        }
+    }
+    double danger = unit(
+        e.danger * (1 + .4 * (personality.caution - control) + .5 * (prior.probability() - .5)) +
+        .35 * remembered);
+    return {control, uncertainty, familiarity, remembered, danger};
+}
+
+Emotion Character::record(const Experience &e, const Expectation &prior, Appraisal *a,
+                          bool use_memory) {
+    validate(e);
+    auto state = emotion_at(e.time);
+    auto trace = std::ranges::find(traces, e.label, &Trace::key);
+    double mass = 0, impact = 0;
+    if (trace != traces.end()) {
+        const double retained = decay(e.time - trace->time, 120);
+        mass = trace->amount * retained;
+        impact = trace->impact * retained;
+    }
+    advance_body(e.time);
+    if (a)
+        *a = appraise(e, prior, use_memory ? mass : 0, use_memory ? impact : 0);
+    else if (physiology)
+        cue(e.stimulus.value_or(e.danger), 0, 0);
+
+    double scale = learning ? 1 + .4 * (prior.probability() - .5) : 1;
+    if (a)
+        scale *= a->gain();
+    scale *= e.weight;
+    state.valence =
+        std::clamp(state.valence + e.valence * personality.valence_sensitivity * scale, -1., 1.);
+    state.arousal = unit(state.arousal + e.arousal * personality.arousal_sensitivity * scale);
+    if (a) {
+        double negative = std::max(0., -state.valence), blend = .4 * e.weight;
+        state.fear = (1 - blend) * state.fear +
+                     blend * a->danger * (1 - a->control + state.arousal + a->uncertainty) / 3;
+        state.anger = (1 - blend) * state.anger + blend * negative * a->control * state.arousal;
+        state.distress = (1 - blend) * state.distress + blend * negative * (1 - a->control);
+    }
+    if (e.outcome)
+        learn(e.label, *e.outcome);
+    if (trace != traces.end())
+        traces.erase(trace);
+    if (limit && traces.size() == limit)
+        traces.pop_front();
+    traces.push_back(
+        {e.label, e.time, mass + e.weight, impact - e.weight * std::clamp(e.valence, -1., 1.)});
+    history.push_back(e); // The input may reference the oldest event
+    if (limit && history.size() > limit)
+        history.pop_front();
+    ++count;
+    time = history.back().time;
+    return emotion = state;
+}
+
+Emotion Character::observe(const Experience &e) {
+    return record(e, expectation(e.label), nullptr, false);
+}
+
+Decision Character::respond(const Experience &e, bool use_memory,
+                            std::optional<Expectation> external) {
+    require(!external || external->consistent());
+    const auto prior = learning && external ? *external : expectation(e.label);
+    Appraisal appraisal;
+    const auto state = record(e, prior, &appraisal, use_memory);
+    return tendencies(appraisal, state);
+}
+
+std::optional<Decision> Character::receive(const SocialSignal &s, bool use_memory,
+                                           std::optional<Expectation> external) {
+    require(!s.event.empty() && !s.source.empty() && !s.recipient.empty() && valid(s.intensity) &&
+            std::isfinite(s.time) && (!external || external->consistent()));
+    if (s.recipient != identity || s.source == identity ||
+        std::ranges::find(received, s.event) != received.end())
+        return {};
+    auto before = emotion_at(s.time);
+    struct Cue {
+        const char *name;
+        double direction, valence, arousal, danger, uncertainty, stimulus;
+    };
+    static constexpr std::array<Cue, 3> cues{{{"social alarm", -1, -.16, .20, .55, .7, .55},
+                                              {"social reassurance", 1, .12, -.16, 0, .1, -.25},
+                                              {"social ambiguity", 0, -.04, .06, .1, 1, .1}}};
+    const auto index = static_cast<size_t>(s.expression);
+    require(index < cues.size());
+    const auto &c = cues[index];
+    if (limit && received.size() == limit)
+        received.pop_front();
+    received.push_back(s.event);
+    double load = social_load * decay(s.time - social_time.value_or(s.time), 20);
+    double susceptibility = personality.social_susceptibility;
+    double trust = 0, conflict = 0, strength = 0, balance = 0;
+    auto it =
+        use_memory ? std::ranges::find(relationships, s.source, &Trace::key) : relationships.end();
+    if (it != relationships.end()) {
+        const double retained = decay(s.time - it->time, 120);
+        strength = it->amount * retained;
+        balance = it->impact * retained;
+        double familiar = strength / (2 + strength),
+               agreement = c.direction * balance / (1 + strength);
+        conflict = std::max(0., -agreement);
+        if (c.direction > 0)
+            trust = std::max(0., agreement) * familiar * personality.affiliation;
+        susceptibility = unit(susceptibility * (1 + .3 * agreement - .12 * familiar + .22 * trust));
+    }
+    if (learning && external && c.direction)
+        susceptibility = unit(susceptibility * (1 - .25 * c.direction * external->influence()));
+    double weight = s.intensity * susceptibility * (1 - load);
+    if (weight < .01)
+        return {};
+    if (use_memory) {
+        if (it != relationships.end())
+            relationships.erase(it);
+        if (relationships.size() == std::min<size_t>(64, limit ? limit : 64))
+            relationships.pop_front();
+        relationships.push_back(
+            {s.source, s.time, strength + s.intensity, balance + c.direction * s.intensity});
+    }
+    social_load = load + weight;
+    social_time = s.time;
+    const double valence =
+        c.valence * (1 - std::max(0., c.valence > 0 ? before.valence : -before.valence));
+    const double arousal = c.arousal * (c.arousal > 0 ? 1 - before.arousal : before.arousal);
+    const double control = .5 + .12 * trust * weight;
+    const double uncertainty =
+        unit(.5 + weight * (c.uncertainty - .5 + .22 * conflict - .14 * trust));
+    return respond({s.time,
+                    c.name,
+                    valence,
+                    arousal,
+                    {},
+                    control,
+                    uncertainty,
+                    c.danger * weight,
+                    weight,
+                    c.stimulus * weight},
+                   use_memory);
+}
+} // namespace semblance
