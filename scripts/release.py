@@ -1,4 +1,4 @@
-"""Check the push range, then publish the verified Windows job output under the release lock."""
+"""Validate the push range and publish versions newer than the latest stable release."""
 
 import json
 import os
@@ -14,7 +14,7 @@ from artifacts import require, version_tuple
 from build import git
 
 
-def increased(event, ref, payload, head):
+def is_main_push(event, ref, payload, head):
     art.check_versions()
     require(git("rev-parse", "HEAD") == head, "Unexpected checkout")
     if event == "pull_request":
@@ -29,7 +29,8 @@ def increased(event, ref, payload, head):
     previous = tomllib.loads(git("show", f"{base}:pyproject.toml"))["project"]["version"]
     old, new = version_tuple(previous), version_tuple(art.VERSION)
     require(new >= old, f"Version regression from {previous} to {art.VERSION}")
-    return event == "push" and new > old
+    # A failed build can leave an unchanged version waiting for publication
+    return event == "push"
 
 
 def notes(log):
@@ -148,7 +149,10 @@ def candidate(head, assets=None):
         return None
     target = tag_target()
     if current and not current["draft"]:
-        require(target == head and current["name"] == art.TAG, "Version already published")
+        require(target and current["name"] == art.TAG, "Invalid published release")
+        if target != head:
+            require(assets is None, "Version already published")
+            git("merge-base", "--is-ancestor", target, head)
         verify_uploads(f"releases/{current['id']}/assets", assets)
         print(f"Already published {art.TAG}")
         return None
@@ -213,7 +217,7 @@ def publish(head, manifest, out):
 if __name__ == "__main__":
     env = os.environ
     sha = env["GITHUB_SHA"]
-    eligible = increased(
+    eligible = is_main_push(
         env["GITHUB_EVENT_NAME"],
         env["GITHUB_REF"],
         json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes()),

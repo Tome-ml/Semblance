@@ -236,7 +236,7 @@ Use `again` for gameplay alone. The full run also downloads the survey data and 
 
 Set `project.version` in `pyproject.toml` to a stable `MAJOR.MINOR.PATCH`. During initial development, use a patch for fixes, research corrections and behavior-preserving optimizations, and a minor for new features or meaningful API changes. Reserve 1.0.0 for the stable API and later major releases for incompatible changes.
 
-A push to `main` that raises the version publishes the tested Windows SDK and wheel after all checks pass. Pull requests, manual runs and unchanged versions only verify. Release notes use commit subjects and merged PR titles since the previous release. Use `research: …` for findings or `BREAKING CHANGE: …` for incompatibilities.
+A push to `main` publishes the tested Windows SDK and wheel after all checks pass if the version exceeds the latest stable GitHub release. If CI fails, the next push can release the same version. Pull requests, manual runs and already published versions only verify. Release notes use commit subjects and merged PR titles since the previous release. Use `research: …` for findings or `BREAKING CHANGE: …` for incompatibilities.
 
 ## License
 

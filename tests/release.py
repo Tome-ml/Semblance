@@ -28,17 +28,17 @@ class Policy(unittest.TestCase):
                 with patch.object(
                     release, "git", side_effect=[HEAD, "", '[project]\nversion="0.9.0"']
                 ) as git:
-                    self.assertEqual(release.increased("push", MAIN, PUSH, HEAD), new != "0.9.0")
+                    self.assertTrue(release.is_main_push("push", MAIN, PUSH, HEAD))
                     git.assert_called_with("show", f"{BASE}:pyproject.toml")
 
     def test_non_publishing_events(self):
         with patch.object(
             release, "git", side_effect=[HEAD, HEAD, HEAD, "", '[project]\nversion="0.0.0"']
         ):
-            self.assertFalse(release.increased("workflow_dispatch", MAIN, {}, HEAD))
-            self.assertFalse(release.increased("push", "refs/heads/other", PUSH, HEAD))
+            self.assertFalse(release.is_main_push("workflow_dispatch", MAIN, {}, HEAD))
+            self.assertFalse(release.is_main_push("push", "refs/heads/other", PUSH, HEAD))
             event = {"pull_request": {"base": {"sha": BASE}}}
-            self.assertFalse(release.increased("pull_request", MAIN, event, HEAD))
+            self.assertFalse(release.is_main_push("pull_request", MAIN, event, HEAD))
 
     def test_invalid_or_missing_history(self):
         malformed = "1 1.0 v1.2.3 01.2.3 1.02.3 1.2.03 1.2.-1 1.2.3rc 1.2.3+build 1.2.3-rc.1"
@@ -46,17 +46,17 @@ class Policy(unittest.TestCase):
             self.assertRaises(ValueError, art.version_tuple, v)
         with patch.object(release, "git", return_value=HEAD):
             self.assertRaises(
-                ValueError, release.increased, "push", MAIN, dict(PUSH, before="0" * 40), HEAD
+                ValueError, release.is_main_push, "push", MAIN, dict(PUSH, before="0" * 40), HEAD
             )
         with patch.object(
             release, "git", side_effect=[HEAD, subprocess.CalledProcessError(1, "git")]
         ):
             self.assertRaises(
-                subprocess.CalledProcessError, release.increased, "push", MAIN, PUSH, HEAD
+                subprocess.CalledProcessError, release.is_main_push, "push", MAIN, PUSH, HEAD
             )
         with patch.object(release, "git", side_effect=[HEAD, "", '[project]\nversion="100.0.0"']):
             self.assertRaisesRegex(
-                ValueError, "regression", release.increased, "push", MAIN, PUSH, HEAD
+                ValueError, "regression", release.is_main_push, "push", MAIN, PUSH, HEAD
             )
 
     def test_notes(self):
@@ -122,6 +122,19 @@ class Publication(unittest.TestCase):
 
     def publish(self):
         release.publish(HEAD, self.manifest, self.out)
+
+    def test_retry_unchanged_version_until_published(self):
+        previous = f'[project]\nversion="{art.VERSION}"'
+        with patch.object(release, "git", side_effect=[HEAD, "", previous]):
+            self.assertTrue(release.is_main_push("push", MAIN, PUSH, HEAD))
+        self.assertIsNotNone(release.candidate(HEAD))
+        self.assertFalse(self.writes)
+        self.publish()
+        self.assertIsNone(release.candidate(HEAD))
+        later = "c" * 40
+        self.assertIsNone(release.candidate(later))
+        release.git.assert_called_with("merge-base", "--is-ancestor", HEAD, later)
+        self.assertEqual(len(self.writes), 4)
 
     def test_legacy_then_publish_once(self):
         self.assertEqual(release.history()[0], (0, 1, 0))
