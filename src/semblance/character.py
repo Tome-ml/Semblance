@@ -5,6 +5,7 @@ from .appraisal import Appraisal, appraise
 from .decisions import Decision, tendencies
 from .emotion import Emotion, EmotionalState
 from .learning.expectations import Expectation
+from .learning.outcomes import OutcomeLearner
 from .memory import Experience, Memory, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile
@@ -136,6 +137,21 @@ class Character:
 
     def tendencies(self, appraisal: Appraisal, e: Emotion) -> Decision:
         return tendencies(self.personality, appraisal, e)
+
+    def respond_choice(
+        self, event: Experience, learner: OutcomeLearner, *, influence: float
+    ) -> Decision:
+        """A committed choice uses its label and location as action and context."""
+        if not 0 <= influence <= 1 or event.label not in learner.choices:
+            raise ValueError("Invalid choice or influence")
+        if not self.learning:
+            return self.respond(event)
+        prior = learner.predict(event.location).probabilities[event.label]
+        decision = self.respond(event)
+        learner.record(event.label, event.consequence, event.location)
+        return replace(
+            decision, initiative=(1 - influence) * decision.initiative + influence * prior
+        )
 
     def observe(self, experience: Experience) -> Emotion:
         """Update emotion without appraisal or a decision"""

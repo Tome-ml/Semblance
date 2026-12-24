@@ -3,6 +3,7 @@ from .character import Character
 from .decisions import Decision, Performance, performance
 from .emotion import Emotion
 from .learning.expectations import Expectation
+from .learning.outcomes import Forecast, OutcomeLearner
 from .learning.preferences import Preference, PreferenceLearner
 from .memory import Experience, SocialSignal
 from .personality import Personality
@@ -19,6 +20,8 @@ __all__ = [
     "Expectation",
     "Preference",
     "PreferenceLearner",
+    "Forecast",
+    "OutcomeLearner",
     "Measurement",
     "Physiology",
     "Profile",

@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 VERSION = PROJECT["version"]
+TAG = f"v{VERSION}"
 DIST_NAME = PROJECT["name"].replace("-", "_")
 BASE = f"{DIST_NAME}-{VERSION}"
 WHEEL = BASE + "-py3-none-any.whl"
@@ -49,29 +50,25 @@ def encoded(value):
     return (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
 
 
-def build_tag(commit):
-    require(re.fullmatch("[0-9a-f]{40}", commit), "Expected a full Git commit")
-    return f"v{VERSION}-build.{commit}"
-
-
-def check_versions(tag=None, commit=None):
+def version_tuple(value):
+    component = r"(?:0|[1-9][0-9]*)"
     require(
-        re.fullmatch(r"\d+\.\d+\.\d+", VERSION)
-        and PROJECT["name"] == "tome-ml-semblance"
+        isinstance(value, str) and re.fullmatch(rf"{component}(?:\.{component}){{2}}", value),
+        f"Expected a stable SemVer version, got {value!r}",
+    )
+    return tuple(map(int, value.split(".")))
+
+
+def check_versions(tag=None):
+    version_tuple(VERSION)
+    require(
+        PROJECT["name"] == "tome-ml-semblance"
         and PROJECT["license"] == "Apache-2.0"
         and not PROJECT.get("dependencies")
         and PROJECT["requires-python"] == ">=3.12",
         "Unexpected Python package metadata",
     )
-    cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
-    require(
-        f"project(Semblance VERSION {VERSION} LANGUAGES CXX)" in cmake, "CMake version mismatch"
-    )
-    if tag is not None and tag != "v" + VERSION:
-        require(
-            commit is not None and tag == build_tag(commit),
-            "Tag does not match Semblance version and commit",
-        )
+    require(tag is None or tag == TAG, "Tag does not match the package version")
 
 
 def validate_python(out):
@@ -246,7 +243,7 @@ def source_digest():
     return result.hexdigest()
 
 
-def describe(out, commit, repository, tools, *, trusted=None):
+def release_manifest(out, commit, repository, tools, *, trusted=None):
     require(
         re.fullmatch(r"MSVC 19\.\d+\.[\d.]+", tools.get("compiler", ""))
         and int(tools["compiler"].split(".")[1]) >= 43
@@ -264,7 +261,13 @@ def describe(out, commit, repository, tools, *, trusted=None):
         if trusted is not None:
             require(checksum == trusted["assets"][name]["sha256"], f"Untrusted asset: {name}")
         assets[name] = dict(size=path.stat().st_size, sha256=checksum)
-    release = encoded(dict(identity(commit), repository=repository, assets=assets, toolchain=tools))
+    return dict(identity(commit), repository=repository, assets=assets, toolchain=tools)
+
+
+def describe(out, commit, repository, tools, *, trusted=None):
+    manifest = release_manifest(out, commit, repository, tools, trusted=trusted)
+    assets = manifest["assets"]
+    release = encoded(manifest)
     pins = dict(
         repository=repository,
         version=VERSION,
@@ -338,7 +341,7 @@ if __name__ == "__main__":
     parser.add_argument("--pins", type=Path)
     parser.add_argument("--extract", type=Path)
     args = parser.parse_args()
-    check_versions(args.tag, args.commit)
+    check_versions(args.tag)
     if args.extract and not args.pins:
         parser.error("Use --pins with a trusted file before extraction")
     verify(args.directory, args.commit, args.repository, pins=args.pins, destination=args.extract)

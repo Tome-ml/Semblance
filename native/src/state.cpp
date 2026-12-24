@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <set>
 #include <stdexcept>
 
 namespace semblance {
@@ -128,6 +129,113 @@ Preferences Preferences::restore(std::string_view bytes) {
     }
     check(mass <= count && (!count || observed));
     return p;
+}
+
+std::string OutcomeLearner::save() const {
+    Writer out{"SO01"};
+    out.number(limit);
+    out(decay);
+    out.number(token);
+    out.number(choices.size());
+    for (auto &key : choices)
+        out(key);
+    out.number(contexts.size());
+    for (auto &[name, s] : contexts) {
+        out(name, s.previous, s.feedback);
+        for (auto n : {s.n, s.repeats, s.run, s.token})
+            out.number(n);
+        out.number(s.traces.size());
+        for (auto &[key, t] : s.traces) {
+            out(key, t.support, t.gain, t.losses, t.harm, t.latest);
+            out.number(t.count);
+            out.number(t.when);
+            out.number(t.transitions.size());
+            for (auto &[next, n] : t.transitions) {
+                out(next);
+                out.number(n);
+            }
+        }
+    }
+    out.number(pending.size());
+    for (auto &[id, item] : pending) {
+        out.number(id);
+        out(item.first, item.second);
+    }
+    return out.finish();
+}
+
+OutcomeLearner OutcomeLearner::restore(std::string_view data) {
+    Reader in(data, "SO01");
+    auto limit = in.number(SIZE_MAX);
+    bool decay;
+    in(decay);
+    auto token = in.number((1ULL << 53) - 1);
+    std::vector<std::string> choices;
+    for (auto n = in.number(in.data.size() / 8); n; --n)
+        in(choices.emplace_back());
+    OutcomeLearner model(std::move(choices), limit, decay);
+    model.token = token;
+    std::set<uint64_t> clocks;
+    for (auto n = in.number(limit); n; --n) {
+        std::string name;
+        in(name);
+        check(!model.contexts.contains(name));
+        auto &s = model.contexts[name];
+        in(s.previous, s.feedback);
+        s.n = in.number(token);
+        check(s.n > 0 && std::abs(s.feedback.value_or(0)) <= 1);
+        s.repeats = in.number(s.n - 1);
+        s.run = in.number(s.repeats + 1);
+        s.token = in.number(token);
+        check(s.run && s.token >= s.n && clocks.insert(s.token).second);
+        uint64_t remaining = s.n, repeated = s.repeats;
+        for (auto count = in.number(model.choices.size()); count; --count) {
+            std::string key;
+            in(key);
+            check(std::ranges::find(model.choices, key) != model.choices.end() &&
+                  !s.traces.contains(key));
+            auto &t = s.traces[key];
+            in(t.support, t.gain, t.losses, t.harm, t.latest);
+            t.count = in.number(remaining);
+            t.when = in.number(s.n);
+            check(t.count && t.count <= t.when);
+            remaining -= t.count;
+            auto outgoing = t.count - (key == s.previous);
+            check(t.harm >= 0 && t.harm <= t.losses && t.losses <= t.support &&
+                  t.support <= outgoing && t.gain >= 0 && t.gain <= t.support &&
+                  t.latest.has_value() == (t.support > 0) && std::abs(t.latest.value_or(0)) <= 1);
+            for (auto m = in.number(model.choices.size()); m; --m) {
+                std::string next;
+                in(next);
+                auto weight = in.number(outgoing);
+                check(weight && t.transitions.emplace(next, weight).second);
+                outgoing -= weight;
+                if (next == key) {
+                    check(weight <= repeated);
+                    repeated -= weight;
+                }
+            }
+            check(!outgoing);
+        }
+        check(!remaining && !repeated && s.traces.contains(s.previous) &&
+              s.traces.at(s.previous).when == s.n);
+        for (const auto &[key, t] : s.traces)
+            for (const auto &[next, weight] : t.transitions)
+                check(s.traces.contains(next));
+    }
+    check(!token || clocks.contains(token));
+    for (auto n = in.number(limit); n; --n) {
+        auto id = in.number(token);
+        std::string name, key;
+        in(name, key);
+        check(id && model.contexts.contains(name));
+        const auto &s = model.contexts.at(name);
+        check(s.traces.contains(key) && id <= s.token && (id == s.token || s.n > 1) &&
+              (id != s.token || (key == s.previous && !s.feedback)));
+        check(model.pending.emplace(id, std::pair{name, key}).second);
+    }
+    check(in.data.empty());
+    return model;
 }
 
 std::string Character::save() const {

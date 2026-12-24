@@ -2,13 +2,14 @@
 
 import argparse
 import gc
+import json
 import platform
 import tracemalloc
 from math import ceil
 from statistics import median
 from time import perf_counter_ns
 
-from semblance import Character, Experience
+from semblance import Character, Experience, OutcomeLearner, PreferenceLearner
 
 HISTORY = 32
 
@@ -66,20 +67,80 @@ def retained_bytes(npcs):
         tracemalloc.stop()
 
 
+def learning(npcs, ticks):
+    contexts = ("port", "road", "gate")
+    choices = ("inspect", "allow", "refuse", "wait")
+    steps = [(contexts[i % 3], choices[i % 4], (i % 5 - 2) / 2) for i in range(HISTORY + ticks)]
+    for name, model in (("Bayesian", PreferenceLearner), ("Outcome", OutcomeLearner)):
+        if model is OutcomeLearner:
+            predict = OutcomeLearner.predict
+            save = OutcomeLearner.save
+
+            def update(m, c, k, v):
+                return m.record(k, v, c)
+        else:
+
+            def predict(m, c):
+                return m.predict("npc", c)
+
+            def update(m, c, k, v):
+                return m.observe("npc", c, k)
+
+            def save(m):
+                return json.dumps([m.state("npc", c) for c in contexts], separators=(",", ":"))
+
+        gc.collect()
+        tracemalloc.start()
+        actors = [model(choices) for _ in range(npcs)]
+        for actor in actors:
+            for step in steps[:HISTORY]:
+                update(actor, *step)
+        gc.collect()
+        used = tracemalloc.get_traced_memory()[0] / npcs
+        tracemalloc.stop()
+        print(f"{name} {used:.1f} retained bytes/NPC, {len(save(actors[0]))} serialized bytes")
+        samples = {"predict": [], "update": [], "save": [], "predict + update": []}
+        for c, key, v in steps[HISTORY:]:
+            start = perf_counter_ns()
+            for actor in actors:
+                predict(actor, c)
+            predicted = perf_counter_ns()
+            for actor in actors:
+                update(actor, c, key, v)
+            updated = perf_counter_ns()
+            for actor in actors:
+                save(actor)
+            saved = perf_counter_ns()
+            samples["predict"].append((predicted - start) / 1e6)
+            samples["update"].append((updated - predicted) / 1e6)
+            samples["save"].append((saved - updated) / 1e6)
+            samples["predict + update"].append((updated - start) / 1e6)
+        report(samples, npcs)
+
+
+def report(samples, npcs):
+    print("Operation               Median ms     p95 ms   Median us/NPC")
+    for mode, times in samples.items():
+        mid = median(times)
+        p95 = sorted(times)[ceil(0.95 * len(times)) - 1]
+        print(f"{mode:<22} {mid:10.3f} {p95:10.3f} {mid * 1000 / npcs:15.3f}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--npcs", type=int, default=1000, help="Characters per batch")
     parser.add_argument("--ticks", type=int, default=100, help="Timed batches per operation")
+    parser.add_argument(
+        "--learning", action="store_true", help="Compare preference learners across three contexts"
+    )
     args = parser.parse_args()
     if min(args.npcs, args.ticks) < 1:
         parser.error("--npcs and --ticks must be positive")
     print(f"Python {platform.python_version()} on {platform.platform()} ({platform.machine()})")
     print(f"{args.npcs} NPCs per batch, {HISTORY} warmup ticks, {args.ticks} timed ticks")
-    print("Operation               Median ms     p95 ms   Median us/NPC")
-    for mode, times in timings(args.npcs, args.ticks).items():
-        mid = median(times)
-        p95 = sorted(times)[ceil(0.95 * len(times)) - 1]
-        print(f"{mode:<22} {mid:10.3f} {p95:10.3f} {mid * 1000 / args.npcs:15.3f}")
+    if args.learning:
+        return learning(args.npcs, args.ticks)
+    report(timings(args.npcs, args.ticks), args.npcs)
     size = min(args.npcs, 100)
     print(
         f"Retained Python allocations per NPC ({size} sampled, {HISTORY} events each): "

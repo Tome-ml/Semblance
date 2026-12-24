@@ -19,17 +19,22 @@ class Preference:
         return (p * (1 - p) / (self.evidence + len(self.probabilities) + 1)) ** 0.5
 
 
+def _choices(choices):
+    choices = tuple(choices)
+    if (
+        len(choices) < 2
+        or any(not isinstance(c, str) or not c for c in choices)
+        or len(set(choices)) != len(choices)
+    ):
+        raise ValueError("Provide at least two distinct choices without duplicates")
+    return choices
+
+
 class PreferenceLearner:
     """Each context starts with one permanent Dirichlet count per choice"""
 
     def __init__(self, choices: Iterable[str], *, retention: float = 1.0):
-        self.choices = tuple(choices)
-        if (
-            len(self.choices) < 2
-            or any(not isinstance(c, str) or not c for c in self.choices)
-            or len(set(self.choices)) != len(self.choices)
-        ):
-            raise ValueError("Provide at least two distinct choices without duplicates")
+        self.choices = _choices(choices)
         if type(retention) not in (float, int) or not 0 <= retention <= 1:
             raise ValueError("Retention must be between zero and one")
         self.retention = retention

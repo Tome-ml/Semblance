@@ -1,0 +1,70 @@
+{
+  "version": "transfer-1",
+  "seed": 41703,
+  "hypotheses": "Older observed consequences improve next-choice accuracy beyond habit and immediate feedback. Discounting older consequences adds a further advantage. These are tests of predictive transfer, with no inference about action quality or gameplay.",
+  "development": "Use the checksummed Steingroever et al. archive in provenance.json only. It informed development. Leave one of ten studies out at a time, refitting everything, then fit once on all 617 people for transfer. Matrix row IDs are unique within trial length. Never train or select parameters on transfer records.",
+  "eligibility": "Use every recorded person with at least two consecutive observed choices. Reset at person, task, block, missed response or independent cue stream. Skip the first choice after reset. No performance filters. Check full observed sequences for exact duplicates across sources. Separate recruitment and tasks support independence at study level. Anonymous identifiers cannot rule out a person enrolling in different experiments. No repackaged gambling records, synthetic trials, inferred rewards, hidden schedules or counterfactual outcomes.",
+  "design": "One conditional logit per model with a common slope vector across choices. Equal total log-likelihood weight per participant, no intercept, unpenalized L-BFGS-B from zero with column scaling. Positive or zero temperature for one-score baselines. Select the best training likelihood among retention 0, 0.5, 0.8, 0.95 and 0.99 separately for EW payoff, Rescorla-Wagner and historical outcomes. First reward initializes EW, RW starts at zero. Keep that historical retention for the matched ablations and shuffle. Refit each reduced model. Fixed Dirichlet(1) for Bayesian preference. Appraisal controls use initiative at neutral emotion, danger 0.5, one second per trial. Win-stay/lose-shift scores only the last choice by the sign of its feedback. Use net/100 for the gambling payoff mean, net/(100+abs(net)) for other gambling values. No fitted task constants on transfer.",
+  "features": "Log one plus count, repeat, repeat times log streak, repeat times (repeats+1)/(observations+1), reciprocal visit lag or zero, log one plus transition count from previous choice. Positive and negative magnitudes of immediately previous feedback on the previous action only. For earlier known observations of each action, gain sum and loss count divided by 1+support, harm sum divided by 1+loss count, positive and negative magnitudes of latest historical feedback. Discount sums per subsequent known historical observation of the action. Unknown leaves no outcome trace. Immediate-only removes all five historical features. Shuffle reassigns known historical values to past known slots at each prefix within session, leaving immediate feedback intact. Seed 41703/study/person/session-index.",
+  "scoring": "Forecast from each strict prefix before appending its target. Give tied maxima equal fractional credit. Average accuracy, natural log loss, summed multiclass Brier and ten-bin equal-width top-label ECE (fractional accuracy versus maximum confidence) within person, then across people. ECE is noisy for short histories. Pool transfer by equal dataset weights. Report each development study, each transfer dataset and reversal visits 1-5, 6-10, 11+ since a hidden season change. Score adaptation to observed behavior only.",
+  "inference": "All paired accuracy differences use the same people. For each dataset give descriptive 95% participant percentile intervals. For transfer draw 10000 hierarchical replicates with seed 41703, resampling datasets then people inside each sampled dataset. Add centered resampled delete-one-development-study jackknife pseudovalues for paired accuracy to approximate fitting uncertainty. Bonferroni two-sided 95% family coverage for two candidates each versus the 15 simpler controls and its shuffled control, plus the decay contrast (33 tests). Secondary ablations descriptive only. Show fixed-fit and training sensitivity. Three task clusters make population intervals approximate.",
+  "gate": "Require at least 0.01 equal-dataset mean accuracy gain against every simpler comparison including the immediate control, a positive adjusted lower limit and a positive point gain in every transfer dataset against each and the matched shuffle. Allow at most 0.01 worse mean log loss in nats or ECE versus the strongest simpler accuracy baseline and immediate control. Prefer no decay unless discounting also adds at least 0.002 accuracy with positive adjusted lower limit. Require C++/Python parity at 2e-13, p95 prediction plus update below 20 microseconds per actor and below 32 KiB retained per actor in both languages on the benchmark machine. No promotion if any gate fails.",
+  "sources": {
+    "bandit": {
+      "authors": "Bahador Bahrami and Joaquin Navajas Ahumada",
+      "title": "4 Arm Bandit Task Dataset (2020)",
+      "landing": "https://doi.org/10.17605/OSF.IO/F3T2A",
+      "license": "CC BY 4.0",
+      "sample": "Online 2014, UCL 4223/001. The file has 965 contiguous IDs of 150 rows, the guide reports 975. Preserve row order, drop NaN misses and reset. Only reported reward/100, without centering.",
+      "files": [
+        {
+          "name": "DataAllSubjectsRewards.csv",
+          "url": "https://osf.io/download/ez8nw/",
+          "bytes": 4107843,
+          "sha256": "ad5acb1d3206d5302e2233f9d7aa3cb2eb1d7eb59fdc2c9090710944daec1f0d"
+        },
+        {
+          "name": "4ArmBanditDescription.pdf",
+          "url": "https://osf.io/download/fwqmc/",
+          "bytes": 666426,
+          "sha256": "1f8e5c64d3ad59b73d1e5c0f2f828fb786955c2385d9a279951bb2cad9a37d25"
+        }
+      ]
+    },
+    "partial": {
+      "title": "Computation noise promotes zero-shot adaptation to uncertainty during decision-making in artificial neural networks",
+      "landing": "https://doi.org/10.5281/zenodo.12532395",
+      "license": "CC BY 4.0",
+      "sample": "Findling et al. Prolific, Inserm ethics review, 230 people. Use complete0 only, two 72-trial blocks per ID. Exclude complete1 as participants see both outcomes. Use chosen reward/100 only.",
+      "files": [
+        {
+          "name": "NoisyRNN_fulldata_behavior.zip",
+          "url": "https://zenodo.org/records/12532395/files/NoisyRNN_fulldata_behavior.zip?download=1",
+          "bytes": 1626497,
+          "sha256": "6671d8401e89862139d472f596266f2078c5b5c9e2a802d1f4c52e26c86c4481"
+        }
+      ]
+    },
+    "reversal": {
+      "authors": "Translational Neuromodeling Unit, University of Zurich and ETH Zurich",
+      "title": "Dataset from a probabilistic Go/NoGo reversal-learning task (2024)",
+      "landing": "https://doi.org/10.5281/zenodo.10066829",
+      "license": "CC BY 4.0",
+      "sample": "Randomized intervention, pool arms without clinical fields. Include 49 complete 216-trial trace/shortlog pairs. Exclude one truncated log, ignore alternate files. Track six separate shells. Code visible outcomes +1, 0, -1 on Go, unknown on NoGo. Season is a scoring stratum only.",
+      "files": [
+        {
+          "name": "Dataset_TNU.zip",
+          "url": "https://zenodo.org/records/10066829/files/Dataset_TNU.zip?download=1",
+          "bytes": 90591,
+          "sha256": "42421a1764740f11a8eab3924af1854e7a9fe4c8479717f7269b0a1e0cec38b5"
+        },
+        {
+          "name": "tnu.pdf",
+          "url": "https://zenodo.org/records/10066829/files/readme.pdf?download=1",
+          "bytes": 115471,
+          "sha256": "fdc6a2c4215677eec4ce54ffb7bbff0c0824b1b190f9f9af8110855d91621c59"
+        }
+      ]
+    }
+  }
+}

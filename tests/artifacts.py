@@ -166,22 +166,10 @@ class Distribution(unittest.TestCase):
         )
         self.assertRaisesRegex(ValueError, "Tag", art.check_versions, "v0.0.1")
 
-    def test_build_tag_binds_version_and_revision(self):
-        version = f"v{art.VERSION}"
-        tag = f"{version}-build.{COMMIT}"
-        self.assertEqual(art.build_tag(COMMIT), tag)
-        art.check_versions(version)
-        art.check_versions(tag, COMMIT)
-        for invalid in (
-            tag[:-1],
-            tag + "0",
-            f"v9.9.9-build.{COMMIT}",
-            version + "-build." + "b" * 40,
-        ):
-            with self.subTest(tag=invalid):
-                self.assertRaisesRegex(ValueError, "Tag", art.check_versions, invalid, COMMIT)
-        self.assertRaises(ValueError, art.check_versions, tag)
-        self.assertRaises(ValueError, art.build_tag, COMMIT[:7])
+    def test_release_tag(self):
+        art.check_versions(f"v{art.VERSION}")
+        self.assertRaises(ValueError, art.check_versions, f"v{art.VERSION}-build.{COMMIT}")
+        self.assertRaises(ValueError, art.identity, COMMIT[:7])
 
     def test_preserve_unowned_files(self):
         base = self.out.parent

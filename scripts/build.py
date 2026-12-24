@@ -213,9 +213,7 @@ def main():
     parser.add_argument(
         "--package", action="store_true", help="Stage versioned artifacts from a clean commit"
     )
-    parser.add_argument(
-        "--check-tag", help="Only check this tag against the Python and CMake versions"
-    )
+    parser.add_argument("--check-tag", help="Only check this tag against the package version")
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build")
     parser.add_argument(
         "--dist-dir", type=Path, help="Override the Python or release output directory"
@@ -242,8 +240,7 @@ def main():
     ):
         os.environ.pop(key, None)
     if args.check_tag is not None:
-        head = git("rev-parse", "--verify", "HEAD") if "-build." in args.check_tag else None
-        art.check_versions(args.check_tag, head)
+        art.check_versions(args.check_tag)
         return
     art.check_versions()
     commit = revision() if args.package else None

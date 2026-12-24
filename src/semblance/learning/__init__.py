@@ -1,1 +1,1 @@
-"""Bayesian learning for binary outcomes and categorical choices"""
+"""Binary expectations and categorical choice predictions"""

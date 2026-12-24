@@ -7,6 +7,7 @@ from itertools import islice, product
 from semblance import (
     Character,
     Experience,
+    OutcomeLearner,
     Personality,
     PreferenceLearner,
     Profile,
@@ -110,6 +111,30 @@ def expected():
     for i in range(100):
         p = pref.observe("one", "side", "a" if i % 7 else "b")
         yield p.evidence, p.probabilities["a"], p.uncertainty("a"), p.majority_lower_bound("a")
+    for decay in (False, True):
+        learner = OutcomeLearner("abc", memory_limit=2, decay=decay)
+        for i in range(120):
+            context = str(i % 2)
+            p = learner.predict(context)
+            yield (
+                p.observations,
+                p.entropy,
+                *p.probabilities.values(),
+                *p.evidence.values(),
+                *(v or 0 for v in p.expected.values()),
+            )
+            if i % 9 == 3:
+                learner.resolve(i - 2, -0.75)
+            learner.record(
+                "abc"[(i * i + i // 4) % 3], None if i % 9 == 0 else (i % 5 - 2) / 2, context
+            )
+            learner = OutcomeLearner.restore(learner.save())
+        actor = Character("one", learning=True)
+        yield (
+            actor.respond_choice(
+                Experience(0, "a", 0, 0, location="0"), learner, influence=0.4
+            ).initiative,
+        )
 
 
 if __name__ == "__main__":

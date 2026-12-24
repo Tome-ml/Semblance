@@ -1,3 +1,5 @@
+import json
+import math
 import unittest
 from dataclasses import replace
 
@@ -6,12 +8,80 @@ from semblance import (
     Expectation,
     Experience,
     Measurement,
+    OutcomeLearner,
     Personality,
     Physiology,
     PreferenceLearner,
     Profile,
     SocialSignal,
 )
+
+
+class OutcomeLearning(unittest.TestCase):
+    def test_independent_evidence_and_delayed_feedback(self):
+        m = OutcomeLearner("abc")
+        first = m.predict()
+        self.assertAlmostEqual(first.entropy, math.log(3))
+        token = m.record("b")
+        self.assertIsNone(m.predict().feedback)
+        before = m.predict()
+        m.record("b", 0)
+        m = OutcomeLearner.restore(m.save())
+        m.resolve(token, -1)
+        self.assertEqual(m.predict().feedback, 0)
+        self.assertEqual(m.predict().evidence["b"], 1)
+        self.assertEqual(m.predict().expected["b"], -0.5)
+        self.assertIsNone(before.expected["b"])
+        self.assertRaises(ValueError, m.resolve, token, 1)
+        m.record("a", 1)
+        self.assertEqual(m.predict().evidence["b"], 2)
+        self.assertEqual(m.predict().evidence["a"], 0)
+        self.assertIsNone(m.predict().expected["a"])
+        self.assertEqual(m.predict("new"), first)
+        self.assertEqual(m.predict(available="c").probabilities, {"c": 1})
+
+    def test_replay_reversal_and_bounds(self):
+        for decay in (True, False):
+            m = OutcomeLearner("abcde", memory_limit=2, decay=decay)
+            old = m.record("a", context="old")
+            m.record("b", context="other")
+            for _ in range(50):
+                m.record("d", 1)
+            self.assertRaises(ValueError, m.resolve, old, 0)
+            self.assertEqual(m.predict("old").observations, 0)
+            self.assertGreater(m.predict().probabilities["d"], 0.9)
+            copy = OutcomeLearner.restore(m.save())
+            for _ in range(50):
+                for learner in (m, copy):
+                    learner.record("e", 1)
+                self.assertEqual(m.predict(), copy.predict())
+                self.assertAlmostEqual(sum(m.predict().probabilities.values()), 1)
+            self.assertGreater(m.predict().probabilities["e"], 0.9)
+            self.assertEqual(m.save(), copy.save())
+            data = json.loads(m.save())
+            self.assertLessEqual(len(data[5]), 2)
+            data[5][0][1]["n"] = -1
+            self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+            self.assertRaises(ValueError, m.record, "a", float("nan"))
+            self.assertRaises(ValueError, m.predict, "", ["b", "b"])
+            self.assertRaises(ValueError, m.predict, "", [])
+
+    def test_character_uses_only_prior_choices(self):
+        m = OutcomeLearner(["fight", "run"])
+        event = Experience(0, "fight", 0, 0, consequence=-1, location="port")
+        disabled = Character("off").respond_choice(event, m, influence=1)
+        self.assertEqual(disabled, Character("off").respond(event))
+        guard = Character("guard", learning=True)
+        prior = guard.respond_choice(event, m, influence=1)
+        self.assertEqual(prior.initiative, 0.5)
+        prediction = m.predict("port")
+        self.assertLess(prediction.probabilities["fight"], 0.5)
+        self.assertEqual(prediction.observations, 1)
+        self.assertEqual(guard.experience_count, 1)
+        next_event = replace(event, time_seconds=1, consequence=1)
+        later = guard.respond_choice(next_event, m, influence=1)
+        self.assertEqual(later.initiative, prediction.probabilities["fight"])
+        self.assertLess(later.appraisal.expected_consequence, 0)
 
 
 class Simulation(unittest.TestCase):

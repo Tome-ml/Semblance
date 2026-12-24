@@ -120,6 +120,48 @@ public:
     double triangular(double radius);
 };
 
+struct Forecast {
+    std::map<std::string, double> probabilities, evidence;
+    std::map<std::string, std::optional<double>> expected;
+    uint64_t observations = 0;
+    std::optional<std::string> previous;
+    std::optional<double> feedback;
+    double entropy() const;
+};
+
+class OutcomeLearner {
+    struct Trace {
+        uint64_t count = 0, when = 0;
+        std::map<std::string, uint64_t> transitions;
+        double support = 0, gain = 0, losses = 0, harm = 0;
+        std::optional<double> latest;
+        void update(double value, double retention);
+    };
+    struct Context {
+        std::map<std::string, Trace> traces;
+        uint64_t n = 0, repeats = 0, run = 0, token = 0;
+        std::string previous;
+        std::optional<double> feedback;
+    };
+    std::vector<std::string> choices;
+    size_t limit;
+    bool decay;
+    uint64_t token = 0;
+    std::map<std::string, Context> contexts;
+    std::map<uint64_t, std::pair<std::string, std::string>> pending;
+
+public:
+    explicit OutcomeLearner(std::vector<std::string> choices, size_t memory_limit = 32,
+                            bool decay = false);
+    Forecast predict(const std::string &context = {}) const { return predict(context, choices); }
+    Forecast predict(const std::string &context, const std::vector<std::string> &available) const;
+    uint64_t record(const std::string &choice, std::optional<double> consequence = {},
+                    const std::string &context = {});
+    void resolve(uint64_t observation, double consequence);
+    std::string save() const;
+    static OutcomeLearner restore(std::string_view data);
+};
+
 class Character {
 public:
     Character(std::string id, Personality traits = {}, bool learning = false,
@@ -142,6 +184,7 @@ public:
     std::pair<double, double> context(const std::string &key, double now, double demand);
     Decision tendencies(const Appraisal &, const Emotion &) const;
     Decision respond(const Experience &, bool recall = true, std::optional<Expectation> prior = {});
+    Decision respond_choice(const Experience &, OutcomeLearner &, double influence);
     Emotion observe(const Experience &);
     std::optional<Decision> receive(const SocialSignal &, bool recall = true,
                                     std::optional<Expectation> prior = {});

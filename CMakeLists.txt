@@ -1,13 +1,15 @@
 cmake_minimum_required(VERSION 3.22)
-project(Semblance VERSION 0.2.0 LANGUAGES CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS pyproject.toml)
+file(STRINGS pyproject.toml package_version REGEX "^version = ")
+if(NOT package_version MATCHES "^version = \"((0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*))\"$")
+  message(FATAL_ERROR "Expected a stable major.minor.patch version in pyproject.toml")
+endif()
+project(Semblance VERSION ${CMAKE_MATCH_1} LANGUAGES CXX)
 
 include(CMakePackageConfigHelpers)
-file(STRINGS pyproject.toml package_version REGEX "^version = ")
-if(NOT package_version STREQUAL "version = \"${PROJECT_VERSION}\"")
-  message(FATAL_ERROR "Semblance CMake and Python versions disagree")
-endif()
 
-add_library(semblance STATIC native/src/semblance.cpp native/src/random.cpp native/src/state.cpp)
+add_library(semblance STATIC native/src/semblance.cpp native/src/random.cpp native/src/state.cpp
+                             native/src/outcomes.cpp)
 add_library(Semblance::semblance ALIAS semblance)
 target_compile_features(semblance PUBLIC cxx_std_20)
 target_include_directories(semblance PUBLIC
@@ -46,6 +48,9 @@ if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
 endif()
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
+  add_executable(semblance_benchmark EXCLUDE_FROM_ALL scripts/benchmark.cpp)
+  target_link_libraries(semblance_benchmark PRIVATE Semblance::semblance)
+
   add_executable(semblance_check tests/native.cpp)
   target_link_libraries(semblance_check PRIVATE Semblance::semblance)
   add_test(NAME state COMMAND semblance_check)

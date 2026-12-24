@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import subprocess
 import sys
 import unittest
@@ -11,7 +12,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.request import Request
 
-from semblance import Experience
+from semblance import Experience, OutcomeLearner
 
 ROOT = Path(__file__).resolve().parents[1]
 EVALUATION = ROOT / "evaluation"
@@ -41,12 +42,164 @@ class DeveloperTools(unittest.TestCase):
         for operation in ("advance", "respond, recall off", "respond, recall on"):
             self.assertRegex(output, rf"{operation} +\d+\.\d+ +\d+\.\d+ +\d+\.\d+")
         self.assertIn("KiB", output)
+        timing = subprocess.check_output([*command, "3", "--learning"], text=True)
+        self.assertEqual(timing.count("predict + update"), 2)
+        self.assertIn("retained bytes/NPC", timing)
         invalid = subprocess.run([*command, "0"], capture_output=True, text=True)
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("must be positive", invalid.stderr)
 
 
 class Continuity(unittest.TestCase):
+    def check_full_studies(self, report):
+        self.assertEqual(report["protocol"], "continuity-1")
+        self.assertEqual(report["source_sha256"], validate.source_hashes())
+        studies = report["studies"]
+        self.assertEqual(set(studies), set(validate.STUDIES))
+        for study in studies.values():
+            self.assertEqual(study["status"], "RUN")
+        game = studies["again"]
+        self.assertEqual(game["partition"]["test"], dict(people=45, sessions=392, bins=15618))
+        self.assertEqual(set(game["models"]), {"time", "activity", *again.STATES, *again.COMBINED})
+        self.assertEqual(set(game["primary"]), again.PRIMARY)
+        for row in game["models"].values():
+            self.assertTrue({"rank", "direction", "calibrated_direction"} <= row.keys())
+        task = studies["choices"]
+        self.assertEqual((task["people"], task["choices"], len(task["studies"])), (617, 65908, 10))
+        self.assertEqual(set(task["accuracy"]), set(next(choices.forecasts([(0, 1), (1, 0)], 9))))
+        for name, counts in zip(
+            validate.SURVEYS, [(74, 2224), (65, 7996), (46, 4816)], strict=True
+        ):
+            ar = studies[name]["held_out"]["AR"]
+            self.assertEqual((ar["people"], ar["n"]), counts)
+            self.assertGreaterEqual(ar["mae"], 0)
+
+    def test_reject_stale_partial_and_smoke_reports(self):
+        report = json.loads((EVALUATION / "results.json").read_bytes())
+        with patch.dict(report["source_sha256"], {"evaluation/events.py": "0" * 64}):
+            self.assertRaises(AssertionError, self.check_full_studies, report)
+        with patch.dict(report["studies"]["again"], status="SMOKE"):
+            self.assertRaises(AssertionError, self.check_full_studies, report)
+        del report["studies"]["choices"]
+        self.assertRaises(AssertionError, self.check_full_studies, report)
+
+    def test_published_sources_parameters_and_results(self):
+        def read(name):
+            return json.loads((EVALUATION / name).read_text(encoding="utf8"))
+
+        manifest = read("provenance.json")
+        legacy = read("results.json")
+        self.assertEqual(legacy["protocol_sha256"], validate.PROTOCOL)
+        self.assertEqual(legacy["seed"], 41703)
+        self.check_full_studies(legacy)
+        self.assertEqual(
+            legacy["dataset_sha256"], validate.dataset_hashes(manifest, validate.STUDIES)
+        )
+        self.assertEqual(legacy["fit_sha256"], validate.fit_identity(legacy["studies"]))
+        self.assertEqual(legacy["results_sha256"], validate.identity(legacy["studies"]))
+        spec = read("learning_protocol.json")
+        self.assertEqual((spec["version"], spec["seed"]), ("transfer-1", 41703))
+        for study, source in (manifest | spec["sources"]).items():
+            if study == "openESM":
+                continue
+            self.assertTrue(source["title"] and source["files"])
+            self.assertTrue(source["landing"].startswith("https://"))
+            self.assertTrue(
+                manifest["openESM"]["rights"] if study in validate.SURVEYS else source["license"]
+            )
+            for item in source["files"]:
+                self.assertTrue(item["name"])
+                self.assertGreater(item["bytes"], 0)
+                self.assertRegex(item["sha256"], "^[a-f0-9]{64}$")
+        report = read("learning_results.json")
+        checksum = report.pop("results_sha256")
+        self.assertEqual(checksum, validate.identity(report))
+        self.assertEqual(report["source_sha256"], validate.source_hashes(learning=True))
+        for script in EVALUATION.glob("*.py"):
+            self.assertIn(script.relative_to(ROOT).as_posix(), report["source_sha256"])
+        self.assertEqual(report["protocol"], spec["version"])
+        self.assertEqual(report["seed"], spec["seed"])
+        self.assertEqual(
+            report["protocol_sha256"], validate.digest(EVALUATION / "learning_protocol.json")
+        )
+        self.assertEqual(
+            report["dataset_sha256"],
+            validate.dataset_hashes(manifest, ["choices"])
+            | validate.dataset_hashes(spec["sources"], spec["sources"]),
+        )
+        self.assertEqual(report["fit_sha256"], validate.identity(report["fit"]))
+        self.assertEqual(set(report["transfer"]["studies"]), set(spec["sources"]))
+        for key in ("freeze_sha256", "folds_sha256"):
+            self.assertRegex(report[key], "^[a-f0-9]{64}$")
+        from semblance.learning.outcomes import _PARAMETERS
+
+        for name, (rate, weights) in zip(("no_decay", "enhanced"), _PARAMETERS, strict=True):
+            if name == "enhanced":
+                self.assertEqual(rate, report["fit"]["retention"])
+            for fitted, runtime in zip(
+                report["fit"]["models"][name].values(), weights, strict=True
+            ):
+                self.assertAlmostEqual(fitted, runtime, delta=1e-7)
+
+    @unittest.skipUnless(find_spec("numpy"), "Only the offline evaluation uses NumPy")
+    def test_complete_transfer_evaluation(self):
+        import scipy
+
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from evaluation import learning
+        report = json.loads((EVALUATION / "learning_results.json").read_bytes())
+        env = report["environment"]
+        legacy = json.loads((EVALUATION / "results.json").read_bytes())
+        self.assertEqual(legacy["environment"]["numpy"], env["numpy"])
+        self.assertEqual((env["numpy"], env["scipy"]), (learning.np.__version__, scipy.__version__))
+        self.assertEqual((env["openblas_threads"], report["seed"]), ("1", learning.SEED))
+        models = {
+            *learning.SIMPLE,
+            *learning.ABLATIONS,
+            *learning.CANDIDATES,
+            "shuffled",
+            "shuffled_no_decay",
+        }
+        self.assertEqual(set(report["fit"]["models"]), models)
+        transfer = report["transfer"]
+        counts = {"bandit": (962, 135794), "partial": (230, 32660), "reversal": (49, 10290)}
+        self.assertEqual(set(transfer["studies"]), set(counts))
+        self.assertEqual(set(transfer["pooled"]["scientific_gate"]), set(learning.CANDIDATES))
+        self.assertEqual(len(report["development"]["studies"]), 10)
+        for name, task in {**transfer["studies"], "development": report["development"]}.items():
+            self.assertEqual((task["people"], task["predictions"]), counts.get(name, (617, 65908)))
+        for task in (report["development"], *transfer["studies"].values(), transfer["pooled"]):
+            self.assertEqual(set(task["models"]), models)
+            for scores in task["models"].values():
+                self.assertEqual(set(scores), set(learning.METRICS))
+                self.assertTrue(0 <= scores["accuracy"] <= 1)
+
+    @unittest.skipUnless(find_spec("numpy"), "Only the offline evaluation uses NumPy")
+    def test_outcome_prefixes_match_runtime_and_reset(self):
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from evaluation import learning
+        trials = [(i % 3, v, v, 0) for i, v in enumerate([1, -1, None, 0, 1, -1, 0.5, 0])]
+        with self.assertRaisesRegex(ValueError, "across studies"):
+            list(learning.check_overlap([("fit", "a", trials), ("test", "b", trials)], {}))
+        changed = trials[:-1] + [(0, -1, -1, 4)]
+        self.assertEqual(
+            list(learning.prefixes(trials, 3, 5)), list(learning.prefixes(changed, 3, 5))
+        )
+        x, y, ids, people, _ = learning.design([("s", "a", trials), ("s", "b", trials)], 3)
+        self.assertEqual(len(people), 2)
+        self.assertEqual(len(y), 14)
+        fitted = json.loads((EVALUATION / "learning_results.json").read_text(encoding="utf8"))[
+            "fit"
+        ]
+        for name, decay in (("enhanced", True), ("no_decay", False)):
+            p = learning.probabilities(x, name, fitted["models"][name])
+            self.assertTrue((p[ids == 0] == p[ids == 1]).all())
+            model = OutcomeLearner("012", decay=decay)
+            for row, (choice, value, _, _) in zip(p[ids == 0], trials[:-1], strict=True):
+                model.record(str(choice), value)
+                for a, b in zip(row, model.predict().probabilities.values(), strict=True):
+                    self.assertAlmostEqual(a, b, places=12)
+
     def test_choices_only_use_completed_trials(self):
         trials = [(0, 100), (1, -200), (1, 100), (2, 0)]
         base = list(choices.forecasts(trials, 9))

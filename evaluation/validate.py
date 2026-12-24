@@ -607,7 +607,7 @@ def execute(study, source, root, smoke, again_folder=None):
     return dict(inventory=inventory, **evaluate_esm(study, groups, split))
 
 
-def source_hashes():
+def source_hashes(*, learning=False):
     import semblance
 
     runtime = ROOT / "src/semblance"
@@ -620,6 +620,10 @@ def source_hashes():
         EVALUATION / "choices.py",
         EVALUATION / "controls.py",
     ]
+    if learning:
+        sources += [EVALUATION / "learning.py", EVALUATION / "transfer.py"]
+        sources += sorted((ROOT / "native/src").glob("*.cpp"))
+        sources += sorted((ROOT / "native/include").rglob("*.hpp"))
     hashes = {path.relative_to(ROOT).as_posix(): digest(path) for path in sources}
     for path in sorted(runtime.rglob("*.py")):
         checksum = digest(path)
@@ -628,6 +632,29 @@ def source_hashes():
             raise ValueError("Install the matching reference with python -m pip install -e .")
         hashes[path.relative_to(ROOT).as_posix()] = checksum
     return hashes
+
+
+def dataset_hashes(manifest, selected):
+    return {item["name"]: item["sha256"] for study in selected for item in manifest[study]["files"]}
+
+
+def identity(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def fit_identity(studies):
+    return identity(
+        {
+            key: (
+                result["coefficients"],
+                {name: v["threshold"] for name, v in result["direction"].items()},
+            )
+            if key == "again"
+            else result["parameters"]
+            for key, result in studies.items()
+            if key != "choices"
+        }
+    )
 
 
 def main():
@@ -651,6 +678,7 @@ def main():
         parser.error(str(error))
 
     report = dict(
+        protocol="continuity-1",
         protocol_sha256=PROTOCOL,
         source_sha256=hashes,
         environment=dict(
@@ -664,6 +692,7 @@ def main():
     )
     manifest = json.loads((EVALUATION / "provenance.json").read_text(encoding="utf8"))
     selected = {"all": STUDIES, "esm": SURVEYS}.get(args.study, (args.study,))
+    report["dataset_sha256"] = dataset_hashes(manifest, selected)
     for study in selected:
         try:
             result = execute(study, manifest[study], root, args.smoke, args.again_folder)
@@ -684,6 +713,8 @@ def main():
             delta = result["paired_mae_gain"]["AR_vs_level"]["mean"]
             print(study, f"MAE gain over personal level {delta:.5f}")
 
+    report["fit_sha256"] = fit_identity(report["studies"])
+    report["results_sha256"] = identity(report["studies"])
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = external(out / "results.json")
     path.write_text(

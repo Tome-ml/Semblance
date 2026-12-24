@@ -137,6 +137,35 @@ int main(int argc, char **) {
             row(p.evidence, p.probabilities[0], p.uncertainty(0), p.majority_lower_bound(0));
         prefs = Preferences::restore(prefs.save());
     }
+    for (bool decay : {false, true}) {
+        OutcomeLearner model({"a", "b", "c"}, 2, decay);
+        for (int i = 0; i < 120; ++i) {
+            auto context = std::to_string(i % 2);
+            auto p = model.predict(context);
+            if (argc > 1)
+                row(p.observations, p.entropy(), p.probabilities["a"], p.probabilities["b"],
+                    p.probabilities["c"], p.evidence["a"], p.evidence["b"], p.evidence["c"],
+                    p.expected["a"].value_or(0), p.expected["b"].value_or(0),
+                    p.expected["c"].value_or(0));
+            if (i % 9 == 3)
+                model.resolve(i - 2, -.75);
+            model.record(std::string(1, "abc"[(i * i + i / 4) % 3]),
+                         i % 9 ? std::optional<double>((i % 5 - 2) / 2.) : std::nullopt, context);
+            auto data = model.save();
+            model = OutcomeLearner::restore(data);
+            check(data == model.save());
+        }
+        Character actor("one", {}, true);
+        auto d = actor.respond_choice(
+            {.time = 0, .label = "a", .valence = 0, .arousal = 0, .location = "0"}, model, .4);
+        if (argc > 1)
+            row(d.initiative);
+        check(model.predict("0", {"c"}).probabilities.at("c") == 1);
+        rejects([&] { model.record("q", 1); });
+        rejects([&] { model.resolve(1, 0); });
+        rejects([&] { model.predict("", {"a", "a"}); });
+        rejects([&] { OutcomeLearner::restore(model.save().substr(1)); });
+    }
     Character a("two", {}, true, 8, Profile{});
     a.advance(0);
     auto initial = a.save();

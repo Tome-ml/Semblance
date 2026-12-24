@@ -32,6 +32,8 @@ assert set(semblance.__all__) == {
     "Expectation",
     "Preference",
     "PreferenceLearner",
+    "Forecast",
+    "OutcomeLearner",
     "Measurement",
     "Physiology",
     "Profile",
@@ -55,4 +57,7 @@ assert actor.receive(signal) is not None
 learner = PreferenceLearner(["red", "blue"])
 learner.observe("Mira", "side", "blue")
 assert learner.predict("Mira", "side").probabilities["blue"] == 2 / 3
+model = semblance.OutcomeLearner(["red", "blue"])
+model.record("red", 1)
+assert model.predict().probabilities["red"] > 0.5
 print("Installed Semblance package and resources passed")
