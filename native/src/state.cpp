@@ -216,7 +216,7 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
             remaining -= t.count;
             auto outgoing = t.count - (key == s.previous);
             check(t.harm >= 0 && t.harm <= t.losses && t.losses <= t.support &&
-                  t.support <= outgoing && t.gain >= 0 && t.gain <= t.support &&
+                  t.support <= model.max_support(outgoing) && t.gain >= 0 && t.gain <= t.support &&
                   (t.latest ? t.support >= 1 && std::abs(*t.latest) <= 1 && -t.harm <= *t.latest &&
                                   *t.latest <= t.gain
                             : t.support == 0) &&
@@ -270,8 +270,10 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
         else {
             check(id < s.token && !clocks.contains(id) && s.traces.contains(key));
             const auto &t = s.traces.at(key);
-            check(id <= s.token - (s.n - t.when) &&
-                  t.support + ++unresolved[&t] <= t.count - (key == s.previous));
+            auto outgoing = t.count - (key == s.previous);
+            auto pending = ++unresolved[&t];
+            check(id <= s.token - (s.n - t.when) && pending <= outgoing &&
+                  t.support <= model.max_support(outgoing - pending));
         }
         model.pending.emplace_hint(model.pending.end(), id,
                                    std::pair{std::move(name), std::move(key)});

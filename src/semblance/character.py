@@ -8,7 +8,7 @@ from .learning.expectations import Expectation
 from .learning.outcomes import OutcomeLearner
 from .memory import Experience, Memory, SocialSignal
 from .personality import Personality
-from .physiology import Measurement, Physiology, Profile
+from .physiology import Measurement, Physiology, Profile, valid
 from .social import SocialMemory
 
 _NEUTRAL = Expectation()
@@ -142,8 +142,8 @@ class Character:
         self, event: Experience, learner: OutcomeLearner, *, influence: float
     ) -> Decision:
         """Use the full choice set. For delayed feedback, use respond and record separately."""
-        if not 0 <= influence <= 1:
-            raise ValueError("Invalid choice or influence")
+        if not valid(influence, 0, 1):
+            raise ValueError("Influence must be an int or float between zero and one")
         if not self.learning:
             if event.label not in learner.choices:
                 raise ValueError("Invalid choice")

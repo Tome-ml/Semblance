@@ -54,6 +54,23 @@ void OutcomeLearner::Trace::update(double value, double retention) {
     latest = value;
 }
 
+double OutcomeLearner::max_support(uint64_t count) const {
+    if (!decay)
+        return double(count);
+    // Replay the same rounding until another update cannot increase support
+    static const auto bounds = [] {
+        Trace trace;
+        std::vector<double> values{0};
+        for (;;) {
+            trace.update(0, parameters[true].retention);
+            if (trace.support == values.back())
+                return values;
+            values.push_back(trace.support);
+        }
+    }();
+    return bounds[std::min<uint64_t>(count, bounds.size() - 1)];
+}
+
 Forecast OutcomeLearner::predict(const std::string &context,
                                  const std::vector<std::string> &available) const {
     require(!available.empty());

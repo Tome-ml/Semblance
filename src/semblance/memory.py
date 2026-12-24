@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from math import isfinite
 
 from .learning.expectations import Expectation
+from .physiology import valid
 
 
 @dataclass(frozen=True)
@@ -51,28 +52,27 @@ class Experience:
         if not isinstance(self.label, str) or not self.label:
             raise ValueError("Missing experience label")
         if not all(
-            isfinite(x) for x in (self.time_seconds, self.valence_delta, self.arousal_delta)
+            type(x) in (float, int) and isfinite(x)
+            for x in (self.time_seconds, self.valence_delta, self.arousal_delta)
         ):
             raise ValueError("Experience time and effects must be finite")
         if self.external_prior is not None and not isinstance(self.external_prior, Expectation):
             raise TypeError("Expected an Expectation")
         if self.signal is not None and not isinstance(self.signal, SocialSignal):
             raise TypeError("Expected a SocialSignal")
-        if self.stimulus is not None and not -1 <= self.stimulus <= 1:
+        if self.stimulus is not None and not valid(self.stimulus, -1, 1):
             raise ValueError("External stimulus must be between -1 and 1")
         if self.adverse_outcome is not None and type(self.adverse_outcome) is not bool:
             raise ValueError("An observed outcome must be true, false or unknown")
         if not isinstance(self.location, str) or not isinstance(self.other_id, str):
             raise ValueError("Location and other_id must be strings")
         if self.consequence is not None and (
-            type(self.consequence) not in (float, int)
-            or not -1 <= self.consequence <= 1
-            or self.adverse_outcome is not None
+            not valid(self.consequence, -1, 1) or self.adverse_outcome is not None
         ):
             raise ValueError("Supply either a signed consequence in [-1, 1] or a binary outcome")
-        if not all(0 <= x <= 1 for x in (self.control, self.uncertainty, self.danger)):
+        if not all(valid(x, 0, 1) for x in (self.control, self.uncertainty, self.danger)):
             raise ValueError("Control, uncertainty and danger must be between zero and one")
-        if not 0 < self.weight <= 1:
+        if type(self.weight) not in (float, int) or not 0 < self.weight <= 1:
             raise ValueError("Experience weight must be positive and at most one")
 
 

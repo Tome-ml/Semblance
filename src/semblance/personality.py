@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from math import isfinite
 
+from .physiology import valid
+
 
 @dataclass(frozen=True)
 class Personality:
@@ -14,12 +16,13 @@ class Personality:
 
     def __post_init__(self):
         for value in (self.valence_sensitivity, self.arousal_sensitivity):
-            if not isfinite(value) or value < 0:
+            if type(value) not in (float, int) or not isfinite(value) or value < 0:
                 raise ValueError("Sensitivities must be finite and nonnegative")
-        if not isfinite(self.recovery_half_life_seconds) or self.recovery_half_life_seconds <= 0:
+        half_life = self.recovery_half_life_seconds
+        if type(half_life) not in (float, int) or not isfinite(half_life) or half_life <= 0:
             raise ValueError("Recovery half-life must be finite and positive")
         if not all(
-            0 <= x <= 1
+            valid(x, 0, 1)
             for x in (self.agency, self.affiliation, self.caution, self.social_susceptibility)
         ):
             raise ValueError(

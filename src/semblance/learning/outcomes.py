@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass, field
+from functools import cache
 from math import exp, log, log1p, sumprod
 
 from ..memory import _remember
@@ -48,6 +49,25 @@ class _Trace:
             last if last > 0 else 0.0,
             -last if last < 0 else 0.0,
         )
+
+
+@cache
+def _discounted_support():
+    # Replay the same rounding until another update cannot increase support
+    trace = _Trace()
+    bounds = [0.0]
+    while True:
+        trace.update(0, _PARAMETERS[True][0])
+        if trace.support == bounds[-1]:
+            return tuple(bounds)
+        bounds.append(trace.support)
+
+
+def _max_support(count, decay):
+    if not decay or count <= 0:
+        return count
+    bounds = _discounted_support()
+    return bounds[min(count, len(bounds) - 1)]
 
 
 @dataclass(slots=True)
@@ -123,7 +143,7 @@ class _Context:
                 or type(t.count) is not int
                 or type(t.when) is not int
                 or not 1 <= t.count <= t.when <= self.n
-                or not 0 <= t.harm <= t.losses <= t.support <= outgoing
+                or not 0 <= t.harm <= t.losses <= t.support <= _max_support(outgoing, decay)
                 or not 0 <= t.gain <= t.support
                 or (t.support != 0 if t.latest is None else t.support < 1)
                 or (
@@ -319,10 +339,11 @@ class OutcomeLearner:
                 if t < s.token:
                     trace = s.traces[choice]
                     count = unresolved.get((key, choice), 0) + 1
+                    eligible = trace.count - (choice == s.previous) - count
                     if (
                         t in clocks
                         or t > s.token - (s.n - trace.when)
-                        or trace.support > trace.count - (choice == s.previous) - count
+                        or trace.support > _max_support(eligible, decay)
                     ):
                         raise ValueError("Observation already accounted for")
                     unresolved[key, choice] = count

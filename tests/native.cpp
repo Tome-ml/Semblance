@@ -196,6 +196,11 @@ int main(int argc, char **) {
             row(restricted.probabilities.at("a"), decision.initiative);
         auto first = model.record("a", {}, "port");
         auto second = model.record("a", {}, "port");
+        auto before = actor.save(), pending_state = model.save();
+        for (double value : {-0.1, 1.1, std::numeric_limits<double>::infinity(),
+                             std::numeric_limits<double>::quiet_NaN()})
+            rejects([&] { actor.respond_choice(event, model, value); });
+        check(actor.save() == before && model.save() == pending_state);
         actor.respond_choice(event, model, .3);
         auto saved = model.save();
         model = OutcomeLearner::restore(saved);
@@ -219,6 +224,33 @@ int main(int argc, char **) {
         if (argc > 1)
             row(model.predict("port").observations, model.predict("gate").observations,
                 model.predict("road").observations);
+
+        OutcomeLearner feedback({"a", "b"}, 2, decay);
+        auto completed = feedback.record("a");
+        feedback.resolve(completed, 1);
+        for (int i = 0; i < 7; ++i)
+            feedback.record("a", 1);
+        auto last = feedback.record("b");
+        auto reopened = feedback.save();
+        // Duplicate the SO01 pending entry, keeping the current choice pending
+        auto entry = reopened.size() - 33;
+        reopened.insert(entry, reopened.substr(entry, 25));
+        reopened[entry + 24] = 'a';
+        set_number(reopened, entry, completed);
+        set_number(reopened, entry - 8, 2);
+        rejects([&] { OutcomeLearner::restore(reopened); });
+        feedback = OutcomeLearner::restore(feedback.save());
+        rejects([&] { feedback.resolve(completed, -1); });
+        feedback.resolve(last, 0);
+
+        for (int i = 0; i < 1000; ++i)
+            feedback.record("a", 1);
+        auto history = feedback.save();
+        check(OutcomeLearner::restore(history).save() == history);
+        auto support = feedback.predict().evidence.at("a");
+        // First trace after the context header, immediate feedback and one-byte key
+        set_number(history, 130, std::bit_cast<uint64_t>(support) + 1);
+        rejects([&] { OutcomeLearner::restore(history); });
     }
     constexpr uint64_t max_count = (1ULL << 53) - 1;
     Expectation binary{double(max_count), double(max_count), max_count};
@@ -236,14 +268,10 @@ int main(int argc, char **) {
     OutcomeLearner pending({"a", "b"}, 1);
     pending.record("a", 1);
     pending.record("b");
-    auto reopened = pending.save();
     // SO01 with two one-byte choices, an empty context and one pending token
     constexpr size_t clock_offset = 13, context_clock_offset = 97;
-    const auto pending_offset = reopened.size() - 33;
-    reopened[reopened.size() - 9] = 'a';
-    set_number(reopened, pending_offset, 1);
-    rejects([&] { OutcomeLearner::restore(reopened); });
     auto capped = pending.save();
+    const auto pending_offset = capped.size() - 33;
     set_number(capped, clock_offset, max_count);
     set_number(capped, context_clock_offset, max_count);
     set_number(capped, pending_offset, max_count);

@@ -2,6 +2,7 @@ import json
 import math
 import unittest
 from dataclasses import replace
+from decimal import Decimal
 
 from semblance import (
     Character,
@@ -18,6 +19,42 @@ from semblance import (
 
 
 class OutcomeLearning(unittest.TestCase):
+    def test_invalid_influence_is_safe_to_retry(self):
+        event = Experience(1, "inspect", 0, 0.1, adverse_outcome=True, location="port")
+        actor = Character("guard", learning=True, physiology=Profile())
+        actor.advance(-1)
+        actor.advance(0, demand=0.5)
+        model = OutcomeLearner(["inspect", "pass"])
+        pending = model.record("pass", context="gate")
+
+        def state():
+            return (
+                actor.memory,
+                actor.emotion_at(0),
+                actor.physiology.time,
+                actor.physiology.snapshot(),
+                actor.expectation("inspect"),
+                model.save(),
+            )
+
+        before = state()
+        for value in (Decimal("0.2"), True, "0.2", None, math.nan, math.inf, -0.1, 1.1):
+            self.assertRaises(ValueError, actor.respond_choice, event, model, influence=value)
+            self.assertEqual(state(), before)
+        actor.respond_choice(event, model, influence=0.2)
+        self.assertEqual(actor.experience_count, 1)
+        self.assertEqual(actor.expectation("inspect").observations, 1)
+        self.assertEqual(model.predict("port").observations, 1)
+        model.resolve(pending, 0)
+
+    def test_choice_inputs_must_support_float_arithmetic(self):
+        value = Decimal("0.2")
+        event = Experience(1, "a", 0, 0)
+        for field in ("time_seconds", "arousal_delta", "weight", "control", "stimulus"):
+            self.assertRaises(ValueError, replace, event, **{field: value})
+        self.assertRaises(ValueError, Personality, affiliation=value)
+        self.assertRaises(ValueError, Personality, valence_sensitivity=value)
+
     def test_commit_uses_full_prior_without_displacing_pending_feedback(self):
         m = OutcomeLearner("abc", memory_limit=2)
         first = m.record("a", context="gate")
@@ -49,6 +86,7 @@ class OutcomeLearning(unittest.TestCase):
         expired = m.record("a")
         token = m.record("b")
         before = m.save()
+        m = OutcomeLearner.restore(before)
         for t, value in ((expired, 1), (token, float("nan")), (token, 1.1), (True, 0)):
             self.assertRaises(ValueError, m.resolve, t, value)
             self.assertEqual(m.save(), before)
@@ -70,18 +108,59 @@ class OutcomeLearning(unittest.TestCase):
         self.assertEqual((actor.experience_count, actor.physiology.time), (0, 1))
 
     def test_invalid_snapshot_cannot_reopen_completed_feedback(self):
-        m = OutcomeLearner("ab")
-        first = m.record("a", 1)
-        m.record("b", 0)
-        saved = m.save()
+        for decay in (False, True):
+            m = OutcomeLearner("ab", decay=decay)
+            first = m.record("a")
+            m.resolve(first, 1)
+            for _ in range(7):
+                m.record("a", 1)
+            last = m.record("b")
+            saved = m.save()
+            data = json.loads(saved)
+            data[-1].insert(0, [first, ["", "a"]])
+            self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+            restored = OutcomeLearner.restore(saved)
+            self.assertEqual(restored.predict(), m.predict())
+            self.assertRaises(ValueError, restored.resolve, first, -1)
+            restored.resolve(last, 0)
+
         for bad in (saved[:-1], saved.replace("SO01", "SO02")):
             self.assertRaises(ValueError, OutcomeLearner.restore, bad)
         data = json.loads(saved)
-        data[-1] = [[first, ["", "a"]]]
-        self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
-        data[-1] = []
         del data[5][0][1]["traces"]["a"]["gain"]
         self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+
+    def test_discounted_support_at_saturation_and_count_limit(self):
+        m = OutcomeLearner("ab", decay=True)
+        for _ in range(1000):
+            m.record("a", 1)
+        data = json.loads(m.save())
+        context = data[5][0][1]
+        trace = context["traces"]["a"]
+        limit = 2**53 - 1
+        data[4] = context["n"] = context["run"] = context["token"] = limit
+        trace["count"] = trace["when"] = limit
+        trace["transitions"]["a"] = context["repeats"] = limit - 1
+        restored = OutcomeLearner.restore(json.dumps(data))
+        self.assertEqual(restored.predict().evidence, m.predict().evidence)
+        trace["support"] = math.nextafter(trace["support"], math.inf)
+        self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+
+    def test_outstanding_feedback_shares_the_history_bound(self):
+        for decay in (False, True):
+            m = OutcomeLearner("ab", memory_limit=2, decay=decay)
+            first, second = m.record("a"), m.record("a")
+            for _ in range(9):
+                m.record("a", 1)
+            data = json.loads(m.save())
+            trace = data[5][0][1]["traces"]["a"]
+            trace["support"] = math.nextafter(trace["support"], math.inf)
+            self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+            for token in (second, first):
+                restored = OutcomeLearner.restore(m.save())
+                m.resolve(token, -1)
+                restored.resolve(token, -1)
+                self.assertEqual(restored.save(), m.save())
 
     def test_independent_evidence_and_delayed_feedback(self):
         m = OutcomeLearner("abc")
@@ -116,6 +195,7 @@ class OutcomeLearning(unittest.TestCase):
             self.assertEqual(m.predict("old").observations, 0)
             self.assertGreater(m.predict().probabilities["d"], 0.9)
             copy = OutcomeLearner.restore(m.save())
+            self.assertRaises(ValueError, copy.resolve, old, 0)
             for _ in range(50):
                 for learner in (m, copy):
                     learner.record("e", 1)
@@ -134,7 +214,10 @@ class OutcomeLearning(unittest.TestCase):
     def test_character_uses_only_prior_choices(self):
         m = OutcomeLearner(["fight", "run"])
         event = Experience(0, "fight", 0, 0, consequence=-1, location="port")
-        disabled = Character("off").respond_choice(event, m, influence=1)
+        actor = Character("off")
+        self.assertRaises(ValueError, actor.respond_choice, event, m, influence=Decimal("0.2"))
+        self.assertEqual(actor.experience_count, 0)
+        disabled = actor.respond_choice(event, m, influence=0)
         self.assertEqual(disabled, Character("off").respond(event))
         guard = Character("guard", learning=True)
         prior = guard.respond_choice(event, m, influence=1)

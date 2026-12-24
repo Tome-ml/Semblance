@@ -153,6 +153,7 @@ class OutcomeLearner {
     std::map<std::string, Context> contexts;
     std::map<uint64_t, std::pair<std::string, std::string>> pending;
     friend class Character;
+    double max_support(uint64_t count) const;
     void validate_record(const std::string &choice, std::optional<double> value) const;
     void commit(const std::string &choice, std::optional<double> value, const std::string &context);
 
