@@ -22,7 +22,7 @@
     "src/semblance/decisions.py": "a1c27b9b13e25afdff3bd6a2088e71a81cbb61c578163f399d37e1aa33516808",
     "src/semblance/emotion.py": "d1167a2014358751766bf5365cffc50620aed60b9ccab1e6c350892c53acd4c1",
     "src/semblance/learning/__init__.py": "c6b2dda57a54be71796a3fb75374a555a17a3ba6d24e839a8ed5a8be78c5e63d",
-    "src/semblance/learning/expectations.py": "76bbfa728179eecc3bae5a0ae0303b7ee6c812a0dfd7ac2655adcff65e2876a6",
+    "src/semblance/learning/expectations.py": "1d24d239840575cc48e8f9417472895f06a2d4f9c84de86bde6cd8f799c384cc",
     "src/semblance/learning/outcomes.py": "68b580dc736cd79a452838214ba943043a831fa9eb129b3c488c4dd4e858cf4a",
     "src/semblance/learning/preferences.py": "f466ef7fabdeaf3f0be95bc93a354ae5f77f01a61aff501397ebef2249e8ddea",
     "src/semblance/memory.py": "9585837bbc61a73a551b825cc94ebd8d79e4586006ce056f0819e826f3abbd8b",
@@ -2530,7 +2530,7 @@
       }
     }
   },
-  "freeze_sha256": "7f967a62bc2dc2f85616a3f05566277d55f0707565c3beed4edf6ec2343a3e5a",
+  "freeze_sha256": "ea691658cbc30950cb87f93fadb100cb267938ce410a54c1d2a6f681bfd2ba76",
   "transfer": {
     "studies": {
       "bandit": {
@@ -5484,5 +5484,5 @@
       }
     }
   },
-  "results_sha256": "fdd2c451f50382b990e7be1cfaac909ebcb223e67a8a47865274db91c36f8c2e"
+  "results_sha256": "5e010e1ae8c6a07b210a9b2d1b1517a9437d944cfeeba7320893f20c081d22e7"
 }
