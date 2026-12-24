@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <set>
+#include <cstring>
 #include <stdexcept>
 
 namespace semblance {
@@ -22,8 +22,11 @@ uint64_t checksum(std::string_view bytes) {
 struct Writer {
     std::string data;
     void number(uint64_t n) {
-        for (int i = 0; i < 8; ++i)
-            data.push_back(char(n >> (8 * i)));
+        if constexpr (std::endian::native == std::endian::little)
+            data.append(reinterpret_cast<const char *>(&n), sizeof(n));
+        else
+            for (int i = 0; i < 8; ++i)
+                data.push_back(char(n >> (8 * i)));
     }
     void put(double v) { number(std::bit_cast<uint64_t>(v)); }
     void put(const std::string &s) {
@@ -54,8 +57,11 @@ struct Reader {
     uint64_t number(uint64_t maximum = UINT64_MAX) {
         check(data.size() >= 8);
         uint64_t n = 0;
-        for (int i = 0; i < 8; ++i)
-            n |= uint64_t(uint8_t(data[i])) << (8 * i);
+        if constexpr (std::endian::native == std::endian::little)
+            std::memcpy(&n, data.data(), sizeof(n));
+        else
+            for (int i = 0; i < 8; ++i)
+                n |= uint64_t(uint8_t(data[i])) << (8 * i);
         check(n <= maximum);
         data.remove_prefix(8);
         return n;
@@ -175,35 +181,47 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
         in(choices.emplace_back());
     OutcomeLearner model(std::move(choices), limit, decay);
     model.token = token;
-    std::set<uint64_t> clocks;
+    std::map<uint64_t, uint64_t> clocks;
+    std::vector<uint64_t> visits;
+    using Entry = std::pair<std::string_view, uint64_t>;
+    std::vector<Entry> incoming;
     for (auto n = in.number(limit); n; --n) {
         std::string name;
         in(name);
-        check(!model.contexts.contains(name));
-        auto &s = model.contexts[name];
+        auto [context, inserted] = model.contexts.try_emplace(std::move(name));
+        check(inserted);
+        auto &s = context->second;
         in(s.previous, s.feedback);
         s.n = in.number(token);
         check(s.n > 0 && std::abs(s.feedback.value_or(0)) <= 1);
         s.repeats = in.number(s.n - 1);
         s.run = in.number(s.repeats + 1);
         s.token = in.number(token);
-        check(s.run && s.token >= s.n && clocks.insert(s.token).second);
+        check(s.run && s.token >= s.n && clocks.emplace(s.token, s.n).second);
         uint64_t remaining = s.n, repeated = s.repeats;
+        visits.clear();
+        incoming.clear();
         for (auto count = in.number(model.choices.size()); count; --count) {
             std::string key;
             in(key);
-            check(std::ranges::find(model.choices, key) != model.choices.end() &&
-                  !s.traces.contains(key));
-            auto &t = s.traces[key];
+            check(std::ranges::find(model.choices, key) != model.choices.end());
+            auto [trace, fresh] = s.traces.try_emplace(key);
+            check(fresh);
+            auto &t = trace->second;
             in(t.support, t.gain, t.losses, t.harm, t.latest);
             t.count = in.number(remaining);
             t.when = in.number(s.n);
             check(t.count && t.count <= t.when);
+            visits.push_back(t.when);
             remaining -= t.count;
             auto outgoing = t.count - (key == s.previous);
             check(t.harm >= 0 && t.harm <= t.losses && t.losses <= t.support &&
                   t.support <= outgoing && t.gain >= 0 && t.gain <= t.support &&
-                  t.latest.has_value() == (t.support > 0) && std::abs(t.latest.value_or(0)) <= 1);
+                  (t.latest ? t.support >= 1 && std::abs(*t.latest) <= 1 && -t.harm <= *t.latest &&
+                                  *t.latest <= t.gain
+                            : t.support == 0) &&
+                  (decay || (std::trunc(t.support) == t.support &&
+                             std::trunc(t.losses) == t.losses && t.gain <= t.support - t.losses)));
             for (auto m = in.number(model.choices.size()); m; --m) {
                 std::string next;
                 in(next);
@@ -217,22 +235,46 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
             }
             check(!outgoing);
         }
-        check(!remaining && !repeated && s.traces.contains(s.previous) &&
-              s.traces.at(s.previous).when == s.n);
+        std::ranges::sort(visits);
+        check(std::ranges::adjacent_find(visits) == visits.end());
+        auto previous = s.traces.find(s.previous);
+        check(!remaining && !repeated && previous != s.traces.end() &&
+              previous->second.when == s.n);
+        const auto &row = previous->second.transitions;
+        check(s.run == 1 || (row.contains(s.previous) && row.at(s.previous) >= s.run - 1));
         for (const auto &[key, t] : s.traces)
-            for (const auto &[next, weight] : t.transitions)
-                check(s.traces.contains(next));
+            incoming.emplace_back(key, t.count);
+        for (const auto &[key, t] : s.traces)
+            for (const auto &[next, weight] : t.transitions) {
+                auto it = std::ranges::lower_bound(incoming, next, {}, &Entry::first);
+                check(it != incoming.end() && it->first == next && weight <= it->second);
+                it->second -= weight;
+            }
     }
     check(!token || clocks.contains(token));
+    uint64_t observations = 0;
+    for (const auto &[id, count] : clocks) {
+        check(count <= id - observations);
+        observations += count;
+    }
+    std::map<const Trace *, uint64_t> unresolved;
     for (auto n = in.number(limit); n; --n) {
         auto id = in.number(token);
         std::string name, key;
         in(name, key);
-        check(id && model.contexts.contains(name));
+        check(id && model.contexts.contains(name) &&
+              (model.pending.empty() || id > model.pending.rbegin()->first));
         const auto &s = model.contexts.at(name);
-        check(s.traces.contains(key) && id <= s.token && (id == s.token || s.n > 1) &&
-              (id != s.token || (key == s.previous && !s.feedback)));
-        check(model.pending.emplace(id, std::pair{name, key}).second);
+        if (id == s.token)
+            check(key == s.previous && !s.feedback);
+        else {
+            check(id < s.token && !clocks.contains(id) && s.traces.contains(key));
+            const auto &t = s.traces.at(key);
+            check(id <= s.token - (s.n - t.when) &&
+                  t.support + ++unresolved[&t] <= t.count - (key == s.previous));
+        }
+        model.pending.emplace_hint(model.pending.end(), id,
+                                   std::pair{std::move(name), std::move(key)});
     }
     check(in.data.empty());
     return model;
@@ -328,7 +370,8 @@ Character Character::restore(std::string_view bytes) {
         event_io(in, event);
         if (!legacy)
             in(event.consequence, event.location, event.other_id);
-        check(c.time && event.time <= *c.time);
+        check(c.time && event.time <= *c.time &&
+              (c.history.size() == 1 || event.time >= c.history[c.history.size() - 2].time));
         validate(event);
     }
     for (auto n = in.number(bound); n; --n)

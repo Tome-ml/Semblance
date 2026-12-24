@@ -60,6 +60,7 @@ Forecast OutcomeLearner::predict(const std::string &context,
     Forecast result;
     auto it = contexts.find(context);
     const Context *state = it == contexts.end() ? nullptr : &it->second;
+    const auto *row = state ? &state->traces.at(state->previous).transitions : nullptr;
     if (state) {
         result.observations = state->n;
         result.previous = state->previous;
@@ -71,25 +72,31 @@ Forecast OutcomeLearner::predict(const std::string &context,
             require(std::ranges::find(choices, key) != choices.end() &&
                     !result.probabilities.contains(key));
         double score = 0;
-        const Trace *t = state && state->traces.contains(key) ? &state->traces.at(key) : nullptr;
+        const Trace *t = nullptr;
+        if (state) {
+            auto trace = state->traces.find(key);
+            if (trace != state->traces.end())
+                t = &trace->second;
+        }
         if (t) {
-            auto &row = state->traces.at(state->previous).transitions;
+            auto transition = row->find(key);
             const bool repeat = key == state->previous;
             double value = repeat ? state->feedback.value_or(0) : 0;
             double last = t->latest.value_or(0);
-            const double features[] = {std::log1p(t->count),
-                                       double(repeat),
-                                       repeat ? std::log(state->run) : 0,
-                                       repeat ? (state->repeats + 1.) / (state->n + 1.) : 0,
-                                       1. / (1 + state->n - t->when),
-                                       std::log1p(row.contains(key) ? row.at(key) : 0),
-                                       std::max(value, 0.),
-                                       std::max(-value, 0.),
-                                       t->gain / (1 + t->support),
-                                       t->losses / (1 + t->support),
-                                       t->harm / (1 + t->losses),
-                                       std::max(last, 0.),
-                                       std::max(-last, 0.)};
+            const double features[] = {
+                std::log1p(t->count),
+                double(repeat),
+                repeat ? std::log(state->run) : 0,
+                repeat ? (state->repeats + 1.) / (state->n + 1.) : 0,
+                1. / (1 + state->n - t->when),
+                std::log1p(transition == row->end() ? 0 : transition->second),
+                std::max(value, 0.),
+                std::max(-value, 0.),
+                t->gain / (1 + t->support),
+                t->losses / (1 + t->support),
+                t->harm / (1 + t->losses),
+                std::max(last, 0.),
+                std::max(-last, 0.)};
             static_assert(std::size(features) == parameters[0].weights.size());
             score = std::inner_product(std::begin(features), std::end(features),
                                        parameters[decay].weights.begin(), 0.);
@@ -113,16 +120,33 @@ Forecast OutcomeLearner::predict(const std::string &context,
 
 uint64_t OutcomeLearner::record(const std::string &choice, std::optional<double> value,
                                 const std::string &context) {
+    validate_record(choice, value);
+    commit(choice, value, context);
+    if (!value) {
+        if (pending.size() == limit)
+            pending.erase(pending.begin());
+        pending.emplace(token, std::pair{context, choice});
+    }
+    return token;
+}
+
+void OutcomeLearner::validate_record(const std::string &choice, std::optional<double> value) const {
     require(std::ranges::find(choices, choice) != choices.end() &&
             std::abs(value.value_or(0)) <= 1 && token < (1ULL << 53) - 1);
-    if (!contexts.contains(context) && contexts.size() == limit) {
+}
+
+void OutcomeLearner::commit(const std::string &choice, std::optional<double> value,
+                            const std::string &context) {
+    auto [it, inserted] = contexts.try_emplace(context);
+    auto &s = it->second;
+    s.token = ++token;
+    if (inserted && contexts.size() > limit) {
         auto oldest =
             std::ranges::min_element(contexts, {}, [](const auto &p) { return p.second.token; });
         std::erase_if(pending,
                       [&](const auto &item) { return item.second.first == oldest->first; });
         contexts.erase(oldest);
     }
-    auto &s = contexts[context];
     if (s.n) {
         auto &prior = s.traces.at(s.previous);
         if (s.feedback)
@@ -134,16 +158,9 @@ uint64_t OutcomeLearner::record(const std::string &choice, std::optional<double>
     s.run = repeat ? s.run + 1 : 1;
     s.previous = choice;
     s.feedback = value;
-    s.token = ++token;
     auto &trace = s.traces[choice];
     ++trace.count;
     trace.when = ++s.n;
-    if (!value) {
-        if (pending.size() == limit)
-            pending.erase(pending.begin());
-        pending.emplace(token, std::pair{context, choice});
-    }
-    return token;
 }
 
 void OutcomeLearner::resolve(uint64_t observation, double value) {
@@ -160,14 +177,17 @@ void OutcomeLearner::resolve(uint64_t observation, double value) {
 Decision Character::respond_choice(const Experience &event, OutcomeLearner &learner,
                                    double influence) {
     require(influence >= 0 && influence <= 1);
-    const auto forecast = learner.predict(event.location);
-    require(forecast.probabilities.contains(event.label));
-    if (!learning)
+    if (!learning) {
+        require(std::ranges::find(learner.choices, event.label) != learner.choices.end());
         return respond(event);
+    }
+    learner.validate_record(event.label, event.consequence);
+    const double prior = learner.predict(event.location).probabilities.at(event.label);
     auto decision = respond(event);
-    learner.record(event.label, event.consequence, event.location);
-    decision.initiative =
-        (1 - influence) * decision.initiative + influence * forecast.probabilities.at(event.label);
+    // Respond may have evicted the referenced event
+    const auto &recorded = history.back();
+    learner.commit(recorded.label, recorded.consequence, recorded.location);
+    decision.initiative = (1 - influence) * decision.initiative + influence * prior;
     return decision;
 }
 

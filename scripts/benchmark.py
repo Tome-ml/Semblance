@@ -116,6 +116,21 @@ def learning(npcs, ticks):
             samples["save"].append((saved - updated) / 1e6)
             samples["predict + update"].append((updated - start) / 1e6)
         report(samples, npcs)
+        if model is OutcomeLearner:
+            snapshots = [actor.save() for actor in actors]
+            delayed = {"resolve": [], "restore": []}
+            for c, key, v in steps[HISTORY:]:
+                tokens = [actor.record(key, context=c) for actor in actors]
+                start = perf_counter_ns()
+                for actor, token in zip(actors, tokens, strict=True):
+                    actor.resolve(token, v)
+                resolved = perf_counter_ns()
+                for snapshot in snapshots:
+                    model.restore(snapshot)
+                restored = perf_counter_ns()
+                delayed["resolve"].append((resolved - start) / 1e6)
+                delayed["restore"].append((restored - resolved) / 1e6)
+            report(delayed, npcs)
 
 
 def report(samples, npcs):

@@ -47,6 +47,10 @@ print("inspect" if decision.avoidance >= 0.38 else "pass")
 - Set `recall=False` on a response to ignore memory, or `recall_outcomes=False` on the character to use familiarity alone.
 - Enable **`learning=True`** to update Bayesian risk estimates. Use a binary `adverse_outcome` (`outcome` in C++) in place of `consequence`, or call `guard.learn("delivery", adverse=True)` for separate evidence. Record each result once.
 
+`memory_limit` bounds the event history, recall traces and remembered social event IDs. Without a limit these can grow indefinitely. Character contexts and social relationships retain at most 32 and 64 entries respectively. Bayesian expectations and Python preference histories keep each distinct key you supply.
+
+Python's `replay()` starts a fresh character from the supplied observations. To reproduce a simulation that also uses `advance()`, `learn()` or external learners, repeat those calls with the same timing and inputs. In C++, `Character::save()` captures the character's current state, including its clocks.
+
 ## Predict choices (experimental)
 
 Use one `OutcomeLearner` per actor. It estimates what the actor will do. Your game still chooses the action. Bayesian risk learning (`learning=True`) and categorical preferences (`PreferenceLearner` in Python, `Preferences` in C++) keep their existing behavior.
@@ -67,9 +71,11 @@ print(forecast.expected["inspect"], forecast.evidence["inspect"])
 
 The last choice's feedback stays separate until the next choice in that context. Older observations estimate gain, loss frequency and severity. The model combines them with repeat behavior, streaks, recency, transitions and the latest historical result. Its fitted coefficients stay fixed. Counts and outcomes update online. `expected` shrinks historical means toward zero by one observation, `evidence` gives their support and `entropy` measures predictive uncertainty in nats. Unknown consequences have no outcome weight. Zero is observed neutral feedback.
 
-The limit caps contexts and outstanding tokens separately. Least recently updated contexts and oldest pending tokens expire first. Resolve a token once. Late evidence enters when received. Replay by repeating `record` and `resolve` in the original order. Save the learner separately from the character. Pass `decay=True` to discount historical evidence by 0.95 per later observed outcome of the same choice.
+The limit caps contexts and outstanding tokens separately. The oldest pending tokens expire first. At capacity, a new context replaces the one whose last choice was recorded earliest. Its pending tokens expire with it. Resolve a token once. Late evidence enters when received. Replay by repeating `record` and `resolve` in the original order. Save the learner separately from the character. Pass `decay=True` to discount historical evidence by 0.95 per later observed outcome of the same choice.
 
-For a committed action, `guard.respond_choice(event, model, influence=0.2)` uses the event label as choice and location as context. With `learning=True`, it blends 20% of the prior probability into initiative, then records the choice. Supply a signed consequence and call this once per event. Binary feedback stays in the Bayesian channel. With learning off, this acts like `respond`.
+For a committed action, `guard.respond_choice(event, model, influence=0.2)` uses the event label as choice and location as context. With `learning=True`, it blends 20% of the prior probability across **all** configured choices into initiative and records the choice once. The `available` argument affects only that call to `predict()`. With learning off, `respond_choice` acts like `respond`.
+
+Supply a signed consequence if known. Binary feedback stays in the Bayesian channel. An unknown consequence in `respond_choice` stays unknown. For delayed feedback, call `guard.respond(event)` and `model.record(event.label, context=event.location)` separately and keep the returned token for `resolve()`.
 
 ## Measure NPC update costs
 
@@ -82,7 +88,7 @@ python scripts/benchmark.py --npcs 1000 --ticks 100
 It reports median and 95th-percentile batch times for sustained pressure and for decisions with recall on or off. Each batch updates every NPC once after 32 warmup ticks. A separate pass estimates retained Python memory per NPC with a 32-event history. Use the batch times to budget how many characters can make decisions in one frame.
 
 <details>
-<summary>Preference learner timings, memory and snapshot compatibility</summary>
+<summary>0.3.0 preference learner timings, memory and snapshot compatibility</summary>
 
 At 10,000 NPCs, prediction and update with `OutcomeLearner` took 16.2 ms in C++ and 91.4 ms in Python at the 95th percentile, before saving. Spread updates across frames if the batch exceeds your budget. Both runtimes met the study limits of 20 µs per actor at batch p95 and 32 KiB retained per actor.
 

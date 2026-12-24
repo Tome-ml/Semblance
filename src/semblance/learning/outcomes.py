@@ -34,9 +34,9 @@ class _Trace:
 
     def update(self, value, retention):
         self.support = self.support * retention + 1
-        self.gain = self.gain * retention + max(value, 0)
+        self.gain = self.gain * retention + (value if value > 0 else 0)
         self.losses = self.losses * retention + (value < 0)
-        self.harm = self.harm * retention + max(-value, 0)
+        self.harm = self.harm * retention - (value if value < 0 else 0)
         self.latest = value
 
     def history(self):
@@ -45,8 +45,8 @@ class _Trace:
             self.gain / (1 + self.support),
             self.losses / (1 + self.support),
             self.harm / (1 + self.losses),
-            max(last, 0),
-            max(-last, 0),
+            last if last > 0 else 0.0,
+            -last if last < 0 else 0.0,
         )
 
 
@@ -74,8 +74,8 @@ class _Context:
             (self.repeats + 1) / (self.n + 1) if repeat else 0.0,
             1 / (1 + self.n - trace.when),
             log1p(self.traces[self.previous].transitions.get(choice, 0)),
-            max(value, 0),
-            max(-value, 0),
+            value if value > 0 else 0.0,
+            -value if value < 0 else 0.0,
             *trace.history(),
         )
 
@@ -92,42 +92,60 @@ class _Context:
         self.run = self.run + 1 if repeated else 1
         self.n += 1
         self.previous, self.feedback, self.token = choice, value, token
-        if choice not in self.traces:
-            self.traces[choice] = _Trace()
-        trace = self.traces[choice]
+        trace = self.traces.get(choice)
+        if trace is None:
+            self.traces[choice] = trace = _Trace()
         trace.count += 1
         trace.when = self.n
 
-    def validate(self, choices):
+    def validate(self, choices, decay):
         if self.feedback is not None:
             _check(self.feedback)
         if (
             any(type(i) is not int for i in (self.n, self.run, self.repeats, self.token))
             or not 1 <= self.run <= self.repeats + 1 <= self.n <= self.token
             or self.traces[self.previous].when != self.n
+            or self.run > self.traces[self.previous].transitions.get(self.previous, 0) + 1
+            or len({t.when for t in self.traces.values()}) != len(self.traces)
             or sum(t.count for t in self.traces.values()) != self.n
             or sum(t.transitions.get(k, 0) for k, t in self.traces.items()) != self.repeats
         ):
             raise ValueError("Invalid choice history")
+        incoming = {key: t.count for key, t in self.traces.items()}
         for key, t in self.traces.items():
             if t.latest is not None:
                 _check(t.latest)
+                if not -t.harm <= t.latest <= t.gain:
+                    raise ValueError("Invalid latest consequence")
+            outgoing = t.count - (key == self.previous)
             if (
                 key not in choices
                 or type(t.count) is not int
                 or type(t.when) is not int
                 or not 1 <= t.count <= t.when <= self.n
-                or any(
-                    k not in self.traces or type(n) is not int or n < 1
-                    for k, n in t.transitions.items()
-                )
-                or sum(t.transitions.values()) != t.count - (key == self.previous)
-                or any(type(x) not in (float, int) for x in (t.harm, t.losses, t.support, t.gain))
-                or not 0 <= t.harm <= t.losses <= t.support <= t.count - (key == self.previous)
+                or not 0 <= t.harm <= t.losses <= t.support <= outgoing
                 or not 0 <= t.gain <= t.support
-                or (t.latest is None) != (t.support == 0)
+                or (t.support != 0 if t.latest is None else t.support < 1)
+                or (
+                    not decay
+                    and (
+                        int(t.support) != t.support
+                        or int(t.losses) != t.losses
+                        or t.gain > t.support - t.losses
+                    )
+                )
             ):
                 raise ValueError("Invalid evidence")
+            for x in (t.harm, t.losses, t.support, t.gain):
+                if type(x) not in (float, int):
+                    raise ValueError("Invalid evidence")
+            for k, n in t.transitions.items():
+                if type(n) is not int or not 1 <= n <= incoming[k]:
+                    raise ValueError("Invalid transition")
+                incoming[k] -= n
+                outgoing -= n
+            if outgoing:
+                raise ValueError("Invalid transition count")
 
 
 def _check(value):
@@ -156,7 +174,16 @@ class OutcomeLearner:
             not keys or any(k not in self.choices for k in keys) or len(set(keys)) != len(keys)
         ):
             raise ValueError("Expected distinct available choices")
-        state = self._contexts.get(context) or _Context()
+        state = self._contexts.get(context)
+        if state is None:
+            return Forecast(
+                dict.fromkeys(keys, 1 / len(keys)),
+                0,
+                dict.fromkeys(keys, 0.0),
+                dict.fromkeys(keys),
+                None,
+                None,
+            )
         weights = _PARAMETERS[self.decay][1]
         logits = [sumprod(weights, state.features(k)) for k in keys]
         peak = max(logits)
@@ -169,7 +196,7 @@ class OutcomeLearner:
             evidence[key] = n
             expected[key] = (trace.gain - trace.harm) / (1 + n) if n else None
         return Forecast(
-            dict(zip(keys, (w / total for w in mass), strict=True)),
+            {key: w / total for key, w in zip(keys, mass, strict=True)},
             state.n,
             evidence,
             expected,
@@ -179,22 +206,30 @@ class OutcomeLearner:
 
     def record(self, choice: str, consequence: float | None = None, context: str = "") -> int:
         """Return a token for later resolution if the consequence is unknown."""
+        self._validate_record(choice, consequence, context)
+        self._commit(choice, consequence, context)
+        if consequence is None:
+            _remember(self._pending, self._token, (context, choice), self.memory_limit)
+        return self._token
+
+    def _validate_record(self, choice, consequence, context):
         if choice not in self.choices or not isinstance(context, str) or self._token >= 2**53 - 1:
             raise ValueError("Invalid choice, context or observation count")
         if consequence is not None:
             _check(consequence)
-        state = self._contexts.get(context)
+
+    def _commit(self, choice, consequence, context):
+        state = self._contexts.pop(context, None)
         if state is None:
             if len(self._contexts) == self.memory_limit:
                 oldest = next(iter(self._contexts))
-                self._pending = {t: p for t, p in self._pending.items() if p[0] != oldest}
+                del self._contexts[oldest]
+                if self._pending:
+                    self._pending = {t: p for t, p in self._pending.items() if p[0] != oldest}
             state = _Context()
         self._token += 1
         state.record(choice, consequence, self._token, _PARAMETERS[self.decay][0])
-        _remember(self._contexts, context, state, self.memory_limit)
-        if consequence is None:
-            _remember(self._pending, self._token, (context, choice), self.memory_limit)
-        return self._token
+        self._contexts[context] = state
 
     def resolve(self, token: int, consequence: float) -> None:
         _check(consequence)
@@ -243,31 +278,54 @@ class OutcomeLearner:
                 raise ValueError("Invalid outcome snapshot")
             model._token = token
             prior = 0
+            clocks = set()
+            observations = 0
             for key, values in contexts:
+                if len(values) != len(_Context.__slots__):
+                    raise ValueError("Incomplete context")
                 state = _Context(**values)
+                observations += state.n
                 if (
                     not isinstance(key, str)
                     or key in model._contexts
                     or not prior < state.token <= token
+                    or observations > state.token
                 ):
                     raise ValueError("Invalid context")
-                state.traces = {k: _Trace(**t) for k, t in state.traces.items()}
-                state.validate(choices)
+                for k, trace in state.traces.items():
+                    if len(trace) != len(_Trace.__slots__):
+                        raise ValueError("Incomplete trace")
+                    state.traces[k] = _Trace(**trace)
+                state.validate(choices, decay)
                 model._contexts[key] = state
+                clocks.add(state.token)
                 prior = state.token
             if prior != token:
                 raise ValueError("Invalid clock")
             prior = 0
-            for t, (key, choice) in pending:
+            unresolved = {}
+            for t, pair in pending:
+                if not isinstance(pair, list):
+                    raise ValueError("Invalid pending observation")
+                key, choice = pair
                 s = model._contexts[key]
                 if (
                     type(t) is not int
                     or not prior < t <= s.token
                     or choice not in s.traces
-                    or (t < s.token and s.n == 1)
                     or (t == s.token and (choice != s.previous or s.feedback is not None))
                 ):
                     raise ValueError("Invalid pending observation")
+                if t < s.token:
+                    trace = s.traces[choice]
+                    count = unresolved.get((key, choice), 0) + 1
+                    if (
+                        t in clocks
+                        or t > s.token - (s.n - trace.when)
+                        or trace.support > trace.count - (choice == s.previous) - count
+                    ):
+                        raise ValueError("Observation already accounted for")
+                    unresolved[key, choice] = count
                 model._pending[t] = key, choice
                 prior = t
             return model

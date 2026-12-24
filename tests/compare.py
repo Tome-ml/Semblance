@@ -6,6 +6,7 @@ from itertools import islice, product
 
 from semblance import (
     Character,
+    Expectation,
     Experience,
     OutcomeLearner,
     Personality,
@@ -135,6 +136,37 @@ def expected():
                 Experience(0, "a", 0, 0, location="0"), learner, influence=0.4
             ).initiative,
         )
+        learner = OutcomeLearner("abc", memory_limit=2, decay=decay)
+        restricted = learner.predict("port", "ab")
+        event = Experience(1, "a", 0, 0, location="port")
+        yield (
+            restricted.probabilities["a"],
+            actor.respond_choice(event, learner, influence=1).initiative,
+        )
+        first = learner.record("a", context="port")
+        second = learner.record("a", context="port")
+        actor.respond_choice(event, learner, influence=0.3)
+        learner = OutcomeLearner.restore(learner.save())
+        learner.resolve(second, 1)
+        learner.resolve(first, -1)
+        p = learner.predict("port", "ca")
+        yield (
+            p.observations,
+            p.feedback is None,
+            p.evidence["a"],
+            p.expected["a"],
+            p.probabilities["a"],
+            p.entropy,
+        )
+        learner.record("b", context="port")
+        gate = learner.record("b", context="gate")
+        learner = OutcomeLearner.restore(learner.save())
+        learner.record("c", 0, "road")
+        learner.resolve(gate, 0)
+        yield tuple(learner.predict(k).observations for k in ("port", "gate", "road"))
+    n = 2**53 - 1
+    binary = Expectation(float(n), n, float(n))
+    yield binary.probability, binary.uncertainty
 
 
 if __name__ == "__main__":

@@ -27,7 +27,10 @@ class Expectation:
 
     @property
     def probability(self) -> float:
-        return (self.adverse + 1) / (self.support + 2)
+        total = self.support + 2
+        p = (self.adverse + 1) / total
+        # Rounding can erase the opposing prior at the count limit
+        return 1 - 1 / total if p == 1 else p
 
     @property
     def uncertainty(self) -> float:

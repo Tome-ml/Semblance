@@ -141,14 +141,17 @@ class Character:
     def respond_choice(
         self, event: Experience, learner: OutcomeLearner, *, influence: float
     ) -> Decision:
-        """A committed choice uses its label and location as action and context."""
-        if not 0 <= influence <= 1 or event.label not in learner.choices:
+        """Use the full choice set. For delayed feedback, use respond and record separately."""
+        if not 0 <= influence <= 1:
             raise ValueError("Invalid choice or influence")
         if not self.learning:
+            if event.label not in learner.choices:
+                raise ValueError("Invalid choice")
             return self.respond(event)
+        learner._validate_record(event.label, event.consequence, event.location)
         prior = learner.predict(event.location).probabilities[event.label]
         decision = self.respond(event)
-        learner.record(event.label, event.consequence, event.location)
+        learner._commit(event.label, event.consequence, event.location)
         return replace(
             decision, initiative=(1 - influence) * decision.initiative + influence * prior
         )
@@ -159,7 +162,14 @@ class Character:
         return self._apply(experience, before, experience.external_prior)
 
     def _apply(self, event, before, prior, *, decide=False, recall=True):
-        prior = prior if self.learning and prior is not None else self.expectation(event.label)
+        learned = self.expectation(event.label)
+        prior = prior if self.learning and prior is not None else learned
+        if (
+            self.learning
+            and event.adverse_outcome is not None
+            and learned.observations >= 2**53 - 1
+        ):
+            raise ValueError("Observation count limit reached")
         trace = self._history.recall(event)
         self.advance_physiology(event.time_seconds)
         appraisal = None

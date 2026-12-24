@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <new>
+#include <type_traits>
 
 using namespace semblance;
 
@@ -47,7 +48,8 @@ void measure(int count, const char *name, Model initial, auto predict, auto upda
     auto bytes = live - start_bytes;
     std::cout << count << " " << name << " " << bytes / double(count) << " retained bytes/NPC, "
               << save(actors[0]) << " serialized bytes\n";
-    std::array<double, 31> times[4];
+    constexpr int operations = std::is_same_v<Model, OutcomeLearner> ? 6 : 4;
+    std::array<double, 31> times[operations];
     double sink = 0;
     for (int i = 32; i < 63; ++i) {
         auto start = clock::now();
@@ -66,10 +68,29 @@ void measure(int count, const char *name, Model initial, auto predict, auto upda
         times[2][i - 32] = ms(saved - updated).count();
         times[3][i - 32] = ms(updated - start).count();
     }
+    if constexpr (std::is_same_v<Model, OutcomeLearner>) {
+        std::vector<std::string> snapshots;
+        std::vector<uint64_t> tokens(count);
+        for (auto &actor : actors)
+            snapshots.push_back(actor.save());
+        for (int i = 32; i < 63; ++i) {
+            for (int j = 0; j < count; ++j)
+                tokens[j] = actors[j].record(choices[i % 4], {}, contexts[i % 3]);
+            auto start = clock::now();
+            for (int j = 0; j < count; ++j)
+                actors[j].resolve(tokens[j], (i % 5 - 2) / 2.);
+            auto resolved = clock::now();
+            for (const auto &snapshot : snapshots)
+                OutcomeLearner::restore(snapshot);
+            using ms = std::chrono::duration<double, std::milli>;
+            times[4][i - 32] = ms(resolved - start).count();
+            times[5][i - 32] = ms(clock::now() - resolved).count();
+        }
+    }
     if (!(sink > 0))
         std::abort();
-    const char *labels[] = {"predict", "update", "save", "predict + update"};
-    for (int i = 0; i < 4; ++i) {
+    const char *labels[] = {"predict", "update", "save", "predict + update", "resolve", "restore"};
+    for (int i = 0; i < operations; ++i) {
         auto &t = times[i];
         std::ranges::sort(t);
         std::cout << labels[i] << " median " << t[15] << " p95 " << t[29] << " ms\n";

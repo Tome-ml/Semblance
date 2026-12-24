@@ -1,6 +1,8 @@
 #include <semblance/semblance.hpp>
+#include <bit>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 using namespace semblance;
@@ -22,6 +24,19 @@ static void rejects(auto call) {
 template <class... T> void row(T... x) {
     ((std::cout << x << " "), ...);
     std::cout << "\n";
+}
+
+// Keep the checksum valid so malformed fixtures reach the state checks
+static void set_number(std::string &data, size_t offset, uint64_t value) {
+    auto write = [&](size_t at, uint64_t n) {
+        for (size_t i = 0; i < 8; ++i)
+            data.at(at + i) = char(n >> (8 * i));
+    };
+    write(offset, value);
+    uint64_t hash = 14695981039346656037ULL;
+    for (uint8_t byte : std::string_view(data).substr(0, data.size() - 8))
+        hash = (hash ^ byte) * 1099511628211ULL;
+    write(data.size() - 8, hash);
 }
 
 int main(int argc, char **) {
@@ -122,6 +137,10 @@ int main(int argc, char **) {
     limited.respond(limited.memory().front());
     check(limited.memory().size() == 1 && limited.memory().front().label == label);
     check(limited.expectation(label).observations == 2);
+    OutcomeLearner aliased({label, "stay"});
+    limited.respond_choice(limited.memory().front(), aliased, .5);
+    check(aliased.predict().previous == label && limited.expectation(label).observations == 3);
+    rejects([&] { aliased.resolve(1, 0); });
     Character boundary("a");
     Character intense("a", {.arousal_sensitivity = 1e308});
     for (int i = 0; i < 2; ++i)
@@ -165,7 +184,73 @@ int main(int argc, char **) {
         rejects([&] { model.resolve(1, 0); });
         rejects([&] { model.predict("", {"a", "a"}); });
         rejects([&] { OutcomeLearner::restore(model.save().substr(1)); });
+
+        model = OutcomeLearner({"a", "b", "c"}, 2, decay);
+        auto empty = model.save();
+        auto restricted = model.predict("port", {"a", "b"});
+        check(model.save() == empty);
+        Experience event{.time = 1, .label = "a", .valence = 0, .arousal = 0, .location = "port"};
+        auto decision = actor.respond_choice(event, model, 1);
+        check(restricted.probabilities.at("a") == .5 && decision.initiative == 1. / 3);
+        if (argc > 1)
+            row(restricted.probabilities.at("a"), decision.initiative);
+        auto first = model.record("a", {}, "port");
+        auto second = model.record("a", {}, "port");
+        actor.respond_choice(event, model, .3);
+        auto saved = model.save();
+        model = OutcomeLearner::restore(saved);
+        rejects([&] { model.resolve(first, std::numeric_limits<double>::quiet_NaN()); });
+        rejects([&] { model.resolve(second, -1.1); });
+        check(model.save() == saved);
+        model.resolve(second, 1);
+        model.resolve(first, -1);
+        rejects([&] { model.resolve(first, 0); });
+        auto p = model.predict("port", {"c", "a"});
+        if (argc > 1)
+            row(p.observations, !p.feedback, p.evidence.at("a"), p.expected.at("a").value(),
+                p.probabilities.at("a"), p.entropy());
+        auto expired = model.record("b", {}, "port");
+        auto gate = model.record("b", {}, "gate");
+        model = OutcomeLearner::restore(model.save());
+        model.record("c", 0, "road");
+        rejects([&] { model.resolve(expired, 1); });
+        model.resolve(gate, 0);
+        check(model.predict("gate").feedback == 0);
+        if (argc > 1)
+            row(model.predict("port").observations, model.predict("gate").observations,
+                model.predict("road").observations);
     }
+    constexpr uint64_t max_count = (1ULL << 53) - 1;
+    Expectation binary{double(max_count), double(max_count), max_count};
+    check(binary.probability() < 1 && binary.uncertainty() > 0);
+    if (argc > 1)
+        row(binary.probability(), binary.uncertainty());
+    auto full = Preferences(2).save();
+    set_number(full, 12, max_count);
+    set_number(full, 20, std::bit_cast<uint64_t>(double(max_count)));
+    auto saturated = Preferences::restore(full);
+    check(saturated.predict().uncertainty(0) == binary.uncertainty());
+    rejects([&] { saturated.observe(1); });
+    check(saturated.save() == full);
+
+    OutcomeLearner pending({"a", "b"}, 1);
+    pending.record("a", 1);
+    pending.record("b");
+    auto reopened = pending.save();
+    // SO01 with two one-byte choices, an empty context and one pending token
+    constexpr size_t clock_offset = 13, context_clock_offset = 97;
+    const auto pending_offset = reopened.size() - 33;
+    reopened[reopened.size() - 9] = 'a';
+    set_number(reopened, pending_offset, 1);
+    rejects([&] { OutcomeLearner::restore(reopened); });
+    auto capped = pending.save();
+    set_number(capped, clock_offset, max_count);
+    set_number(capped, context_clock_offset, max_count);
+    set_number(capped, pending_offset, max_count);
+    pending = OutcomeLearner::restore(capped);
+    auto prior_state = limited.save();
+    rejects([&] { limited.respond_choice({1, "a", 0, 0}, pending, .5); });
+    check(pending.save() == capped && limited.save() == prior_state);
     Character a("two", {}, true, 8, Profile{});
     a.advance(0);
     auto initial = a.save();

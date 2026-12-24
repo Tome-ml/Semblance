@@ -16,7 +16,7 @@ class Preference:
     def uncertainty(self, choice: str) -> float:
         """Posterior standard deviation of the choice probability"""
         p = self.probabilities[choice]
-        return (p * (1 - p) / (self.evidence + len(self.probabilities) + 1)) ** 0.5
+        return (p * (1 - p) / (self.evidence + (len(self.probabilities) + 1))) ** 0.5
 
 
 def _choices(choices):
@@ -41,10 +41,18 @@ class PreferenceLearner:
         self._counts: dict[tuple[str, str], tuple[int, dict[str, float]]] = {}
 
     def predict(self, agent: str, context: str) -> Preference:
-        n, weights = self._counts.get((agent, context), (0, {}))
+        state = self._counts.get((agent, context))
+        if state is None:
+            return Preference(dict.fromkeys(self.choices, 1 / len(self.choices)), 0, 0)
+        n, weights = state
         evidence = sum(weights.values())
         total = evidence + len(self.choices)
-        return Preference({c: (weights.get(c, 0) + 1) / total for c in self.choices}, n, evidence)
+        probabilities = {c: (w + 1) / total for c, w in weights.items()}
+        if total >= 2**53:
+            for choice, p in probabilities.items():
+                if p == 1:
+                    probabilities[choice] = 1 - 1 / total
+        return Preference(probabilities, n, evidence)
 
     def observe(self, agent: str, context: str, choice: str) -> Preference:
         """Return the prediction before counting this choice"""
@@ -56,10 +64,11 @@ class PreferenceLearner:
         weights = (
             self._counts[agent, context][1]
             if prediction.observations
-            else dict.fromkeys(self.choices, 0)
+            else dict.fromkeys(self.choices, 0.0)
         )
-        for category in weights:
-            weights[category] *= self.retention
+        if self.retention != 1:
+            for category in weights:
+                weights[category] *= self.retention
         weights[choice] += 1
         self._counts[agent, context] = prediction.observations + 1, weights
         return prediction

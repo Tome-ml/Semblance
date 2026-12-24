@@ -50,7 +50,10 @@ struct Expectation {
         return observations < (1ULL << 53) && adverse >= 0 && adverse <= support &&
                support <= observations;
     }
-    double probability() const { return (adverse + 1) / (support + 2); }
+    double probability() const {
+        const double p = (adverse + 1) / (support + 2);
+        return p == 1 ? 1 - 1 / (support + 2) : p;
+    }
     double uncertainty() const;
     double influence() const { return (2 * probability() - 1) * support / (support + 2); }
     Expectation updated(bool outcome, double retention = 1, double weight = 1) const;
@@ -149,6 +152,9 @@ class OutcomeLearner {
     uint64_t token = 0;
     std::map<std::string, Context> contexts;
     std::map<uint64_t, std::pair<std::string, std::string>> pending;
+    friend class Character;
+    void validate_record(const std::string &choice, std::optional<double> value) const;
+    void commit(const std::string &choice, std::optional<double> value, const std::string &context);
 
 public:
     explicit OutcomeLearner(std::vector<std::string> choices, size_t memory_limit = 32,

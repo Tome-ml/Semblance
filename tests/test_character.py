@@ -18,6 +18,71 @@ from semblance import (
 
 
 class OutcomeLearning(unittest.TestCase):
+    def test_commit_uses_full_prior_without_displacing_pending_feedback(self):
+        m = OutcomeLearner("abc", memory_limit=2)
+        first = m.record("a", context="gate")
+        second = m.record("b", context="port")
+        guard = Character("guard", learning=True)
+        event = Experience(0, "a", 0, 0, location="gate")
+        snapshot = m.save()
+        prior = m.predict("gate")
+        for _ in range(3):
+            self.assertEqual(m.predict("new", "ab").probabilities, {"a": 0.5, "b": 0.5})
+            m.predict("gate", "bc")
+        self.assertEqual(m.save(), snapshot)
+        self.assertEqual(
+            guard.respond_choice(event, m, influence=1).initiative, prior.probabilities["a"]
+        )
+        guard.respond_choice(replace(event, adverse_outcome=True), m, influence=1)
+        self.assertEqual(guard.expectation("a").observations, 1)
+        self.assertEqual(m.predict("gate").observations, 3)
+        self.assertIsNone(m.predict("gate").feedback)
+        self.assertEqual([t for t, _ in json.loads(m.save())[-1]], [first, second])
+        m = OutcomeLearner.restore(m.save())
+        m.resolve(second, 0)
+        m.resolve(first, -1)
+        self.assertEqual(m.predict("port").feedback, 0)
+        self.assertEqual(m.predict("gate").evidence["a"], 1)
+
+    def test_rejected_operations_preserve_both_states(self):
+        m = OutcomeLearner("ab", memory_limit=1)
+        expired = m.record("a")
+        token = m.record("b")
+        before = m.save()
+        for t, value in ((expired, 1), (token, float("nan")), (token, 1.1), (True, 0)):
+            self.assertRaises(ValueError, m.resolve, t, value)
+            self.assertEqual(m.save(), before)
+        m.resolve(token, 0)
+        actor = Character("guard", learning=True, physiology=Profile())
+        actor.advance(1)
+        event = Experience(0, "a", 0, 0.1, consequence=1)
+        before = m.save()
+        self.assertRaises(ValueError, actor.respond_choice, event, m, influence=1)
+        self.assertEqual(m.save(), before)
+        data = json.loads(before)
+        data[4] = data[5][0][1]["token"] = 2**53 - 1
+        full = OutcomeLearner.restore(json.dumps(data))
+        before = full.save()
+        self.assertRaises(
+            ValueError, actor.respond_choice, replace(event, time_seconds=2), full, influence=1
+        )
+        self.assertEqual(full.save(), before)
+        self.assertEqual((actor.experience_count, actor.physiology.time), (0, 1))
+
+    def test_invalid_snapshot_cannot_reopen_completed_feedback(self):
+        m = OutcomeLearner("ab")
+        first = m.record("a", 1)
+        m.record("b", 0)
+        saved = m.save()
+        for bad in (saved[:-1], saved.replace("SO01", "SO02")):
+            self.assertRaises(ValueError, OutcomeLearner.restore, bad)
+        data = json.loads(saved)
+        data[-1] = [[first, ["", "a"]]]
+        self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+        data[-1] = []
+        del data[5][0][1]["traces"]["a"]["gain"]
+        self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+
     def test_independent_evidence_and_delayed_feedback(self):
         m = OutcomeLearner("abc")
         first = m.predict()
@@ -352,6 +417,13 @@ class Simulation(unittest.TestCase):
         n = 2**53 - 1
         model.restore("a", "x", {"observations": n, "weights": {"a": n, "b": 0}})
         self.assertRaises(ValueError, model.observe, "a", "x", "b")
+        model.restore("a", "x", {"observations": n, "weights": {"a": float(n), "b": 0.0}})
+        p = model.predict("a", "x")
+        self.assertEqual(p.probabilities["a"], (n + 1) / (n + 2))
+        self.assertGreater(p.uncertainty("a"), 0)
+        binary = Expectation(float(n), n, float(n))
+        self.assertEqual(binary.probability, p.probabilities["a"])
+        self.assertEqual(binary.uncertainty, p.uncertainty("a"))
 
     def test_dwell_and_interruption(self):
         a, b = Character("a"), Character("b", physiology=Profile())

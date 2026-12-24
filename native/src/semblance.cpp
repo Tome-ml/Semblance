@@ -68,14 +68,18 @@ Preferences::Preferences(size_t categories, double r) : weights(categories), ret
 Preference Preferences::predict() const {
     double mass = std::accumulate(weights.begin(), weights.end(), 0.);
     Preference p{weights, observations, mass};
-    for (double &x : p.probabilities)
-        x = (x + 1) / (mass + weights.size());
+    const double total = mass + weights.size();
+    for (double &x : p.probabilities) {
+        x = (x + 1) / total;
+        if (x == 1)
+            x = 1 - 1 / total;
+    }
     return p;
 }
 
 double Preference::uncertainty(size_t choice) const {
     double p = probabilities.at(choice);
-    return std::sqrt(p * (1 - p) / (evidence + probabilities.size() + 1));
+    return std::sqrt(p * (1 - p) / (evidence + (probabilities.size() + 1)));
 }
 
 double Preference::majority_lower_bound(size_t choice) const {
@@ -87,8 +91,9 @@ double Preference::majority_lower_bound(size_t choice) const {
 Preference Preferences::observe(size_t choice) {
     require(choice < weights.size() && observations < (1ULL << 53) - 1);
     auto prior = predict();
-    for (auto &x : weights)
-        x *= retention;
+    if (retention != 1)
+        for (auto &x : weights)
+            x *= retention;
     weights[choice] += 1;
     ++observations;
     return prior;
@@ -349,6 +354,8 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
                           bool use_memory) {
     validate(e);
     auto state = emotion_at(e.time);
+    if (learning && e.outcome)
+        require(expectation(e.label).observations < (1ULL << 53) - 1);
     auto trace = std::ranges::find_if(traces, [&](const EventTrace &t) {
         return t.key == e.label && t.location == e.location && t.other_id == e.other_id;
     });
@@ -388,8 +395,9 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
     }
     auto value = e.consequence;
     if (e.outcome) {
-        learn(e.label, *e.outcome);
-        if (!learning)
+        if (learning)
+            learn(e.label, *e.outcome);
+        else
             value = *e.outcome ? -1. : 0.;
     } else if (!value && e.valence)
         feeling -= e.weight * std::clamp(e.valence, -1., 1.);
