@@ -3,14 +3,14 @@
 import argparse
 import sys
 
-from semblance import Character, Experience
+from semblance import Action, Character, Experience
 
-INSPECT_AT = 0.38
+OPTIONS = (
+    Action("inspect", avoidance=1),
+    Action("pass", bias=0.38),
+    Action("backup", self_preservation=1, available=False),
+)
 REPLAY = ("smuggle", "smuggle", "switch", "honest", "switch", "honest", "honest", "honest")
-
-
-def inspect(decision):
-    return "inspect" if decision.avoidance >= INSPECT_AT else "pass"
 
 
 def play(commands):
@@ -18,7 +18,7 @@ def play(commands):
     control = Character("harbor", memory_limit=32)
     courier = "Ada"
     time = coins = 0
-    print(f"Harbor watch  |  The guard inspects at avoidance >= {INSPECT_AT}.")
+    print("Harbor watch  |  Inspect when avoidance reaches 0.38. The radio is offline.")
     print("The warehouse reports each shipment after the guard decides.")
     print(" Time  Courier  Cargo     Expected  Avoidance  Guard    No recall  Coins")
     for command in commands:
@@ -50,7 +50,9 @@ def play(commands):
         )
         decision = guard.respond(event)
         comparison = control.respond(event, recall=False)
-        verdict = inspect(decision)
+        result = guard.evaluate_actions(decision, OPTIONS)
+        verdict = result.best
+        alternative = control.evaluate_actions(comparison, OPTIONS).best
         if action == "honest":
             coins += 1
         else:
@@ -59,7 +61,7 @@ def play(commands):
         expected = f"{a.expected_consequence:+.2f}" if a.outcome_support else "new"
         print(
             f"{time:4}s  {courier:<7}  {action:<8}  {expected:>8}  {decision.avoidance:9.3f}"
-            f"  {verdict:<7}  {inspect(comparison):<9}  {coins:5}"
+            f"  {verdict:<7}  {alternative:<9}  {coins:5}"
         )
         time += 20
 

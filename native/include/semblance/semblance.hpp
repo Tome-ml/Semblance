@@ -43,6 +43,27 @@ struct Decision {
     double self_preservation, cooperation, hesitation, avoidance, withdrawal, initiative;
 };
 
+struct Action {
+    std::string name;
+    double bias = 0, self_preservation = 0, cooperation = 0, hesitation = 0, avoidance = 0,
+           withdrawal = 0, initiative = 0;
+    bool available = true;
+};
+
+struct ActionScore {
+    std::string name;
+    double score, bias, self_preservation, cooperation, hesitation, avoidance, withdrawal,
+        initiative, learned;
+    std::optional<double> probability;
+};
+
+struct ActionEvaluation {
+    std::optional<std::string> best;
+    std::vector<ActionScore> scores;
+    std::vector<std::string> excluded;
+    std::vector<ActionScore> ranked() const;
+};
+
 struct Expectation {
     double adverse = 0, support = 0;
     uint64_t observations = 0;
@@ -154,6 +175,8 @@ class OutcomeLearner {
     std::map<uint64_t, std::pair<std::string, std::string>> pending;
     friend class Character;
     double max_support(uint64_t count) const;
+    Forecast forecast(const std::string &context, const std::vector<std::string> &available,
+                      bool details) const;
     void validate_record(const std::string &choice, std::optional<double> value) const;
     void commit(const std::string &choice, std::optional<double> value, const std::string &context);
 
@@ -192,6 +215,9 @@ public:
     Decision tendencies(const Appraisal &, const Emotion &) const;
     Decision respond(const Experience &, bool recall = true, std::optional<Expectation> prior = {});
     Decision respond_choice(const Experience &, OutcomeLearner &, double influence);
+    ActionEvaluation evaluate_actions(const Decision &, const std::vector<Action> &,
+                                      const OutcomeLearner *learner = nullptr,
+                                      const std::string &context = {}, double influence = 0) const;
     Emotion observe(const Experience &);
     std::optional<Decision> receive(const SocialSignal &, bool recall = true,
                                     std::optional<Expectation> prior = {});

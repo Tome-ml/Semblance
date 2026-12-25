@@ -45,6 +45,12 @@ class DeveloperTools(unittest.TestCase):
         timing = subprocess.check_output([*command, "3", "--learning"], text=True)
         self.assertEqual(timing.count("predict + update"), 2)
         self.assertIn("retained bytes/NPC", timing)
+        actions = subprocess.check_output([*command, "3", "--actions"], text=True)
+        for size in (2, 4, 8, 16):
+            for enabled in (False, True):
+                self.assertIn(f"{size} actions, prediction={enabled}", actions)
+        self.assertEqual(actions.count("evaluate + best"), 8)
+        self.assertEqual(actions.count("evaluate + rank"), 8)
         invalid = subprocess.run([*command, "0"], capture_output=True, text=True)
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("must be positive", invalid.stderr)

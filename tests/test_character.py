@@ -5,6 +5,7 @@ from dataclasses import replace
 from decimal import Decimal
 
 from semblance import (
+    Action,
     Character,
     Expectation,
     Experience,
@@ -16,6 +17,153 @@ from semblance import (
     Profile,
     SocialSignal,
 )
+
+
+class Actions(unittest.TestCase):
+    def setUp(self):
+        self.guard = Character("guard", learning=True, physiology=Profile())
+        self.decision = self.guard.respond(Experience(1, "cargo", -0.2, 0.3, True, danger=0.6))
+
+    def test_eligibility_and_stable_ranking(self):
+        evaluate = self.guard.evaluate_actions
+        locked = Action("locked", bias=1, available=False)
+        for actions in ([], [locked]):
+            result = evaluate(self.decision, actions)
+            self.assertIsNone(result.best)
+            self.assertEqual(result.ranked, ())
+        a, b = Action("z", bias=-0.5), Action("a", bias=-0.5)
+        result = evaluate(self.decision, [locked, Action("last", bias=-1), a, b])
+        self.assertEqual(result.excluded, ("locked",))
+        self.assertEqual(result.best, "z")
+        self.assertEqual([s.name for s in result.ranked], ["z", "a", "last"])
+        self.assertEqual([s.name for s in result.scores], ["last", "z", "a"])
+        self.assertIsNone(result.scores[0].probability)
+        self.assertEqual(evaluate(self.decision, [locked, a]).best, "z")
+        closer = replace(b, bias=math.nextafter(-0.5, 0))
+        self.assertEqual(evaluate(self.decision, [a, closer]).best, "a")
+
+    def test_explanation_and_explicit_learning(self):
+        model = OutcomeLearner("abc", memory_limit=2, decay=True)
+        token = model.record("c", context="gate")
+        model.record("b", 1, "port")
+        options = [Action("a", bias=0.1), Action("b"), Action("c", available=False)]
+        guard, d = self.guard, self.decision
+
+        def state():
+            return (
+                guard.memory,
+                guard.emotion_at(1),
+                guard.physiology.snapshot(),
+                guard.expectation("cargo"),
+                model.save(),
+            )
+
+        before = state()
+        prior = model.predict("port", "ab")
+        self.assertEqual(
+            guard.evaluate_actions(d, options, learner=model, context="port").best, "a"
+        )
+        for _ in range(5):
+            result = guard.evaluate_actions(
+                d, options, learner=model, context="port", influence=0.5
+            )
+            self.assertEqual(result.best, "b")
+            self.assertEqual(result.ranked[0].probability, prior.probabilities["b"])
+            self.assertEqual(result.ranked[0].learned, 0.5 * prior.probabilities["b"])
+        self.assertEqual(state(), before)
+        self.assertEqual((guard.experience_count, guard.physiology.time), (1, 1))
+        # The game executes a different action and receives its result later
+        executed = model.record("a", context="port")
+        self.assertIsNone(model.predict("port").feedback)
+        saved = model.save()
+        self.assertRaises(ValueError, model.resolve, executed, math.inf)
+        self.assertEqual(model.save(), saved)
+        model.resolve(executed, -1)
+        self.assertRaises(ValueError, model.resolve, executed, 1)
+        forecast = model.predict("port")
+        self.assertEqual(
+            (forecast.previous, forecast.feedback, forecast.observations), ("a", -1, 2)
+        )
+        model.resolve(token, 0)
+        self.assertEqual(guard.expectation("cargo").observations, 1)
+
+    def test_contributions(self):
+        a = Action(
+            "inspect",
+            bias=-0.2,
+            self_preservation=1,
+            cooperation=-1,
+            hesitation=0.5,
+            avoidance=-0.4,
+            withdrawal=0.2,
+            initiative=0.7,
+        )
+        d = self.decision
+        model = OutcomeLearner(["inspect", "pass"])
+        (s,) = self.guard.evaluate_actions(d, [a], learner=model, influence=0.3).scores
+        self.assertEqual(s.probability, 1)
+        self.assertEqual(s.bias, -0.2)
+        total = s.bias + s.learned
+        for field in (
+            "self_preservation",
+            "cooperation",
+            "hesitation",
+            "avoidance",
+            "withdrawal",
+            "initiative",
+        ):
+            contribution = getattr(s, field)
+            self.assertEqual(contribution, getattr(d, field) * getattr(a, field))
+            total += contribution
+        self.assertAlmostEqual(s.score, total)
+
+    def test_invalid_actions_and_forecasts(self):
+        for name in ("", " \t", "a\0b", 1, None):
+            self.assertRaises(ValueError, Action, name)
+        self.assertRaises(ValueError, Action, "a", available=1)
+        guard, d = self.guard, self.decision
+        a = Action("a")
+        m = OutcomeLearner("ab")
+        m.record("a")
+        saved = m.save()
+        for bad in (True, Decimal("0.1"), "1", math.nan, math.inf, -1.1, 1.1):
+            self.assertRaises(ValueError, Action, "bad", bias=bad)
+            self.assertRaises(ValueError, Action, "bad", avoidance=bad, available=False)
+            self.assertRaises(ValueError, guard.evaluate_actions, replace(d, initiative=bad), [a])
+            self.assertRaises(ValueError, guard.evaluate_actions, d, [a], learner=m, influence=bad)
+        self.assertRaises(ValueError, guard.evaluate_actions, d, [a, replace(a, available=False)])
+        self.assertRaises(ValueError, guard.evaluate_actions, d, [Action("c")], learner=m)
+        self.assertRaises(ValueError, guard.evaluate_actions, d, [a], influence=0.2)
+        self.assertRaises(ValueError, guard.evaluate_actions, d, [a], context=None)
+        self.assertRaises(
+            TypeError, guard.evaluate_actions, d, [a], learner=PreferenceLearner("ab")
+        )
+        self.assertRaises(TypeError, guard.evaluate_actions, d, {a})
+        self.assertRaises(TypeError, guard.evaluate_actions, d, ["a"])
+        self.assertRaises(
+            ValueError, Character("off").evaluate_actions, d, [a], learner=m, influence=1
+        )
+        self.assertEqual(guard.evaluate_actions(d, [a], learner=m, influence=1).best, "a")
+        self.assertEqual(m.save(), saved)
+        self.assertEqual(guard.experience_count, 1)
+
+    def test_response_changes_the_recommendation(self):
+        actions = [Action("inspect", avoidance=1), Action("pass", bias=0.38)]
+
+        def choose(caution=0.5, pressure=0, prior=None):
+            actor = Character("guard", Personality(caution=caution))
+            actor.advance(0)
+            event = Experience(30, "delivery", 0, 0.12, danger=0.4)
+            if prior is not None:
+                actor.observe(replace(event, time_seconds=10, consequence=prior))
+            actor.advance(30, demand=pressure)
+            return actor.evaluate_actions(actor.respond(event), actions).best
+
+        self.assertEqual(choose(), "pass")
+        self.assertEqual(choose(caution=1), "inspect")
+        self.assertEqual(choose(pressure=1), "inspect")
+        self.assertEqual(choose(prior=-1), "inspect")
+        self.assertEqual(choose(prior=1), "pass")
 
 
 class OutcomeLearning(unittest.TestCase):

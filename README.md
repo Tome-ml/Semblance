@@ -8,9 +8,11 @@
 
 </div>
 
-Semblance is an open-source game AI library for Python and C++20 that simulates NPC memory and emotions. Optional machine learning lets characters adapt their behavior through experience.
+Semblance helps NPCs choose between actions in Python and C++20. Given a character's response to an experience and a list of possible actions, it recommends one and shows how the response affected each score.
 
-Characters can respond to social cues and accumulate physical strain. Optional learning features estimate risk from past outcomes and track player preferences. Python supports deterministic event replay. The C++ SDK can save and restore character state.
+Your game controls which actions are available and which one the NPC takes. You decide when the character learns the outcome.
+
+Characters remember encounters and react to social cues. They can also accumulate physical strain. Python supports deterministic event replay, and the C++ SDK can save and restore character state.
 
 ## Try the checkpoint
 
@@ -21,25 +23,59 @@ python -m pip install .
 python examples/harbor.py
 ```
 
-The replay shows two guards facing identical shipments. Only one uses recall. Try `python examples/harbor.py --play` and enter `smuggle` twice. Use `switch` to send a different courier or `wait` to see memories fade.
+The radio is offline, so neither guard can call for backup. Try `python examples/harbor.py --play` and enter `smuggle` twice. On the second shipment, the guard who remembers the first one chooses to inspect it. The other guard lets it through. Use `switch` to send a different courier or `wait` to see memories fade.
 
-## Python
+## Choose an action
 
-You can also install the wheel from [Releases](https://github.com/Tome-ml/Semblance/releases/latest). This example uses the demo's inspection rule. The threshold belongs to the game.
+You can also install the Python wheel from [Releases](https://github.com/Tome-ml/Semblance/releases/latest). Call `respond` once for the shipment. You can reuse that decision as often as you like, even if the radio comes back online and the available actions change.
 
 ```python
-from semblance import Character, Experience
+from semblance import Action, Character, Experience, OutcomeLearner
 
-guard = Character("guard", memory_limit=32)
-guard.advance(0)
-guard.advance(10, demand=0.6)
-guard.observe(Experience(10, "delivery", 0, 0, consequence=-1, location="port", other_id="Ada"))
+guard = Character("guard", learning=True)
+history = OutcomeLearner(["inspect", "pass", "backup"])
+decision = guard.respond(Experience(10, "delivery", -0.2, 0.3, danger=0.6, location="port"))
+actions = [
+    Action("inspect", avoidance=1),
+    Action("pass", bias=0.38),
+    Action("backup", self_preservation=1, available=False),
+]
+result = guard.evaluate_actions(decision, actions)
+print(result.best, result.excluded)
+for entry in result.ranked:
+    print(entry.name, entry.score, entry.avoidance)
 
-guard.advance(40)
-shipment = Experience(40, "delivery", 0, 0.2, danger=0.4, location="port", other_id="Ada")
-decision = guard.respond(shipment)
-print("inspect" if decision.avoidance >= 0.38 else "pass")
+if result.best is not None:
+    executed = result.best  # The game accepted the recommendation
+    token = history.record(executed, context="port")
+    history.resolve(token, 0.6)  # Later, when the warehouse reports the result
 ```
+
+### Read the scores
+
+In this example, passing always scores 0.38. Inspection scores one point per unit of avoidance, so it wins at 0.38 or higher because it comes first in a tie. A negative weight reverses the effect. For example, `Action("pass", bias=0.6, avoidance=-0.5)` scores 0.4 at 0.4 avoidance.
+
+`score = bias + Σ(weight × tendency) + influence × choice_probability`
+
+- Weights and bias default to zero and range from −1 to 1. The six tendencies are `self_preservation`, `cooperation`, `hesitation`, `avoidance`, `withdrawal` and `initiative`. They range from 0 to 1 and already reflect the experience, personality, emotion and recall.
+- `ActionEvaluation.best` gives the name of the highest-scoring eligible action, even when all scores are negative. Ties go to the first action in input order. If no action is available, including when the list is empty, Python returns `None` and C++ returns an empty optional.
+- `scores` follows input order. Each `ActionScore` gives the action's name and total `score`. The total starts at `bias` and includes all six signed contributions. When you use a learner, add `learned` to that sum. It equals the influence weight times the optional `probability`.
+- `excluded` lists unavailable names. Reading `ranked` (`ranked()` in C++) sorts a copy from highest to lowest. Use `best` alone to skip sorting.
+- Give every action a unique, nonblank name without null characters, even if it's unavailable. Supply actions in an ordered collection and use a Boolean flag for availability. Numeric inputs must be finite (plain `int` or `float` in Python). Python raises `ValueError` or `TypeError` for invalid inputs. C++ throws `std::invalid_argument`.
+
+### Learn from the executed action
+
+You can evaluate the same decision repeatedly without advancing time or changing the character or learner. A recommendation doesn't record a choice. If the game overrides it, record the action the NPC actually took.
+
+If you already know the outcome, call `history.record(executed, 0.6, "port")` once. Otherwise, keep the token and resolve it once the feedback arrives, as in the example. Leave unknown outcomes unresolved. Zero means a known neutral result.
+
+The experimental learner is optional. Omit `history` and the feedback calls for a purely behavioral score. To favor familiar choices on a later decision, use `guard.evaluate_actions(decision, actions, learner=history, context="port", influence=0.2)`. In C++ pass `&history, "port", 0.2` after the actions.
+
+Every eligible name must belong to the supplied learner. The forecast covers just those names. Influence ranges from 0 to 1 and defaults to zero. Supplying the learner alone exposes probabilities for inspection. Positive influence requires both a learner and a character with learning enabled. At 0.2 influence, a 70% predicted choice probability adds 0.14 utility. That probability estimates how often the actor would choose the action. It says nothing about whether the action will help. See `Forecast.expected` for observed consequences.
+
+Utility scores express your game's priorities. The research below measures psychological continuity and human choice prediction. It does not establish that these scores improve gameplay or NPC realism.
+
+## Character memory and learning
 
 - Call **`advance(t, demand=x)`** in chronological order. Time is in seconds and pressure ranges from 0 to 1 over the preceding interval. In quiet conditions, arousal halves every 60 seconds by default.
 - Call **`respond()`** once per distinct event, or **`observe()`** to record it without requesting a decision. Positive impulses scale with remaining arousal capacity. Recall requires the same event label. Both `location` and `other_id` must also match.
@@ -47,13 +83,13 @@ print("inspect" if decision.avoidance >= 0.38 else "pass")
 - Set `recall=False` on a response to ignore memory, or `recall_outcomes=False` on the character to use familiarity alone.
 - Enable **`learning=True`** to update Bayesian risk estimates. Use a binary `adverse_outcome` (`outcome` in C++) in place of `consequence`, or call `guard.learn("delivery", adverse=True)` for separate evidence. Record each result once.
 
-`memory_limit` bounds the event history, recall traces and remembered social event IDs. Without a limit these can grow indefinitely. Character contexts and social relationships retain at most 32 and 64 entries respectively. Bayesian expectations and Python preference histories keep each distinct key you supply.
+`memory_limit` bounds the event history and recall traces. The same limit applies to remembered social event IDs. Without a limit, these records can grow indefinitely. Characters retain at most 32 contexts and 64 social relationships. Bayesian expectations and Python preference histories keep each distinct key you supply.
 
-Python's `replay()` starts a fresh character from the supplied observations. To reproduce a simulation that also uses `advance()`, `learn()` or external learners, repeat those calls with the same timing and inputs. In C++, `Character::save()` captures the character's current state, including its clocks.
+Python's `replay()` starts a fresh character from the supplied observations. Repeat any calls to `advance()` and `learn()` with the original timing and inputs. Do the same for external learners. In C++, `Character::save()` captures the character's current state, including its clocks.
 
 ## Predict choices (experimental)
 
-Use one `OutcomeLearner` per actor. It estimates what the actor will do. Your game still chooses the action. Bayesian risk learning (`learning=True`) and categorical preferences (`PreferenceLearner` in Python, `Preferences` in C++) keep their existing behavior.
+Use one `OutcomeLearner` per actor to estimate what that actor will do. Your game still chooses the action. Bayesian risk learning (`learning=True`) and categorical preferences (`PreferenceLearner` in Python, `Preferences` in C++) keep their existing behavior.
 
 ```python
 from semblance import OutcomeLearner
@@ -69,7 +105,9 @@ forecast = restored.predict("port")
 print(forecast.expected["inspect"], forecast.evidence["inspect"])
 ```
 
-The last choice's feedback stays separate until the next choice in that context. Older observations estimate gain, loss frequency and severity. The model combines them with repeat behavior, streaks, recency, transitions and the latest historical result. Its fitted coefficients stay fixed. Counts and outcomes update online. `expected` shrinks historical means toward zero by one observation, `evidence` gives their support and `entropy` measures predictive uncertainty in nats. Unknown consequences have no outcome weight. Zero is observed neutral feedback.
+The last choice's feedback stays separate until the next choice in that context. The model estimates gains from older observations. For losses, it tracks both frequency and severity. It combines that evidence with repeat behavior, streaks, recency, transitions and the latest historical result. The fitted coefficients stay fixed as counts and outcomes update online.
+
+Read `expected` alongside `evidence` to see how much support each estimate has. The model shrinks historical means toward zero by one observation. Unknown consequences carry no outcome weight, while zero counts as observed neutral feedback. The forecast's `entropy` measures predictive uncertainty in nats.
 
 The limit caps contexts and outstanding tokens separately. The oldest pending tokens expire first. At capacity, a new context replaces the one whose last choice was recorded earliest. Its pending tokens expire with it. Resolve a token once. Late evidence enters when received. Replay by repeating `record` and `resolve` in the original order. Save the learner separately from the character. Pass `decay=True` to discount historical evidence by 0.95 per later observed outcome of the same choice.
 
@@ -83,12 +121,15 @@ Run the [Python benchmark](scripts/benchmark.py) on your target machine.
 
 ```sh
 python scripts/benchmark.py --npcs 1000 --ticks 100
+python scripts/benchmark.py --actions --npcs 1000 --ticks 31
 ```
 
 It reports median and 95th-percentile batch times for sustained pressure and for decisions with recall on or off. Each batch updates every NPC once after 32 warmup ticks. A separate pass estimates retained Python memory per NPC with a 32-event history. Use the batch times to budget how many characters can make decisions in one frame.
 
+The `--actions` run measures evaluation with the best choice and evaluation with a full ranking for 2, 4, 8 and 16 actions. It reports retained bytes per result with choice prediction off and on. Start with 100 NPCs in Python, then repeat the run at 1,000 and 10,000. The native `semblance_benchmark --actions` runs the same populations and times `respond` separately.
+
 <details>
-<summary>0.3.0 preference learner timings, memory and snapshot compatibility</summary>
+<summary>0.3.0 preference learner benchmarks and snapshot compatibility</summary>
 
 At 10,000 NPCs, prediction and update with `OutcomeLearner` took 16.2 ms in C++ and 91.4 ms in Python at the 95th percentile, before saving. Spread updates across frames if the batch exceeds your budget. Both runtimes met the study limits of 20 µs per actor at batch p95 and 32 KiB retained per actor.
 
@@ -111,9 +152,9 @@ The benchmark used Windows 11 x64, a Core i5-13400F, Python 3.12.4 and MSVC 19.5
 
 Retained bytes after warmup count traced allocations in Python and requested bytes in C++, excluding C++ allocator overhead. Saving all three contexts took 1,770 bytes in Python (JSON) and 1,529 in C++ (binary) for outcome recall, versus 247 and 180 for Bayesian preferences.
 
-Python and C++ agreed within 2.22 × 10⁻¹⁶ across 1,113 comparisons covering both decay settings and snapshot restores. The installed SDK read character and preference snapshots from `50a31cb` and `00de965` (SC01, SC02 and SP01). Python restored both revisions’ preference counts. Each language has its own `OutcomeLearner` snapshot format.
+Python and C++ agreed within 2.22 × 10⁻¹⁶ across 1,113 comparisons covering both decay settings and snapshot restores. The installed SDK read snapshots from `50a31cb` and `00de965`. It handled both character formats (SC01 and SC02) and the SP01 preference format. Python restored both revisions' preference counts. Each language has its own `OutcomeLearner` snapshot format.
 
-Run the Python command for 100, 1,000 and 10,000 NPCs. The [native benchmark](scripts/benchmark.cpp) runs all three sizes. The executable path below is for Visual Studio.
+The [native benchmark](scripts/benchmark.cpp) runs all three population sizes automatically. To match it in Python, run the command below for 1,000 NPCs and repeat it for 100 and 10,000. The executable path shown here is for Visual Studio.
 
 ```sh
 python scripts/benchmark.py --learning --npcs 1000 --ticks 31
@@ -144,52 +185,59 @@ target_link_libraries(consumer PRIVATE Semblance::semblance)
 Include `<semblance/semblance.hpp>` and rebuild your application with the matching SDK.
 
 ```cpp
-semblance::Character guard("guard", {}, false, 32);
-guard.advance(0);
-guard.advance(10, 1, 0.6);
-guard.observe({.time = 10, .label = "delivery", .valence = 0, .arousal = 0,
-               .consequence = -1, .location = "port", .other_id = "Ada"});
-guard.advance(40);
-auto decision = guard.respond({.time = 40, .label = "delivery", .valence = 0, .arousal = 0.2,
-                               .danger = 0.4, .location = "port", .other_id = "Ada"});
-bool inspect = decision.avoidance >= 0.38;
-```
+#include <semblance/semblance.hpp>
+#include <iostream>
 
-```cpp
-semblance::OutcomeLearner model({"inspect", "pass", "wait"}, 8);
-auto prior = model.predict("port", {"inspect", "pass"});
-auto token = model.record("inspect", {}, "port");
-model.resolve(token, -0.8);
-model.record("wait", 0, "port");
-auto restored = semblance::OutcomeLearner::restore(model.save());
+int main() {
+    semblance::Character guard("guard", {}, true);
+    semblance::OutcomeLearner history({"inspect", "pass", "backup"});
+    auto decision = guard.respond({.time = 10, .label = "delivery", .valence = -0.2,
+                                   .arousal = 0.3, .danger = 0.6, .location = "port"});
+    std::vector<semblance::Action> actions{
+        {.name = "inspect", .avoidance = 1},
+        {.name = "pass", .bias = 0.38},
+        {.name = "backup", .self_preservation = 1, .available = false}};
+    auto result = guard.evaluate_actions(decision, actions);
+    for (const auto &entry : result.ranked())
+        std::cout << entry.name << " " << entry.score << "\n";
+    if (result.best) {
+        auto executed = *result.best;
+        auto token = history.record(executed, {}, "port");
+        history.resolve(token, 0.6);
+    }
+}
 ```
 
 ## Research
 
-Bayesian preferences remain the default. Across three independent tasks (1,241 participant records and 178,744 predictions), `OutcomeLearner` predicted the next choice correctly 72.906% of the time with decay and 72.882% without. A simpler model using choice history, immediate feedback and one historical payoff mean reached 72.898%. Neither variant beat every simpler model by the required percentage point, so enhanced recall remains opt-in. These tests measured human choices. NPC realism and player engagement still need gameplay tests.
+Bayesian preferences remain the default. Across three independent tasks (1,241 participant records and 178,744 predictions), `OutcomeLearner` predicted the next choice correctly 72.906% of the time with decay and 72.882% without. A simpler model that added the mean historical payoff to choice history and immediate feedback reached 72.898%. Neither variant beat every simpler model by the required percentage point, so enhanced recall remains opt-in. These tests measured human choices. NPC realism and player engagement still need gameplay tests.
 
 <details>
-<summary>Choice prediction, independent validation and reproduction instructions</summary>
+<summary>Independent tests of choice prediction and how to reproduce them</summary>
 
-**Development.** The [Iowa Gambling Task archive](https://osf.io/8t7rm/) from [Steingroever et al.](https://openpsychologydata.metajnl.com/articles/10.5334/jopd.ak) ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)) informed the design. It yielded 65,908 predictions from 617 people. The original outcome score reached 34.93% accuracy, choice frequency 41.88% and repetition 48.86%. The enhanced model with decay reached 57.04% accuracy and 1.0305 log loss in sample. Holding out one study at a time gave 56.91% and 1.0333. It beat the immediate-feedback model in eight of ten studies. An earlier experiment reported 57.21% and 1.0307, but its patch and coefficients were unavailable for verification.
+The [Iowa Gambling Task archive](https://osf.io/8t7rm/) from [Steingroever et al.](https://openpsychologydata.metajnl.com/articles/10.5334/jopd.ak) ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)) informed the design. It yielded 65,908 predictions from 617 people. The original outcome score reached 34.93% accuracy. Using choice frequency alone gave 41.88%, while repetition reached 48.86%.
 
-**Independent tests.** We froze the [protocol](evaluation/learning_protocol.json) and fitted coefficients locally before scoring three [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) datasets. There was no external preregistration. Each person counted equally within a dataset and each dataset equally overall. Choice history plus immediate feedback scored 72.592%. Adding older outcomes with decay had different effects by task.
+The enhanced model with decay reached 57.04% accuracy and 1.0305 log loss in sample. Holding out one study at a time gave 56.91% and 1.0333. It beat the immediate-feedback model in eight of ten studies. An earlier experiment reported 57.21% and 1.0307, but its patch and coefficients were unavailable for verification.
 
-- [Bahrami and Navajas, four arms](https://doi.org/10.17605/OSF.IO/F3T2A) — **+1.28 points**. The file contained 965 IDs despite the guide’s count of 975. Three lacked consecutive eligible trials, leaving 962 people and 135,794 predictions.
-- [Two-arm task by Findling et al., released by Wyart](https://doi.org/10.5281/zenodo.12532395) — **+0.37 points** across 230 people and 32,660 predictions with partial feedback. An exponentially weighted payoff alone beat enhanced recall on both bandit tasks.
-- [TNU Zurich, reversal learning](https://doi.org/10.5281/zenodo.10066829) — **−0.71 points** across 49 people and 10,290 predictions after excluding one truncated log. Both variants lost overall. With decay, accuracy trailed immediate feedback over the first five visits after a reversal (75.40% versus 75.76%) and led later, when fewer observations remained.
+We froze the [protocol](evaluation/learning_protocol.json) and fitted coefficients locally before scoring three [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) datasets. There was no external preregistration. Each person counted equally within a dataset and each dataset equally overall. Choice history plus immediate feedback scored 72.592%.
+
+On the two bandit tasks, adding older outcomes with decay changed accuracy by +1.28 points for [Bahrami and Navajas, four arms](https://doi.org/10.17605/OSF.IO/F3T2A) and +0.37 points for the [two-arm task by Findling et al., released by Wyart](https://doi.org/10.5281/zenodo.12532395). An exponentially weighted payoff alone beat enhanced recall on both tasks.
+
+The four-arm file contained 965 IDs despite the guide's count of 975. Three lacked consecutive eligible trials, leaving 962 people and 135,794 predictions. The two-arm task provided partial feedback and covered 230 people and 32,660 predictions.
+
+On [TNU Zurich, reversal learning](https://doi.org/10.5281/zenodo.10066829), the change was −0.71 points across 49 people and 10,290 predictions after excluding one truncated log. Both variants lost overall. With decay, accuracy trailed immediate feedback over the first five visits after a reversal (75.40% versus 75.76%) and led later, when fewer observations remained.
 
 No exact choice and reward sequence appeared in multiple studies. Anonymous IDs cannot rule out participant overlap. Copies of the development archive provide no independent evidence. We excluded [Zapata et al.](https://github.com/JulietaZapata/IGTandMetacognition) because reuse terms were unclear. Transfer to another Iowa Gambling Task cohort remains untested. This repository contains no participant records.
 
 **Uncertainty.** With decay, the gain over original outcome recall was 11.247 percentage points (adjusted interval 8.519 to 15.437). Against immediate feedback plus the prior mean, the gain was just 0.008 points (−1.590 to 1.737). Both variants passed the log loss and calibration checks, but neither showed a reliable advantage across all tasks. Decay added 0.024 points, below its separate 0.2-point threshold, and slightly increased log loss. It defaults to off.
 
-The analysis used 10,000 paired bootstrap draws across datasets and people, a jackknife over development studies and a Bonferroni adjustment for 33 contrasts. Three test datasets and sparse bootstrap tails limit precision. The Rescorla–Wagner comparison was especially sensitive to the omitted study. Fractional credit for ties gives uniform predictions zero calibration error by construction.
+We used 10,000 paired bootstrap draws across datasets and people, with a Bonferroni adjustment for 33 contrasts. The jackknife over development studies showed that the Rescorla-Wagner comparison was especially sensitive to which study we omitted. Three test datasets and sparse bootstrap tails limit precision. Fractional credit for ties gives uniform predictions zero calibration error by construction.
 
 **Feature checks.** Removing immediate feedback cost 0.58 points (descriptive 95% interval 0.11 to 1.19). Loss severity helped on average, but its interval included zero. Removing loss frequency or visit recency improved average accuracy. Transitions and the latest historical outcome had mixed effects. Both bandit tasks paid only positive rewards, so changes from removing loss features there reflect refitting. These exploratory comparisons do not justify tuning on the test data.
 
-The [full results](evaluation/learning_results.json) include scores for all 25 models, participant comparisons, reversal windows, intervals, coefficients and hashes. See the [dataset provenance](evaluation/provenance.json) and protocol for source checksums, exclusions and scoring rules.
+The [full results](evaluation/learning_results.json) include scores for all 25 models, participant comparisons, reversal windows, intervals, coefficients and hashes. Check the [dataset provenance](evaluation/provenance.json) for source checksums. The protocol gives the exclusion and scoring rules.
 
-**Reproduce the study.** In a separate environment, set `OPENBLAS_NUM_THREADS=1` before running both steps. The first fits the development archive. The second verifies the frozen fit, sources and environment before scoring the independent data. Both use checksummed downloads outside the checkout.
+To reproduce the study, set `OPENBLAS_NUM_THREADS=1` in a separate environment before running both steps. The first fits the development archive. Before scoring the independent data, the second checks that the frozen fit still matches and verifies the source files and environment. Both steps use checksummed downloads outside the checkout.
 
 ```sh
 python -m pip install -e . --group research
@@ -202,7 +250,7 @@ python -m evaluation.learning test --root ../semblance-data
 <details>
 <summary>Gameplay benchmarks and reproduction instructions</summary>
 
-We compared simulated arousal with [AGAIN](https://doi.org/10.1109/TAFFC.2022.3188851) player ratings across nine games. We fit models and tie thresholds on 79 players, then scored 45 others equally across 392 sessions. Direction measures agreement between successive three-second windows. Calibration treats small predicted changes as ties. Balanced accuracy gives each direction equal weight after calibration.
+We compared simulated arousal with [AGAIN](https://doi.org/10.1109/TAFFC.2022.3188851) player ratings across nine games. We fit models and tie thresholds on 79 players, then scored 45 others equally across 392 sessions. Direction measures agreement between successive three-second windows. Calibration counts small predicted changes as ties, and balanced accuracy gives each direction equal weight after calibration.
 
 | Model | Spearman ρ | Direction | Calibrated | Balanced |
 | --- | ---: | ---: | ---: | ---: |
@@ -234,9 +282,11 @@ Use `again` for gameplay alone. The full run also downloads the survey data and 
 
 ## Releases
 
-Set `project.version` in `pyproject.toml` to a stable `MAJOR.MINOR.PATCH`. During initial development, use a patch for fixes, research corrections and behavior-preserving optimizations, and a minor for new features or meaningful API changes. Reserve 1.0.0 for the stable API and later major releases for incompatible changes.
+Set `project.version` in `pyproject.toml` to a stable `MAJOR.MINOR.PATCH`. During initial development, use a patch for fixes and research corrections. Optimizations also qualify for a patch if they preserve behavior. Use a minor release for new features or meaningful API changes. Reserve 1.0.0 for the stable API and later major releases for incompatible changes.
 
-A push to `main` publishes the tested Windows SDK and wheel after all checks pass if the version exceeds the latest stable GitHub release. If CI fails, the next push can release the same version. Pull requests, manual runs and already published versions only verify. Release notes use commit subjects and merged PR titles since the previous release. Use `research: …` for findings or `BREAKING CHANGE: …` for incompatibilities.
+A push to `main` publishes the tested Windows SDK and wheel after all checks pass if the version exceeds the latest stable GitHub release. If CI fails, the next push can release the same version. Pull requests and manual runs only verify the build. CI also skips publication if the version is already available.
+
+Release notes use commit subjects and merged PR titles since the previous release. Use `research: …` for findings or `BREAKING CHANGE: …` for incompatibilities.
 
 ## License
 

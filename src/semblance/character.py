@@ -1,8 +1,8 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Set
 from dataclasses import replace
 
 from .appraisal import Appraisal, appraise
-from .decisions import Decision, tendencies
+from .decisions import Action, ActionEvaluation, Decision, tendencies
 from .emotion import Emotion, EmotionalState
 from .learning.expectations import Expectation
 from .learning.outcomes import OutcomeLearner
@@ -137,6 +137,59 @@ class Character:
 
     def tendencies(self, appraisal: Appraisal, e: Emotion) -> Decision:
         return tendencies(self.personality, appraisal, e)
+
+    def evaluate_actions(
+        self,
+        decision: Decision,
+        actions: Iterable[Action],
+        *,
+        learner: OutcomeLearner | None = None,
+        context: str = "",
+        influence: float = 0.0,
+    ) -> ActionEvaluation:
+        """Score an ordered set of alternatives without observing or committing a choice."""
+        if not isinstance(decision, Decision) or not all(
+            valid(x, 0, 1)
+            for x in (
+                decision.self_preservation,
+                decision.cooperation,
+                decision.hesitation,
+                decision.avoidance,
+                decision.withdrawal,
+                decision.initiative,
+            )
+        ):
+            raise ValueError("Expected a decision with tendencies in [0, 1]")
+        if not isinstance(context, str) or not valid(influence, 0, 1):
+            raise ValueError("Expected a named context and influence in [0, 1]")
+        if learner is not None and not isinstance(learner, OutcomeLearner):
+            raise TypeError("Expected an OutcomeLearner")
+        if influence and (not self.learning or learner is None):
+            raise ValueError("Positive influence requires learning and an OutcomeLearner")
+        if isinstance(actions, (Set, str, bytes)):
+            raise TypeError("Supply actions in tie-breaking order")
+        eligible = []
+        excluded = []
+        seen = set()
+        for action in actions:
+            if not isinstance(action, Action):
+                raise TypeError("Expected an Action")
+            if action.name in seen:
+                raise ValueError("Duplicate action name")
+            seen.add(action.name)
+            if action.available:
+                eligible.append(action)
+            else:
+                excluded.append(action.name)
+        probabilities = None
+        if learner is not None and eligible:
+            probabilities, _ = learner._distribution(context, (a.name for a in eligible))
+        scores = tuple(
+            a._score(decision, probabilities[a.name] if probabilities else None, influence)
+            for a in eligible
+        )
+        best = max(scores, key=lambda entry: entry.score, default=None)
+        return ActionEvaluation(best.name if best else None, scores, tuple(excluded))
 
     def respond_choice(
         self, event: Experience, learner: OutcomeLearner, *, influence: float

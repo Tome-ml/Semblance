@@ -9,7 +9,7 @@ from math import ceil
 from statistics import median
 from time import perf_counter_ns
 
-from semblance import Character, Experience, OutcomeLearner, PreferenceLearner
+from semblance import Action, Character, Experience, OutcomeLearner, PreferenceLearner
 
 HISTORY = 32
 
@@ -133,6 +133,54 @@ def learning(npcs, ticks):
             report(delayed, npcs)
 
 
+def actions(npcs, ticks):
+    for size in (2, 4, 8, 16):
+        options = [
+            Action(str(i), bias=i / size, avoidance=0.5, initiative=-0.3) for i in range(size)
+        ]
+        for enabled in (False, True):
+            batch = []
+            for i in range(npcs):
+                guard = Character(str(i), learning=enabled)
+                decision = guard.respond(delivery(0))
+                model = None
+                if enabled:
+                    model = OutcomeLearner(a.name for a in options)
+                    for t in range(HISTORY):
+                        model.record(options[t % size].name, (t % 5 - 2) / 2, "port")
+                batch.append((guard, decision, model))
+
+            def evaluate(guard, decision, model):
+                return guard.evaluate_actions(
+                    decision,
+                    options,
+                    learner=model,
+                    context="port",
+                    influence=0.2 if enabled else 0,
+                )
+
+            # Keep the decisions and learner histories outside the allocation sample
+            sample = batch[:100]
+            gc.collect()
+            tracemalloc.start()
+            results = [evaluate(*args) for args in sample]
+            used = tracemalloc.get_traced_memory()[0] / len(results)
+            tracemalloc.stop()
+            print(f"{size} actions, prediction={enabled}, {used:.1f} retained bytes/result")
+            samples = {"evaluate + best": [], "evaluate + rank": []}
+            for _ in range(ticks):
+                start = perf_counter_ns()
+                for args in batch:
+                    evaluate(*args).best
+                selected = perf_counter_ns()
+                for args in batch:
+                    evaluate(*args).ranked
+                ranked = perf_counter_ns()
+                samples["evaluate + best"].append((selected - start) / 1e6)
+                samples["evaluate + rank"].append((ranked - selected) / 1e6)
+            report(samples, npcs)
+
+
 def report(samples, npcs):
     print("Operation               Median ms     p95 ms   Median us/NPC")
     for mode, times in samples.items():
@@ -145,9 +193,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--npcs", type=int, default=1000, help="Characters per batch")
     parser.add_argument("--ticks", type=int, default=100, help="Timed batches per operation")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--learning", action="store_true", help="Compare preference learners across three contexts"
     )
+    mode.add_argument("--actions", action="store_true", help="Score and rank 2 to 16 actions")
     args = parser.parse_args()
     if min(args.npcs, args.ticks) < 1:
         parser.error("--npcs and --ticks must be positive")
@@ -155,6 +205,8 @@ def main():
     print(f"{args.npcs} NPCs per batch, {HISTORY} warmup ticks, {args.ticks} timed ticks")
     if args.learning:
         return learning(args.npcs, args.ticks)
+    if args.actions:
+        return actions(args.npcs, args.ticks)
     report(timings(args.npcs, args.ticks), args.npcs)
     size = min(args.npcs, 100)
     print(

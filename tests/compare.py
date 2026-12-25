@@ -5,6 +5,7 @@ import sys
 from itertools import islice, product
 
 from semblance import (
+    Action,
     Character,
     Expectation,
     Experience,
@@ -167,6 +168,48 @@ def expected():
     n = 2**53 - 1
     binary = Expectation(float(n), n, float(n))
     yield binary.probability, binary.uncertainty
+
+    guard = Character("guard", learning=True, memory_limit=4, physiology=Profile())
+    d = guard.respond(Experience(1, "cargo", -0.2, 0.3, True, danger=0.6))
+    model = OutcomeLearner("zab", memory_limit=2, decay=True)
+    gate = model.record("b", context="gate")
+    model.record("a", 1, "port")
+    model.resolve(model.record("z", context="port"), -1)
+    model.resolve(gate, 0)
+    options = [
+        Action(
+            "z",
+            bias=-0.2,
+            self_preservation=1,
+            cooperation=-1,
+            hesitation=0.5,
+            avoidance=-0.4,
+            withdrawal=0.2,
+            initiative=0.7,
+        ),
+        Action("a", bias=0.1),
+        Action("b", bias=0.1),
+        Action("locked", bias=1, available=False),
+    ]
+    for influence in (0, 0.25, 1):
+        result = guard.evaluate_actions(
+            d, options, learner=model if influence else None, context="port", influence=influence
+        )
+        yield "zab".index(result.best), len(result.excluded)
+        for s in result.ranked:
+            yield (
+                "zab".index(s.name),
+                s.score,
+                s.bias,
+                s.self_preservation,
+                s.cooperation,
+                s.hesitation,
+                s.avoidance,
+                s.withdrawal,
+                s.initiative,
+                s.learned,
+                s.probability if s.probability is not None else -1,
+            )
 
 
 if __name__ == "__main__":

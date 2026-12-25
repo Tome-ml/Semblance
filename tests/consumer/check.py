@@ -22,6 +22,9 @@ assert Path(root).resolve().is_relative_to(Path(sys.prefix).resolve())
 dist = distribution("tome-ml-semblance")
 assert not dist.requires and dist.version == sys.argv[1]
 assert set(semblance.__all__) == {
+    "Action",
+    "ActionScore",
+    "ActionEvaluation",
     "Character",
     "Personality",
     "Experience",
@@ -48,6 +51,9 @@ assert resource.read_binary()
 
 actor = Character("Mira", Personality(), learning=True)
 response = actor.respond(Experience(10, "river", -0.1, 0.2))
+result = actor.evaluate_actions(response, [semblance.Action("wait", hesitation=1)])
+assert isinstance(result, semblance.ActionEvaluation) and result.best == "wait"
+assert isinstance(result.ranked[0], semblance.ActionScore)
 assert isinstance(response.appraisal, Appraisal)
 assert performance(actor.personality, response.appraisal, response.emotion, 0.5, 0.4, 0.1)
 assert isinstance(actor.learn("river", True), Expectation)

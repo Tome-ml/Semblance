@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numeric>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace semblance {
 namespace {
@@ -27,6 +29,64 @@ void Character::validate(const Experience &e) {
             valid(e.control) && valid(e.uncertainty) && valid(e.danger) && e.weight > 0 &&
             e.weight <= 1 && std::abs(e.stimulus.value_or(0)) <= 1 &&
             std::abs(e.consequence.value_or(0)) <= 1 && !(e.outcome && e.consequence));
+}
+
+std::vector<ActionScore> ActionEvaluation::ranked() const {
+    auto ordered = scores;
+    std::ranges::stable_sort(ordered, std::greater{}, &ActionScore::score);
+    return ordered;
+}
+
+ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vector<Action> &actions,
+                                             const OutcomeLearner *learner,
+                                             const std::string &context, double influence) const {
+    require(valid(influence) && (!influence || (learning && learner)));
+    for (double x : {d.self_preservation, d.cooperation, d.hesitation, d.avoidance, d.withdrawal,
+                     d.initiative})
+        require(valid(x));
+
+    ActionEvaluation result;
+    std::unordered_set<std::string_view> seen;
+    std::vector<std::string> available;
+    seen.reserve(actions.size());
+    if (learner)
+        available.reserve(actions.size());
+    for (const auto &a : actions) {
+        require(a.name.find_first_not_of(" \t\n\r\v\f") != std::string::npos &&
+                a.name.find('\0') == std::string::npos && seen.insert(a.name).second);
+        for (double weight : {a.bias, a.self_preservation, a.cooperation, a.hesitation, a.avoidance,
+                              a.withdrawal, a.initiative})
+            require(std::abs(weight) <= 1);
+        if (!a.available)
+            result.excluded.push_back(a.name);
+        else if (learner)
+            available.push_back(a.name);
+    }
+    std::optional<Forecast> forecast;
+    if (!available.empty())
+        forecast = learner->forecast(context, available, false);
+    result.scores.reserve(actions.size() - result.excluded.size());
+    for (const auto &a : actions) {
+        if (!a.available)
+            continue;
+        auto &s = result.scores.emplace_back();
+        s.name = a.name;
+        s.bias = a.bias;
+        s.self_preservation = a.self_preservation * d.self_preservation;
+        s.cooperation = a.cooperation * d.cooperation;
+        s.hesitation = a.hesitation * d.hesitation;
+        s.avoidance = a.avoidance * d.avoidance;
+        s.withdrawal = a.withdrawal * d.withdrawal;
+        s.initiative = a.initiative * d.initiative;
+        if (forecast)
+            s.probability = forecast->probabilities.at(a.name);
+        s.learned = influence * s.probability.value_or(0);
+        s.score = s.bias + s.self_preservation + s.cooperation + s.hesitation + s.avoidance +
+                  s.withdrawal + s.initiative + s.learned;
+    }
+    if (!result.scores.empty())
+        result.best = std::ranges::max_element(result.scores, {}, &ActionScore::score)->name;
+    return result;
 }
 
 Performance performance(const Personality &traits, const Appraisal &a, const Emotion &e,

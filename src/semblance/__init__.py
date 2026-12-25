@@ -1,6 +1,6 @@
 from .appraisal import Appraisal
 from .character import Character
-from .decisions import Decision, Performance, performance
+from .decisions import Action, ActionEvaluation, ActionScore, Decision, Performance, performance
 from .emotion import Emotion
 from .learning.expectations import Expectation
 from .learning.outcomes import Forecast, OutcomeLearner
@@ -16,6 +16,9 @@ __all__ = [
     "Emotion",
     "Appraisal",
     "Decision",
+    "Action",
+    "ActionScore",
+    "ActionEvaluation",
     "SocialSignal",
     "Expectation",
     "Preference",

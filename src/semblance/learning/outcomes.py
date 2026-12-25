@@ -186,37 +186,45 @@ class OutcomeLearner:
         self._pending: dict[int, tuple[str, str]] = {}
         self._token = 0
 
-    def predict(self, context: str = "", available=None) -> Forecast:
+    def _distribution(self, context, available):
         if not isinstance(context, str):
             raise ValueError("Expected a named context")
         keys = self.choices if available is None else tuple(available)
-        if available is not None and (
-            not keys or any(k not in self.choices for k in keys) or len(set(keys)) != len(keys)
-        ):
-            raise ValueError("Expected distinct available choices")
+        if available is not None:
+            if not keys or any(not isinstance(key, str) for key in keys):
+                raise ValueError("Expected named available choices")
+            unique = set(keys)
+            if len(unique) != len(keys) or not unique.issubset(self.choices):
+                raise ValueError("Expected distinct available choices")
         state = self._contexts.get(context)
         if state is None:
-            return Forecast(
-                dict.fromkeys(keys, 1 / len(keys)),
-                0,
-                dict.fromkeys(keys, 0.0),
-                dict.fromkeys(keys),
-                None,
-                None,
-            )
+            return dict.fromkeys(keys, 1 / len(keys)), None
         weights = _PARAMETERS[self.decay][1]
         logits = [sumprod(weights, state.features(k)) for k in keys]
         peak = max(logits)
         mass = [exp(v - peak) for v in logits]
         total = sum(mass)
+        return {key: w / total for key, w in zip(keys, mass, strict=True)}, state
+
+    def predict(self, context: str = "", available=None) -> Forecast:
+        probabilities, state = self._distribution(context, available)
+        if state is None:
+            return Forecast(
+                probabilities,
+                0,
+                dict.fromkeys(probabilities, 0.0),
+                dict.fromkeys(probabilities),
+                None,
+                None,
+            )
         evidence, expected = {}, {}
-        for key in keys:
+        for key in probabilities:
             trace = state.traces.get(key)
             n = trace.support if trace else 0.0
             evidence[key] = n
             expected[key] = (trace.gain - trace.harm) / (1 + n) if n else None
         return Forecast(
-            {key: w / total for key, w in zip(keys, mass, strict=True)},
+            probabilities,
             state.n,
             evidence,
             expected,

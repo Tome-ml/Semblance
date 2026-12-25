@@ -7,6 +7,11 @@ int main() {
     actor.learn("river", true);
     const auto restored = semblance::Character::restore(actor.save());
     semblance::OutcomeLearner learner({"left", "right"});
+    auto result = actor.evaluate_actions(
+        decision, {{.name = "left", .initiative = 1}, {.name = "right", .available = false}},
+        &learner, "river", .2);
+    if (result.best != "left" || result.ranked().front().probability != 1)
+        return 1;
     learner.record("left", 1);
     if (semblance::OutcomeLearner::restore(learner.save()).predict().probabilities.at("left") <= .5)
         return 1;

@@ -1,8 +1,10 @@
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from math import isfinite
+from typing import NamedTuple
 
 from .appraisal import Appraisal
 from .emotion import Emotion, _unit
+from .physiology import valid
 
 
 @dataclass(frozen=True)
@@ -15,6 +17,98 @@ class Decision:
     avoidance: float
     withdrawal: float
     initiative: float
+
+
+@dataclass(frozen=True, slots=True)
+class Action:
+    """Game-defined weights for one candidate. Negative weights discourage it."""
+
+    name: str
+    _: KW_ONLY
+    bias: float = 0.0
+    self_preservation: float = 0.0
+    cooperation: float = 0.0
+    hesitation: float = 0.0
+    avoidance: float = 0.0
+    withdrawal: float = 0.0
+    initiative: float = 0.0
+    available: bool = True
+
+    def __post_init__(self):
+        if type(self.name) is not str or not self.name.strip(" \t\n\r\v\f") or "\0" in self.name:
+            raise ValueError("Expected a nonblank action name without null characters")
+        if type(self.available) is not bool:
+            raise ValueError("Action availability must be a boolean")
+        for weight in (
+            self.bias,
+            self.self_preservation,
+            self.cooperation,
+            self.hesitation,
+            self.avoidance,
+            self.withdrawal,
+            self.initiative,
+        ):
+            if not valid(weight, -1, 1):
+                raise ValueError("Action bias and weights must be in [-1, 1]")
+
+    def _score(self, decision: Decision, probability: float | None, influence: float):
+        preservation = self.self_preservation * decision.self_preservation
+        cooperation = self.cooperation * decision.cooperation
+        hesitation = self.hesitation * decision.hesitation
+        avoidance = self.avoidance * decision.avoidance
+        withdrawal = self.withdrawal * decision.withdrawal
+        initiative = self.initiative * decision.initiative
+        learned = influence * probability if probability is not None else 0.0
+        score = (
+            self.bias
+            + preservation
+            + cooperation
+            + hesitation
+            + avoidance
+            + withdrawal
+            + initiative
+            + learned
+        )
+        return ActionScore(
+            self.name,
+            score,
+            self.bias,
+            preservation,
+            cooperation,
+            hesitation,
+            avoidance,
+            withdrawal,
+            initiative,
+            learned,
+            probability,
+        )
+
+
+class ActionScore(NamedTuple):
+    """Each tendency field holds its signed contribution to the score."""
+
+    name: str
+    score: float
+    bias: float
+    self_preservation: float
+    cooperation: float
+    hesitation: float
+    avoidance: float
+    withdrawal: float
+    initiative: float
+    learned: float
+    probability: float | None
+
+
+class ActionEvaluation(NamedTuple):
+    best: str | None
+    scores: tuple[ActionScore, ...]
+    excluded: tuple[str, ...]
+
+    @property
+    def ranked(self) -> tuple[ActionScore, ...]:
+        """Rank on demand, keeping input order for equal scores."""
+        return tuple(sorted(self.scores, key=lambda entry: entry.score, reverse=True))
 
 
 @dataclass(frozen=True)

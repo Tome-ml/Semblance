@@ -73,21 +73,23 @@ double OutcomeLearner::max_support(uint64_t count) const {
 
 Forecast OutcomeLearner::predict(const std::string &context,
                                  const std::vector<std::string> &available) const {
+    return forecast(context, available, true);
+}
+
+Forecast OutcomeLearner::forecast(const std::string &context,
+                                  const std::vector<std::string> &available, bool details) const {
     require(!available.empty());
     Forecast result;
     auto it = contexts.find(context);
     const Context *state = it == contexts.end() ? nullptr : &it->second;
     const auto *row = state ? &state->traces.at(state->previous).transitions : nullptr;
-    if (state) {
+    if (state && details) {
         result.observations = state->n;
         result.previous = state->previous;
         result.feedback = state->feedback;
     }
     double peak = -std::numeric_limits<double>::infinity();
     for (const auto &key : available) {
-        if (&available != &choices)
-            require(std::ranges::find(choices, key) != choices.end() &&
-                    !result.probabilities.contains(key));
         double score = 0;
         const Trace *t = nullptr;
         if (state) {
@@ -119,11 +121,19 @@ Forecast OutcomeLearner::predict(const std::string &context,
                                        parameters[decay].weights.begin(), 0.);
         }
         result.probabilities.emplace(key, score);
-        result.evidence.emplace(key, t ? t->support : 0);
-        auto &expected = result.expected[key];
-        if (t && t->support)
-            expected = (t->gain - t->harm) / (1 + t->support);
+        if (details) {
+            result.evidence.emplace(key, t ? t->support : 0);
+            auto &expected = result.expected[key];
+            if (t && t->support)
+                expected = (t->gain - t->harm) / (1 + t->support);
+        }
         peak = std::max(peak, score);
+    }
+    if (&available != &choices) {
+        size_t matched = 0;
+        for (const auto &key : choices)
+            matched += result.probabilities.contains(key);
+        require(matched == available.size());
     }
     double total = 0;
     for (auto &[_, v] : result.probabilities) {
