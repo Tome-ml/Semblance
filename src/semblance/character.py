@@ -148,18 +148,18 @@ class Character:
         influence: float = 0.0,
     ) -> ActionEvaluation:
         """Score an ordered set of alternatives without observing or committing a choice."""
-        if not isinstance(decision, Decision) or not all(
-            valid(x, 0, 1)
-            for x in (
-                decision.self_preservation,
-                decision.cooperation,
-                decision.hesitation,
-                decision.avoidance,
-                decision.withdrawal,
-                decision.initiative,
-            )
+        if not isinstance(decision, Decision):
+            raise ValueError("Expected a decision")
+        for value in (
+            decision.self_preservation,
+            decision.cooperation,
+            decision.hesitation,
+            decision.avoidance,
+            decision.withdrawal,
+            decision.initiative,
         ):
-            raise ValueError("Expected a decision with tendencies in [0, 1]")
+            if not valid(value, 0, 1):
+                raise ValueError("Expected decision tendencies in [0, 1]")
         if not isinstance(context, str) or not valid(influence, 0, 1):
             raise ValueError("Expected a named context and influence in [0, 1]")
         if learner is not None and not isinstance(learner, OutcomeLearner):
@@ -183,13 +183,16 @@ class Character:
                 excluded.append(action.name)
         probabilities = None
         if learner is not None and eligible:
-            probabilities, _ = learner._distribution(context, (a.name for a in eligible))
-        scores = tuple(
-            a._score(decision, probabilities[a.name] if probabilities else None, influence)
-            for a in eligible
-        )
-        best = max(scores, key=lambda entry: entry.score, default=None)
-        return ActionEvaluation(best.name if best else None, scores, tuple(excluded))
+            probabilities, _ = learner._distribution(context, [a.name for a in eligible])
+        scores = []
+        best = None
+        for action in eligible:
+            probability = probabilities[action.name] if probabilities else None
+            entry = action._score(decision, probability, influence)
+            scores.append(entry)
+            if best is None or entry.score > best.score:
+                best = entry
+        return ActionEvaluation(best.name if best else None, tuple(scores), tuple(excluded))
 
     def respond_choice(
         self, event: Experience, learner: OutcomeLearner, *, influence: float

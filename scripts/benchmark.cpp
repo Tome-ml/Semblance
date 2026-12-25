@@ -134,7 +134,9 @@ void responses(int count) {
     });
 }
 
-void actions(int count, int size, bool enabled) {
+void actions(int count, int size, std::string_view mode) {
+    const bool enabled = mode != "off";
+    const double influence = mode == "on" || mode == "restricted" ? .2 : 0;
     std::vector<Action> options;
     std::vector<std::string> names;
     for (int i = 0; i < size; ++i) {
@@ -155,6 +157,9 @@ void actions(int count, int size, bool enabled) {
                                            .other_id = "0"}));
     std::vector<OutcomeLearner> models;
     if (enabled) {
+        if (mode == "restricted")
+            for (int i = size; i < 256; ++i)
+                names.push_back(std::to_string(i));
         OutcomeLearner model(names);
         for (int i = 0; i < 32; ++i)
             model.record(names[i % size], (i % 5 - 2) / 2., "port");
@@ -162,12 +167,12 @@ void actions(int count, int size, bool enabled) {
     }
     auto evaluate = [&](int i) {
         return guards[i].evaluate_actions(decisions[i], options, enabled ? &models[i] : nullptr,
-                                          "port", enabled ? .2 : 0);
+                                          "port", influence);
     };
     auto start = live;
     auto sample = evaluate(0);
     auto bytes = live - start + sizeof(sample);
-    std::cout << size << " actions, prediction=" << enabled << ", " << bytes
+    std::cout << size << " actions, prediction=" << mode << ", " << bytes
               << " retained bytes/result\n";
     for (bool rank : {false, true})
         time_batch(count, rank ? "evaluate + rank" : "evaluate + best", [&](int) {
@@ -187,8 +192,8 @@ int main(int argc, char **argv) {
         if (argc > 1) {
             responses(n);
             for (int size : {2, 4, 8, 16})
-                for (bool enabled : {false, true})
-                    actions(n, size, enabled);
+                for (auto mode : {"off", "zero", "on", "restricted"})
+                    actions(n, size, mode);
             continue;
         }
         measure(

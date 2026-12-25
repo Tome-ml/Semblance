@@ -103,7 +103,7 @@ class Actions(unittest.TestCase):
         (s,) = self.guard.evaluate_actions(d, [a], learner=model, influence=0.3).scores
         self.assertEqual(s.probability, 1)
         self.assertEqual(s.bias, -0.2)
-        total = s.bias + s.learned
+        total = s.bias
         for field in (
             "self_preservation",
             "cooperation",
@@ -115,7 +115,64 @@ class Actions(unittest.TestCase):
             contribution = getattr(s, field)
             self.assertEqual(contribution, getattr(d, field) * getattr(a, field))
             total += contribution
-        self.assertAlmostEqual(s.score, total)
+        self.assertEqual(s.score, total + s.learned)
+
+    def test_forecast_order_and_close_scores(self):
+        guard = Character("guard", learning=True)
+        d = guard.respond(Experience(0, "cue", 0, 0))
+        options = [
+            Action("a", bias=0.1),
+            Action("b", bias=0.02, self_preservation=0.8),
+            Action("c", bias=-1),
+        ]
+        for names in ("abc", "cba"):
+            model = OutcomeLearner(names)
+            for _ in range(3):
+                model.record("c", 1.0)
+            result = guard.evaluate_actions(d, options, learner=model, influence=0.3)
+            self.assertEqual(result.scores[0].score, result.scores[1].score)
+            self.assertEqual(result.best, "a")
+            reverse = guard.evaluate_actions(d, reversed(options), learner=model, influence=0.3)
+            self.assertEqual(reverse.scores, result.scores[::-1])
+            self.assertEqual(reverse.best, "b")
+            self.assertEqual(tuple(model.predict(available="bac").probabilities), tuple("bac"))
+            self.assertRaises(ValueError, model.predict, "", "cc")
+            self.assertRaises(ValueError, model.predict, "", "cx")
+
+    def test_changing_availability_preserves_feedback_and_eviction(self):
+        guard, d = self.guard, self.decision
+        model = OutcomeLearner("abc", memory_limit=2)
+        expired = model.record("c", context="old")
+        first = model.record("b", context="port")
+        before = model.save()
+        a, b = Action("a"), Action("b", bias=0.05)
+        locked = replace(b, available=False)
+        evaluate = guard.evaluate_actions
+        expected = evaluate(d, [a, b], learner=model, context="port", influence=1)
+        self.assertEqual(expected.best, "a")
+        self.assertEqual(evaluate(d, [a, b], learner=model, context="port").best, "b")
+        only = evaluate(d, [a, locked], learner=model, context="port", influence=1)
+        self.assertEqual(only.scores, evaluate(d, [a], learner=model, influence=1).scores)
+        self.assertIsNone(evaluate(d, [locked], learner=model, context="port").best)
+        self.assertEqual(evaluate(d, [a, b], learner=model, context="old").best, "b")
+        self.assertRaises(ValueError, evaluate, d, [a, a], learner=model)
+        self.assertEqual(evaluate(d, [a, b], learner=model, context="port", influence=1), expected)
+        self.assertEqual(model.save(), before)
+        self.assertEqual(guard.experience_count, 1)
+        self.assertEqual(guard.replay(guard.memory, decisions=True), [d])
+
+        model.record("a", 0, "road")
+        self.assertRaises(ValueError, model.resolve, expired, 1)
+        second = model.record("a", context="port")
+        model.record("c", 0, "port")
+        model = OutcomeLearner.restore(model.save())
+        model.resolve(second, -1)
+        model.resolve(first, 1)
+        self.assertRaises(ValueError, model.resolve, second, 0)
+        p = model.predict("port")
+        self.assertEqual((p.previous, p.observations, p.feedback), ("c", 3, 0))
+        self.assertEqual(p.evidence, {"a": 1, "b": 1, "c": 0})
+        self.assertEqual(p.expected, {"a": -0.5, "b": 0.5, "c": None})
 
     def test_invalid_actions_and_forecasts(self):
         for name in ("", " \t", "a\0b", 1, None):

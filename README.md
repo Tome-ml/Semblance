@@ -58,20 +58,22 @@ In this example, passing always scores 0.38. Inspection scores one point per uni
 `score = bias + Σ(weight × tendency) + influence × choice_probability`
 
 - Weights and bias default to zero and range from −1 to 1. The six tendencies are `self_preservation`, `cooperation`, `hesitation`, `avoidance`, `withdrawal` and `initiative`. They range from 0 to 1 and already reflect the experience, personality, emotion and recall.
-- `ActionEvaluation.best` gives the name of the highest-scoring eligible action, even when all scores are negative. Ties go to the first action in input order. If no action is available, including when the list is empty, Python returns `None` and C++ returns an empty optional.
+- `ActionEvaluation.best` gives the name of the highest-scoring eligible action, even when all scores are negative. Only exactly equal scores tie. The first tied action in input order wins. If no action is available, including when the list is empty, Python returns `None` and C++ returns an empty optional.
 - `scores` follows input order. Each `ActionScore` gives the action's name and total `score`. The total starts at `bias` and includes all six signed contributions. When you use a learner, add `learned` to that sum. It equals the influence weight times the optional `probability`.
 - `excluded` lists unavailable names. Reading `ranked` (`ranked()` in C++) sorts a copy from highest to lowest. Use `best` alone to skip sorting.
 - Give every action a unique, nonblank name without null characters, even if it's unavailable. Supply actions in an ordered collection and use a Boolean flag for availability. Numeric inputs must be finite (plain `int` or `float` in Python). Python raises `ValueError` or `TypeError` for invalid inputs. C++ throws `std::invalid_argument`.
 
 ### Learn from the executed action
 
-You can evaluate the same decision repeatedly without advancing time or changing the character or learner. A recommendation doesn't record a choice. If the game overrides it, record the action the NPC actually took.
+You can evaluate the same decision repeatedly without advancing time or changing the character or learner. A recommendation doesn't record a choice. If the game overrides it, record the action the NPC actually took. If the NPC does nothing, skip `record`.
 
 If you already know the outcome, call `history.record(executed, 0.6, "port")` once. Otherwise, keep the token and resolve it once the feedback arrives, as in the example. Leave unknown outcomes unresolved. Zero means a known neutral result.
 
 The experimental learner is optional. Omit `history` and the feedback calls for a purely behavioral score. To favor familiar choices on a later decision, use `guard.evaluate_actions(decision, actions, learner=history, context="port", influence=0.2)`. In C++ pass `&history, "port", 0.2` after the actions.
 
-Every eligible name must belong to the supplied learner. The forecast covers just those names. Influence ranges from 0 to 1 and defaults to zero. Supplying the learner alone exposes probabilities for inspection. Positive influence requires both a learner and a character with learning enabled. At 0.2 influence, a 70% predicted choice probability adds 0.14 utility. That probability estimates how often the actor would choose the action. It says nothing about whether the action will help. See `Forecast.expected` for observed consequences.
+Every eligible name must belong to the supplied learner. The forecast divides all probability among eligible actions, so a lone candidate has probability 1. Both runtimes sum the probability weights in name order. Reordering the options leaves each score unchanged.
+
+Influence ranges from 0 to 1 and defaults to zero. Supplying the learner alone exposes probabilities for inspection. Positive influence requires both a learner and a character with learning enabled. At 0.2 influence, a 70% predicted choice probability adds 0.14 utility. That probability estimates how often the actor would choose the action. It says nothing about whether the action will help. See `Forecast.expected` for the estimated consequence based on earlier outcomes.
 
 Utility scores express your game's priorities. The research below measures psychological continuity and human choice prediction. It does not establish that these scores improve gameplay or NPC realism.
 
@@ -98,9 +100,9 @@ model = OutcomeLearner(["inspect", "pass", "wait"], memory_limit=8)
 prior = model.predict("port", available=["inspect", "pass"])
 print(prior.probabilities, prior.entropy)
 token = model.record("inspect", context="port")
-model.resolve(token, -0.8)  # The result arrived later
-model.record("wait", 0, "port")
 restored = OutcomeLearner.restore(model.save())
+restored.record("wait", 0, "port")
+restored.resolve(token, -0.8)  # The inspection result arrived after the next choice
 forecast = restored.predict("port")
 print(forecast.expected["inspect"], forecast.evidence["inspect"])
 ```
@@ -126,7 +128,9 @@ python scripts/benchmark.py --actions --npcs 1000 --ticks 31
 
 It reports median and 95th-percentile batch times for sustained pressure and for decisions with recall on or off. Each batch updates every NPC once after 32 warmup ticks. A separate pass estimates retained Python memory per NPC with a 32-event history. Use the batch times to budget how many characters can make decisions in one frame.
 
-The `--actions` run measures evaluation with the best choice and evaluation with a full ranking for 2, 4, 8 and 16 actions. It reports retained bytes per result with choice prediction off and on. Start with 100 NPCs in Python, then repeat the run at 1,000 and 10,000. The native `semblance_benchmark --actions` runs the same populations and times `respond` separately.
+The `--actions` run reuses each decision to time evaluation with `best` and with a full ranking for 2, 4, 8 and 16 actions. It also reports retained bytes per result. Compare `off` (no learner) with `zero` (prediction only) to see what forecasting costs. Both `on` and `restricted` use 0.2 influence. In the restricted run, the learner knows 256 choices and only the current candidates are eligible.
+
+Start with 100 NPCs in Python, then repeat the run at 1,000 and 10,000. The native `semblance_benchmark --actions` runs the same populations and times `respond` separately.
 
 <details>
 <summary>0.3.0 preference learner benchmarks and snapshot compatibility</summary>

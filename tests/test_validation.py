@@ -47,10 +47,10 @@ class DeveloperTools(unittest.TestCase):
         self.assertIn("retained bytes/NPC", timing)
         actions = subprocess.check_output([*command, "3", "--actions"], text=True)
         for size in (2, 4, 8, 16):
-            for enabled in (False, True):
-                self.assertIn(f"{size} actions, prediction={enabled}", actions)
-        self.assertEqual(actions.count("evaluate + best"), 8)
-        self.assertEqual(actions.count("evaluate + rank"), 8)
+            for mode in ("off", "zero", "on", "restricted"):
+                self.assertIn(f"{size} actions, prediction={mode}", actions)
+        self.assertEqual(actions.count("evaluate + best"), 16)
+        self.assertEqual(actions.count("evaluate + rank"), 16)
         invalid = subprocess.run([*command, "0"], capture_output=True, text=True)
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("must be positive", invalid.stderr)

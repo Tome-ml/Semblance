@@ -50,18 +50,17 @@ def play(commands):
         )
         decision = guard.respond(event)
         comparison = control.respond(event, recall=False)
-        result = guard.evaluate_actions(decision, OPTIONS)
-        verdict = result.best
+        executed = guard.evaluate_actions(decision, OPTIONS).best
         alternative = control.evaluate_actions(comparison, OPTIONS).best
         if action == "honest":
             coins += 1
         else:
-            coins += 3 if verdict == "pass" else -2
+            coins += 3 if executed == "pass" else -2
         a = decision.appraisal
         expected = f"{a.expected_consequence:+.2f}" if a.outcome_support else "new"
         print(
             f"{time:4}s  {courier:<7}  {action:<8}  {expected:>8}  {decision.avoidance:9.3f}"
-            f"  {verdict:<7}  {alternative:<9}  {coins:5}"
+            f"  {executed:<7}  {alternative:<9}  {coins:5}"
         )
         time += 20
 

@@ -138,14 +138,18 @@ def actions(npcs, ticks):
         options = [
             Action(str(i), bias=i / size, avoidance=0.5, initiative=-0.3) for i in range(size)
         ]
-        for enabled in (False, True):
+        names = [a.name for a in options]
+        for mode in ("off", "zero", "on", "restricted"):
+            enabled = mode != "off"
+            influence = 0.2 if mode in ("on", "restricted") else 0
+            choices = [str(i) for i in range(256)] if mode == "restricted" else names
             batch = []
             for i in range(npcs):
                 guard = Character(str(i), learning=enabled)
                 decision = guard.respond(delivery(0))
                 model = None
                 if enabled:
-                    model = OutcomeLearner(a.name for a in options)
+                    model = OutcomeLearner(choices)
                     for t in range(HISTORY):
                         model.record(options[t % size].name, (t % 5 - 2) / 2, "port")
                 batch.append((guard, decision, model))
@@ -156,7 +160,7 @@ def actions(npcs, ticks):
                     options,
                     learner=model,
                     context="port",
-                    influence=0.2 if enabled else 0,
+                    influence=influence,
                 )
 
             # Keep the decisions and learner histories outside the allocation sample
@@ -166,7 +170,7 @@ def actions(npcs, ticks):
             results = [evaluate(*args) for args in sample]
             used = tracemalloc.get_traced_memory()[0] / len(results)
             tracemalloc.stop()
-            print(f"{size} actions, prediction={enabled}, {used:.1f} retained bytes/result")
+            print(f"{size} actions, prediction={mode}, {used:.1f} retained bytes/result")
             samples = {"evaluate + best": [], "evaluate + rank": []}
             for _ in range(ticks):
                 start = perf_counter_ns()

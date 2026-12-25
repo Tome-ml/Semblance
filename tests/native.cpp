@@ -40,6 +40,50 @@ static void set_number(std::string &data, size_t offset, uint64_t value) {
     write(data.size() - 8, hash);
 }
 
+static void compare_actions() {
+    bool decay, fresh;
+    std::string names;
+    double danger, influence;
+    size_t count;
+    while (std::cin >> decay >> names >> danger >> influence >> fresh >> count) {
+        Character actor("guard", {}, true);
+        auto d = actor.respond({.time = 0, .label = "cue", .danger = danger});
+        std::vector<std::string> choices;
+        for (char name : names)
+            choices.emplace_back(1, name);
+        OutcomeLearner model(choices, 32, decay);
+        for (size_t i = 0; i < count; ++i) {
+            std::string key;
+            double value;
+            std::cin >> key >> value;
+            model.record(key, value);
+        }
+        actor = Character::restore(actor.save());
+        model = OutcomeLearner::restore(model.save());
+        std::cin >> count;
+        std::vector<Action> options(count);
+        for (auto &a : options)
+            std::cin >> a.name >> a.bias >> a.self_preservation >> a.avoidance >> a.available;
+        check(!std::cin.fail());
+        const auto context = fresh ? "new" : "";
+        auto result = actor.evaluate_actions(d, options, &model, context, influence);
+        const auto ranked = result.ranked();
+        check(ranked.empty() ? !result.best : result.best == ranked.front().name);
+        std::string eligible, excluded, order;
+        for (const auto &s : result.scores)
+            eligible += s.name;
+        for (const auto &name : result.excluded)
+            excluded += name;
+        for (const auto &s : ranked)
+            order += s.name;
+        row(result.best.value_or("-"), eligible.empty() ? "-" : eligible,
+            excluded.empty() ? "-" : excluded, order.empty() ? "-" : order,
+            model.predict(context).observations);
+        for (const auto &s : result.scores)
+            row(s.score, s.probability.value(), s.learned);
+    }
+}
+
 int main(int argc, char **) {
     std::cout << std::setprecision(17);
     if (argc > 1)
@@ -163,7 +207,8 @@ int main(int argc, char **) {
             auto context = std::to_string(i % 2);
             auto p = model.predict(context);
             if (argc > 1)
-                row(p.observations, p.entropy(), p.probabilities["a"], p.probabilities["b"],
+                row(p.observations, p.previous.value_or("-"), p.feedback.has_value(),
+                    p.feedback.value_or(0), p.entropy(), p.probabilities["a"], p.probabilities["b"],
                     p.probabilities["c"], p.evidence["a"], p.evidence["b"], p.evidence["c"],
                     p.expected["a"].value_or(0), p.expected["b"].value_or(0),
                     p.expected["c"].value_or(0));
@@ -213,8 +258,8 @@ int main(int argc, char **) {
         rejects([&] { model.resolve(first, 0); });
         auto p = model.predict("port", {"c", "a"});
         if (argc > 1)
-            row(p.observations, !p.feedback, p.evidence.at("a"), p.expected.at("a").value(),
-                p.probabilities.at("a"), p.entropy());
+            row(first, second, *p.previous, p.observations, !p.feedback, p.evidence.at("a"),
+                p.expected.at("a").value(), p.probabilities.at("a"), p.entropy());
         auto expired = model.record("b", {}, "port");
         auto gate = model.record("b", {}, "gate");
         model = OutcomeLearner::restore(model.save());
@@ -222,9 +267,11 @@ int main(int argc, char **) {
         rejects([&] { model.resolve(expired, 1); });
         model.resolve(gate, 0);
         check(model.predict("gate").feedback == 0);
-        if (argc > 1)
+        if (argc > 1) {
+            row(expired, gate, model.predict("gate").feedback == 0);
             row(model.predict("port").observations, model.predict("gate").observations,
                 model.predict("road").observations);
+        }
 
         OutcomeLearner feedback({"a", "b"}, 2, decay);
         auto completed = feedback.record("a");
@@ -325,6 +372,7 @@ int main(int argc, char **) {
     rejects([&] { guard.evaluate_actions(d, {z, z}); });
     rejects([&] { guard.evaluate_actions(d, {{" "}}); });
     rejects([&] { guard.evaluate_actions(d, {{"unknown"}}, &choices); });
+    rejects([&] { choices.predict("port", {"a", "a"}); });
     rejects([&] { guard.evaluate_actions(d, {z}, nullptr, "", .2); });
     rejects([&] { scout.evaluate_actions(d, {z}, &choices, "", 1); });
     for (double value : {-1.1, 1.1, std::numeric_limits<double>::quiet_NaN(),
@@ -345,6 +393,16 @@ int main(int argc, char **) {
         check(result.best == "a" && result.excluded.front() == "b");
         check(result.ranked().front().probability == prior.probabilities.at("a"));
     }
+    check(guard.save() == actor_state && choices.save() == learner_state);
+    guard = Character::restore(actor_state);
+    choices = OutcomeLearner::restore(learner_state);
+    options[1].available = false;
+    auto only = guard.evaluate_actions(d, options, &choices, "port", 1);
+    check(only.best == "z" && only.scores.front().probability == 1);
+    options[0].available = false;
+    check(!guard.evaluate_actions(d, options, &choices, "port", 1).best);
+    options[0].available = options[1].available = true;
+    check(guard.evaluate_actions(d, options, &choices, "port", .5).best == "a");
     check(guard.save() == actor_state && choices.save() == learner_state);
     auto executed = choices.record("z", {}, "port");
     check(!choices.predict("port").feedback);
@@ -368,5 +426,6 @@ int main(int argc, char **) {
                     s.hesitation, s.avoidance, s.withdrawal, s.initiative, s.learned,
                     s.probability.value_or(-1));
         }
+        compare_actions();
     }
 }

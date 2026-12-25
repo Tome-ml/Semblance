@@ -1,7 +1,7 @@
 import json
 from dataclasses import dataclass, field
 from functools import cache
-from math import exp, log, log1p, sumprod
+from math import exp, log, log1p
 
 from ..memory import _remember
 from .preferences import _choices
@@ -186,28 +186,41 @@ class OutcomeLearner:
         self._pending: dict[int, tuple[str, str]] = {}
         self._token = 0
 
-    def _distribution(self, context, available):
+    def _distribution(self, context, keys):
+        state = self._contexts.get(context)
+        # Recording and restore both validate trace names against the configured choices
+        if keys is not self.choices:
+            unique = set(keys)
+            known = state and unique <= state.traces.keys()
+            if len(unique) != len(keys) or not (known or unique.issubset(self.choices)):
+                raise ValueError("Expected distinct available choices")
+        if state is None or len(keys) == 1:
+            return dict.fromkeys(keys, 1 / len(keys)), state
+        weights = _PARAMETERS[self.decay][1]
+        mass = {}
+        # Match the native inner product and ordered map one binary64 addition at a time
+        for key in keys:
+            score = 0.0
+            if key in state.traces:
+                for weight, feature in zip(weights, state.features(key), strict=True):
+                    score += weight * feature
+            mass[key] = score
+        peak = max(mass.values())
+        total = 0.0
+        for key in sorted(mass):
+            mass[key] = exp(mass[key] - peak)
+            total += mass[key]
+        for key in mass:
+            mass[key] /= total
+        return mass, state
+
+    def predict(self, context: str = "", available=None) -> Forecast:
         if not isinstance(context, str):
             raise ValueError("Expected a named context")
         keys = self.choices if available is None else tuple(available)
-        if available is not None:
-            if not keys or any(not isinstance(key, str) for key in keys):
-                raise ValueError("Expected named available choices")
-            unique = set(keys)
-            if len(unique) != len(keys) or not unique.issubset(self.choices):
-                raise ValueError("Expected distinct available choices")
-        state = self._contexts.get(context)
-        if state is None:
-            return dict.fromkeys(keys, 1 / len(keys)), None
-        weights = _PARAMETERS[self.decay][1]
-        logits = [sumprod(weights, state.features(k)) for k in keys]
-        peak = max(logits)
-        mass = [exp(v - peak) for v in logits]
-        total = sum(mass)
-        return {key: w / total for key, w in zip(keys, mass, strict=True)}, state
-
-    def predict(self, context: str = "", available=None) -> Forecast:
-        probabilities, state = self._distribution(context, available)
+        if available is not None and (not keys or any(not isinstance(key, str) for key in keys)):
+            raise ValueError("Expected named available choices")
+        probabilities, state = self._distribution(context, keys)
         if state is None:
             return Forecast(
                 probabilities,

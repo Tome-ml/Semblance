@@ -89,6 +89,7 @@ Forecast OutcomeLearner::forecast(const std::string &context,
         result.feedback = state->feedback;
     }
     double peak = -std::numeric_limits<double>::infinity();
+    bool unseen = false;
     for (const auto &key : available) {
         double score = 0;
         const Trace *t = nullptr;
@@ -120,7 +121,8 @@ Forecast OutcomeLearner::forecast(const std::string &context,
             score = std::inner_product(std::begin(features), std::end(features),
                                        parameters[decay].weights.begin(), 0.);
         }
-        result.probabilities.emplace(key, score);
+        unseen |= !t;
+        require(result.probabilities.emplace(key, score).second);
         if (details) {
             result.evidence.emplace(key, t ? t->support : 0);
             auto &expected = result.expected[key];
@@ -129,10 +131,12 @@ Forecast OutcomeLearner::forecast(const std::string &context,
         }
         peak = std::max(peak, score);
     }
-    if (&available != &choices) {
+    // A trace already proves membership even after restoring a snapshot
+    if (unseen && &available != &choices) {
         size_t matched = 0;
         for (const auto &key : choices)
-            matched += result.probabilities.contains(key);
+            if (result.probabilities.contains(key) && ++matched == available.size())
+                break;
         require(matched == available.size());
     }
     double total = 0;

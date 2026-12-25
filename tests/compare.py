@@ -2,7 +2,7 @@ import math
 import random
 import subprocess
 import sys
-from itertools import islice, product
+from itertools import chain, islice, product
 
 from semblance import (
     Action,
@@ -120,6 +120,9 @@ def expected():
             p = learner.predict(context)
             yield (
                 p.observations,
+                p.previous or "-",
+                p.feedback is not None,
+                format(p.feedback or 0, ".17g"),
                 p.entropy,
                 *p.probabilities.values(),
                 *p.evidence.values(),
@@ -152,6 +155,9 @@ def expected():
         learner.resolve(first, -1)
         p = learner.predict("port", "ca")
         yield (
+            first,
+            second,
+            p.previous,
             p.observations,
             p.feedback is None,
             p.evidence["a"],
@@ -159,11 +165,12 @@ def expected():
             p.probabilities["a"],
             p.entropy,
         )
-        learner.record("b", context="port")
+        expired = learner.record("b", context="port")
         gate = learner.record("b", context="gate")
         learner = OutcomeLearner.restore(learner.save())
         learner.record("c", 0, "road")
         learner.resolve(gate, 0)
+        yield expired, gate, learner.predict("gate").feedback == 0
         yield tuple(learner.predict(k).observations for k in ("port", "gate", "road"))
     n = 2**53 - 1
     binary = Expectation(float(n), n, float(n))
@@ -212,15 +219,96 @@ def expected():
             )
 
 
-if __name__ == "__main__":
-    lines = subprocess.check_output([sys.argv[1], "compare"], text=True).splitlines()
+def action_rows(inputs, count):
+    rng = random.Random(41703)
+    for i in range(count):
+        decay = bool(i % 2)
+        names = "".join(rng.sample("abcdefgh", rng.randint(2, 8)))
+        history = [(rng.choice(names), rng.randint(-4, 4) / 4) for _ in range(rng.randrange(24))]
+        danger = rng.random()
+        influence = rng.choice((0.0, 0.3, 1.0))
+        context = "new" if i % 7 == 1 else ""
+        if i == 0:
+            names, history, danger, influence = "abc", [("c", 1.0)] * 3, 0.0, 0.3
+        actor = Character("guard", learning=True)
+        d = actor.respond(Experience(0, "cue", 0, 0, danger=danger))
+        model = OutcomeLearner(names, decay=decay)
+        for key, value in history:
+            model.record(key, value)
+        model = OutcomeLearner.restore(model.save())
+        options = [
+            Action(
+                key,
+                bias=rng.uniform(-1, 1),
+                self_preservation=rng.uniform(-1, 1),
+                avoidance=rng.uniform(-1, 1),
+                available=rng.random() > 0.25,
+            )
+            for key in rng.sample(names, rng.randint(0, len(names)))
+        ]
+        if i == 0:
+            options = [
+                Action("a", bias=0.1),
+                Action("b", bias=0.02, self_preservation=0.8),
+                Action("c", bias=-1),
+            ]
+        elif i in (1, 2):
+            influence = 0.0
+            bias = 0.5 if i == 1 else -0.5
+            options = [Action(names[0], bias=bias), Action(names[1], bias=math.nextafter(bias, 1))]
+        elif i % 3 == 0:
+            # Cancel the learned term exactly so a one-bit difference can change the order
+            prior = model.predict(context).probabilities
+            options = [Action(k, bias=-influence * prior[k]) for k in reversed(names)]
+
+        inputs.append(
+            f"{int(decay)} {names} {danger} {influence} {int(bool(context))} {len(history)}"
+        )
+        inputs.extend(f"{key} {value}" for key, value in history)
+        inputs.append(str(len(options)))
+        inputs.extend(
+            f"{a.name} {a.bias} {a.self_preservation} {a.avoidance} {int(a.available)}"
+            for a in options
+        )
+        result = actor.evaluate_actions(
+            d, options, learner=model, context=context, influence=influence
+        )
+        ranked = result.ranked
+        assert result.best == (ranked[0].name if ranked else None)
+        if i == 0:
+            assert result.best == "a" and ranked[0].score == ranked[1].score
+        yield (
+            result.best or "-",
+            "".join(s.name for s in result.scores) or "-",
+            "".join(result.excluded) or "-",
+            "".join(s.name for s in ranked) or "-",
+            model.predict(context).observations,
+        )
+        for s in result.scores:
+            yield s.score, s.probability, s.learned
+
+
+def compare(program, count=96):
+    inputs = []
+    rows = list(action_rows(inputs, count))
+    lines = subprocess.check_output(
+        [program, "compare"], input="\n".join(inputs), text=True
+    ).splitlines()
     worst = 0
-    for i, (reference, line) in enumerate(zip(expected(), lines, strict=True)):
-        for j, (a, b) in enumerate(zip(reference, map(float, line.split()), strict=True)):
+    for i, (reference, line) in enumerate(zip(chain(expected(), rows), lines, strict=True)):
+        for j, (a, token) in enumerate(zip(reference, line.split(), strict=True)):
+            if isinstance(a, (str, int)):
+                if a != (token if isinstance(a, str) else int(token)):
+                    raise AssertionError((i, j, a, token))
+                continue
+            b = float(token)
             # Math libraries can round differently over 60 steps
-            if not (
-                a == b if isinstance(a, bool) else math.isclose(a, b, abs_tol=2e-13, rel_tol=2e-13)
-            ):
+            if not math.isclose(a, b, abs_tol=2e-13, rel_tol=2e-13):
                 raise AssertionError((i, j, a, b))
             worst = max(worst, abs(a - b))
     print(len(lines), "matching rows, maximum absolute difference", worst)
+    print(count, "exact action selections and rankings")
+
+
+if __name__ == "__main__":
+    compare(sys.argv[1])
