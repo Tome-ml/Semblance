@@ -8,6 +8,7 @@ from .decisions import (
     Goal,
     GoalContribution,
     Performance,
+    SocialContribution,
     performance,
 )
 from .emotion import Emotion
@@ -17,6 +18,7 @@ from .learning.preferences import Preference, PreferenceLearner
 from .memory import Experience, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile
+from .social import Interaction, Relationship
 
 __all__ = [
     "Character",
@@ -31,6 +33,9 @@ __all__ = [
     "ActionScore",
     "ActionEvaluation",
     "SocialSignal",
+    "Interaction",
+    "Relationship",
+    "SocialContribution",
     "Expectation",
     "Preference",
     "PreferenceLearner",

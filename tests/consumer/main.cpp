@@ -22,6 +22,21 @@ int main() {
     learner.record("left", 1);
     if (semblance::OutcomeLearner::restore(learner.save()).predict().probabilities.at("left") <= .5)
         return 1;
+    actor.interact({.time = 11, .event_id = "aid", .other_id = "peer", .benefit = 1});
+    actor.interact({.time = 12,
+                    .event_id = "promise",
+                    .other_id = "peer",
+                    .reliability = 1,
+                    .recipient_id = "friend"});
+    auto copy = semblance::Character::restore(actor.save());
+    actor.forget_relationship("peer");
+    copy.set_goal({.name = "ask", .motivation = copy.relationship("peer").affinity()});
+    auto ask = copy.evaluate_actions(decision, {{.name = "ask", .trust = 1}}, nullptr, "", 0, true,
+                                     "peer");
+    const auto &social = ask.scores.at(0).social;
+    if (!social || social->trust != 1. / 3 || social->relationship.witnessed.count != 1 ||
+        actor.relationship("peer").familiarity() != 0)
+        return 1;
     return !std::isfinite(decision.hesitation) || restored.experience_count() != 1 ||
            std::abs(restored.expectation("river").probability() - 2.0 / 3.0) > 1e-12;
 }

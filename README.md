@@ -8,13 +8,11 @@
 
 </div>
 
-Semblance helps NPCs choose between actions in Python and C++20. A guard protecting a warehouse can take cover during gunfire and resume the patrol once the threat passes.
+Semblance helps NPCs choose between actions in Python and C++20. A harbor guard can wave one merchant through and inspect another's shipment because of the promises each has kept or broken.
 
 Your game controls which actions are available and which one the NPC takes. You decide when the character learns the outcome.
 
-Earlier encounters can affect how a character reacts to a social cue. Physical strain can build up over time.
-
-Python supports deterministic event replay. The C++ SDK can save and restore character state.
+Each character keeps its own relationships and goals. Personality, emotion, memories and physical strain shape how it reacts. Python supports deterministic replay and C++ can save the whole character.
 
 ## Try the checkpoint
 
@@ -27,7 +25,107 @@ python examples/harbor.py
 
 The radio is offline, so neither guard can call for backup. Try `python examples/harbor.py --play` and enter `smuggle` twice. The guard who remembers the first shipment inspects the second one. The other guard lets it through. Use `switch` to send a different courier or `wait` to see memories fade.
 
-Enter `alarm` to finish the shift on patrol. The output shows how much each winning goal contributes to the decision while warehouse progress stays at 50%.
+Enter `alarm` to compare the merchants on the same sealed crate. Watch how Ada's broken promise changes the recommendation and how little Mira knows from witnessing just that incident. Gunfire interrupts the warehouse patrol at 50%. When the danger passes, the guard resumes the patrol.
+
+## Remember a person
+
+Use stable IDs from your game. Here Ada keeps a promise to the guard. Later the guard sees Ada protect Eli. Only the guard's opinion of Ada changes.
+
+```python
+from semblance import Action, Character, Experience, Goal, Interaction
+
+guard = Character("guard")
+guard.interact(Interaction(1, "promise", "Ada", reliability=1))
+guard.interact(Interaction(2, "rescue", "Ada", recipient_id="Eli", benefit=1, weight=0.5))
+ada = guard.relationship("Ada")
+print(ada.trust, ada.affinity, ada.direct.count, ada.witnessed.count)
+guard.set_goal(Goal("protect Ada"))
+guard.update_goal("protect Ada", motivation=max(0, ada.affinity))
+decision = guard.respond(Experience(3, "request", 0, 0.1, other_id="Ada"))
+options = [Action("escort", trust=1, goals={"protect Ada": 1}), Action("wait", bias=0.3)]
+result = guard.evaluate_actions(decision, options, other_id="Ada", explain=True)
+escort = result.scores[0]
+print(result.best, escort.social.trust, escort.social_utility, escort.goal_utility)
+guard.interact(Interaction(4, "arrival", "Ada", reliability=0))
+saved = guard.save_relationships()
+guard.restore_relationships(saved)
+assert guard.relationship("Ada").trust == 0
+```
+
+The game confirmed a missed commitment at arrival. Record the outcome only when the guard can observe it. The C++ version uses the same inputs.
+
+```cpp
+#include <semblance/semblance.hpp>
+#include <algorithm>
+#include <iostream>
+
+int main() {
+    using namespace semblance;
+    Character guard("guard");
+    guard.interact({.time=1, .event_id="promise", .other_id="Ada", .reliability=1});
+    guard.interact({.time=2, .event_id="rescue", .other_id="Ada", .benefit=1,
+                    .recipient_id="Eli", .weight=0.5});
+    auto ada = guard.relationship("Ada");
+    std::cout << ada.trust() << " " << ada.affinity() << " " << ada.witnessed.count << "\n";
+    guard.set_goal({"protect Ada"});
+    guard.update_goal("protect Ada", {.motivation=std::max(0.0, ada.affinity())});
+    auto decision = guard.respond({.time=3, .label="request", .arousal=0.1, .other_id="Ada"});
+    std::vector<Action> options{
+        {.name="escort", .goals={{"protect Ada", 1}}, .trust=1},
+        {.name="wait", .bias=0.3}};
+    auto result = guard.evaluate_actions(decision, options, nullptr, "", 0, true, "Ada");
+    const auto &escort = result.scores.front();
+    std::cout << *result.best << " " << escort.social->trust << " "
+              << escort.social_utility << " " << escort.goal_utility << "\n";
+    guard.interact({.time=4, .event_id="arrival", .other_id="Ada", .reliability=0});
+    auto restored = Character::restore(guard.save());
+    return restored.relationship("Ada").trust() != 0;
+}
+```
+
+### What the guard knows
+
+`other_id` identifies the actor. Omit `recipient_id` for a direct encounter. Supply it when the character personally saw the actor affect someone else. The observer, actor and witnessed recipient must be distinct. A witness can give the same event less weight. Nobody else receives a copy.
+
+| Input | What to report | Estimate |
+| --- | --- | --- |
+| `reliability` | 0 for a broken commitment, 1 for one kept | `trust` runs from unreliable to reliable |
+| `benefit` | −1 for a loss, 0 for a neutral result, +1 for help | `affinity` runs from dislike to liking |
+| `harm` | 0 for observed safety, 1 for observed danger | `threat` runs from safe to dangerous |
+| `weight` | Evidence strength greater than 0 and at most 1, default 1 | `familiarity` measures total exposure |
+
+Fractional observations are allowed. Omit any unknown input. An encounter with no outcomes increases only exposure and the channel count. A broken promise can reduce trust while leaving threat unchanged. Use separate observations for separate facts. A character's fear alone supplies no evidence about the other person's intentions.
+
+All estimates start at zero. For each outcome, let `W` be the sum of weights reporting that outcome and `S` the sum of weight times value. Add the direct and witnessed totals before calculating the estimate.
+
+```text
+trust or threat = (2S − W) / (2 + W)
+affinity        = S / (2 + W)
+confidence      = W / (2 + W)
+familiarity     = total exposure / (2 + total exposure)
+```
+
+Trust and threat center the uniform Beta(1, 1) posterior mean on zero. Affinity uses a signed mean with two units of neutral prior weight. All three lie in [−1, 1]. Each estimate already includes its confidence, the fraction of total weight supplied by observations. For example, one kept promise gives +1/3 trust and three give +3/5. One breach then brings it back to +1/3. Equal opposing evidence can give zero trust with high confidence.
+
+Inspect `direct` and `witnessed` for each channel's `count`, `exposure`, weighted sums and corresponding weights such as `reliability_weight`. A relationship retains `last_time` and `last_witnessed_recipient`. Keep the original events in your game if you need every recipient or a replay.
+
+### Use that history
+
+* Give an action signed weights for `trust`, `affinity`, `familiarity` or `threat`. Supply a target on the evaluation or override it per action, for example `Action("help Eli", other_id="Eli", affinity=1)`. A nonzero weight requires a target. `Experience.other_id` scopes event recall separately. You can reevaluate one decision against different people.
+* Set goal motivation explicitly. The example uses affinity for the goal and trust for the action. To avoid counting affinity twice, leave its action weight at zero. Goals retain their progress and active flag until the game updates them.
+* Set `use_trust=True` on a `SocialSignal` to multiply the usual susceptibility by `1 + trust`, capped at 1, before applying intensity and social load. The source's recent cues still affect agreement and habituation when recall is on. Only an independently confirmed interaction can change reliability. Use a separate external prior only if it adds independent information.
+
+Recording an interaction works with learning off. It leaves emotional and physical state, experience counts and learners alone. Use `respond` for the emotional event and `interact` for the specific evidence. The scoring weights, signal adjustment and goal choices are gameplay rules. The studies below did not test this relationship model.
+
+### Retention and saves
+
+Use case-sensitive IDs of 1 to 64 printable ASCII characters with at least one non-space character. Supply finite, nonnegative simulation seconds in nondecreasing interaction order. Trust-aware signals must be at least as recent as the latest interaction. An unknown person reads as neutral without taking a slot.
+
+Each character retains up to 64 people. Set `relationship_limit` from 1 to 64 (the final C++ constructor argument). At capacity the next new person replaces the one least recently updated, with call order breaking time ties. Reads and signals never change this order. Evidence persists through absences and emotional recovery. Call `forget_relationship(id)` to remove it. Reintroducing that person starts from zero. Earlier experiences and recent cue traces keep their own lifetimes.
+
+`interact` returns false for a duplicate among the character's last 64 accepted interaction IDs, across both channels and all people. Forgetting someone keeps those IDs. Once an ID leaves this window it can be accepted again. Signal IDs use a separate window. A relationship accepts at most 2⁵³ − 1 observations across its two channels.
+
+Python's `save_relationships()` returns SR01 JSON for the same character ID. `restore_relationships()` validates the complete snapshot before replacing the evidence, capacity, clock, recent IDs and eviction order. It leaves goals, earlier cue traces and other state alone. For a replay, include interactions alongside signals and experiences in their original order. Interactions produce no extra decisions. To continue a game, reissue those calls on a new character, including explicit removals, or restore the saved relationship state at the checkpoint.
 
 ## Choose an action
 
@@ -87,7 +185,9 @@ You choose which signals from the decision affect motivation. For example, the g
 behavioral   = bias + Σ(weight × tendency)
 learned      = influence × choice_probability
 goal_utility = clamp(Σ(effective_priority × alignment), -1, 1)
-score        = behavioral + learned + goal_utility
+social_utility = clamp(trust × weight + affinity × weight
+                     + familiarity × weight + threat × weight, -1, 1)
+score        = behavioral + learned + goal_utility + social_utility
 ```
 
 An alignment from −1 to 1 says how much an action harms or helps a goal. Missing, suspended, zero-weight and unlinked goals contribute nothing. Each action sums its links in name order, then caps the net effect at one point in either direction. Opposing contributions cancel before the cap. This keeps unrelated objectives from diluting a score, though two actions can reach the same cap. A goal with no available supporting action simply waits unless an available action works against it.
@@ -96,7 +196,10 @@ An alignment from −1 to 1 says how much an action harms or helps a goal. Missi
 - `ActionEvaluation.best` gives the name of the highest-scoring eligible action, even when all scores are negative. Only exactly equal scores tie. The first tied action in input order wins. If no action is available, including when the list is empty, Python returns `None` and C++ returns an empty optional.
 - `scores` follows input order. Each `ActionScore` exposes the baseline `bias`, six signed contributions, their subtotal with bias (`behavioral`, or `behavioral()` in C++), `learned`, optional `probability`, `goal_utility` and final `score`. With `explain=True`, each entry's `goals` lists the name, effective priority, alignment and contribution before the cap. Otherwise the list stays empty.
 - `excluded` lists unavailable names. Reading `ranked` (`ranked()` in C++) sorts a copy from highest to lowest. Use `best` alone to skip sorting.
+- `social_utility` is the signed subtotal after the cap. With explanations enabled and a target supplied, `social.relationship` identifies the person and their evidence. The four fields on `social` give the signed products before the cap. Otherwise `social` is empty.
 - Give every action a unique, nonblank name without null characters, even if it's unavailable. Supply actions in an ordered collection and use a Boolean flag for availability. Numeric inputs must be finite (plain `int` or `float` in Python). Python raises `ValueError` or `TypeError` for invalid inputs. C++ throws `std::invalid_argument`.
+
+**Upgrading from 0.5.0.** Python's `ActionScore` is a slotted dataclass. Named fields, indexing and 13-value unpacking still work. Read the new fields by name. Code relying on tuple identity, hashing or `_asdict()` needs to switch to named fields or `dataclasses.asdict`. Recompile C++ clients against the matching SDK. New aggregate fields follow the old ones. Use member access for aggregates whose structured bindings depended on the old field count.
 
 ### Learn from the executed action
 
@@ -120,13 +223,13 @@ Utility scores express your game's priorities. The research below measures psych
 - Set `recall=False` on a response to ignore memory, or `recall_outcomes=False` on the character to use familiarity alone.
 - Enable **`learning=True`** to update Bayesian risk estimates. Use a binary `adverse_outcome` (`outcome` in C++) in place of `consequence`, or call `guard.learn("delivery", adverse=True)` for separate evidence. Record each result once.
 
-`memory_limit` bounds the event history and recall traces. The same limit applies to remembered social event IDs. Without a limit, these records can grow indefinitely. Characters retain at most 32 contexts and 64 social relationships. Bayesian expectations and Python preference histories keep each distinct key you supply.
+`memory_limit` bounds the event history and recall traces. The same limit applies to remembered social signal IDs. Without a limit, these records can grow indefinitely. Characters retain at most 32 contexts and 64 recent signal sources. Their cue strength and balance halve every 120 seconds. These limits are independent of persistent relationships. Bayesian expectations and Python preference histories keep each distinct key you supply.
 
 Python's `replay()` returns responses from a fresh character and leaves the caller unchanged. To continue a session, rebuild the character from the original events. Repeat calls to `advance()` and any learning calls at their original points in the sequence.
 
 Pass the JSON from `save_goals()` to `restore_goals()` at the point where you saved the game. It validates the entire snapshot before replacing the character's goals. To reproduce earlier recommendations, repeat each goal change when it originally occurred. The experience history alone doesn't capture those changes.
 
-In C++, `Character::save()` includes clocks and goals in SC03. SC01 and SC02 load with no goals. Save external learners separately in either language. The two runtimes use different snapshot formats.
+In C++, `Character::save()` writes SC04 after an interaction or with a custom relationship limit. Otherwise it keeps SC03. SC01 through SC03 retain their original social cues and start with neutral interpersonal estimates. SC01 and SC02 load with no goals. Save external learners separately in either language. The two runtimes use different snapshot formats.
 
 ## Predict choices (experimental)
 
@@ -166,6 +269,7 @@ Run the [Python benchmark](scripts/benchmark.py) on your target machine.
 python scripts/benchmark.py --npcs 1000 --ticks 100
 python scripts/benchmark.py --actions --npcs 1000 --ticks 31
 python scripts/benchmark.py --goals --npcs 1000 --ticks 31
+python scripts/benchmark.py --relationships 4 --npcs 1000 --ticks 31
 ```
 
 It reports median and 95th-percentile batch times for sustained pressure and for decisions with recall on or off. Each batch updates every NPC once after 32 warmup ticks. A separate pass estimates retained Python memory per NPC with a 32-event history. Use the batch times to budget how many characters can make decisions in one frame.
@@ -177,6 +281,8 @@ In Python, increase the population tenfold per run from 100 to 10,000 NPCs. The 
 Use `--goals` in either runtime to compare 0, 1, 4, 8 and 16 goals, with one or three links per linked action. The benchmark times evaluation with and without a learner. It also measures the cost of changing a goal or suspending and resuming it.
 
 Both runs report retained bytes and snapshot costs. Python saves only the objectives in this benchmark, while C++ saves the whole character.
+
+Use `--relationships 0` for signals and plain actions in Python. Use 1, 4, 16 or 64 for lookups, changes, four-action decisions and saves. Native `semblance_benchmark --relationships` samples all five sizes at 100 NPCs and repeats 0 and 4 at 1,000 and 10,000. The combined evaluation uses one fixed learner forecast history. Python times relationship JSON and C++ times full character snapshots.
 
 Run `python tests/compare.py PATH_TO_semblance_check --stress` for the longer deterministic parity check outside CI.
 

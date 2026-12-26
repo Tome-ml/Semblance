@@ -22,11 +22,97 @@ void require(bool ok) {
     if (!ok)
         throw std::invalid_argument("Invalid Semblance observation or parameter");
 }
-bool goal_name(std::string_view name) {
+bool social_weights(const Action &a) {
+    return a.trust || a.affinity || a.familiarity || a.threat;
+}
+} // namespace
+
+bool Character::identifier(std::string_view name) {
     return name.size() <= 64 && name.find_first_not_of(' ') != name.npos &&
            std::ranges::all_of(name, [](unsigned char c) { return c >= 32 && c <= 126; });
 }
-} // namespace
+
+double Relationship::familiarity() const {
+    const double mass = direct.exposure + witnessed.exposure;
+    return mass / (2 + mass);
+}
+
+double Relationship::trust() const {
+    const double mass = direct.reliability_weight + witnessed.reliability_weight;
+    return (2 * (direct.reliability + witnessed.reliability) - mass) / (2 + mass);
+}
+
+double Relationship::affinity() const {
+    return (direct.benefit + witnessed.benefit) /
+           (2 + (direct.benefit_weight + witnessed.benefit_weight));
+}
+
+double Relationship::threat() const {
+    const double mass = direct.harm_weight + witnessed.harm_weight;
+    return (2 * (direct.harm + witnessed.harm) - mass) / (2 + mass);
+}
+
+const Relationship *Character::find_person(std::string_view key) const {
+    auto it = std::ranges::find(people, key, &Relationship::other_id);
+    return it == people.end() ? nullptr : &*it;
+}
+
+Relationship Character::relationship(std::string_view key) const {
+    require(identifier(key) && key != identity);
+    if (auto r = find_person(key))
+        return *r;
+    Relationship unknown;
+    unknown.other_id = key;
+    return unknown;
+}
+
+void Character::forget_relationship(std::string_view key) {
+    auto it = std::ranges::find(people, key, &Relationship::other_id);
+    require(it != people.end());
+    people.erase(it);
+}
+
+bool Character::interact(const Interaction &e) {
+    require(identifier(identity) && identifier(e.event_id) && identifier(e.other_id) &&
+            e.other_id != identity &&
+            (!e.recipient_id || (identifier(*e.recipient_id) && *e.recipient_id != e.other_id &&
+                                 *e.recipient_id != identity)) &&
+            std::isfinite(e.time) && e.time >= 0 && valid(e.weight) && e.weight > 0 &&
+            std::abs(e.benefit.value_or(0)) <= 1 && valid(e.reliability.value_or(0)) &&
+            valid(e.harm.value_or(0)));
+    if (std::ranges::find(interactions, e.event_id) != interactions.end())
+        return false;
+    require(!last_interaction || e.time >= *last_interaction);
+    auto it = std::ranges::find(people, e.other_id, &Relationship::other_id);
+    if (it == people.end()) {
+        if (people.size() == capacity)
+            people.erase(people.begin());
+        people.emplace_back().other_id = e.other_id;
+    } else {
+        require(it->direct.count + it->witnessed.count < (1ULL << 53) - 1);
+        std::rotate(it, it + 1, people.end());
+    }
+    auto &r = people.back();
+    r.last_time = last_interaction = e.time;
+    if (e.recipient_id)
+        r.last_witnessed_recipient = e.recipient_id;
+    auto &channel = e.recipient_id ? r.witnessed : r.direct;
+    ++channel.count;
+    channel.exposure += e.weight;
+    auto add = [&](std::optional<double> value, double &sum, double &weight) {
+        if (value) {
+            sum += e.weight * *value;
+            weight += e.weight;
+        }
+    };
+    add(e.reliability, channel.reliability, channel.reliability_weight);
+    add(e.benefit, channel.benefit, channel.benefit_weight);
+    add(e.harm, channel.harm, channel.harm_weight);
+    if (interactions.size() == social_limit)
+        interactions.erase(interactions.begin());
+    interactions.push_back(e.event_id);
+    return true;
+}
 
 void Character::validate(const Experience &e) {
     require(!e.label.empty() && std::isfinite(e.valence) && std::isfinite(e.arousal) &&
@@ -36,7 +122,7 @@ void Character::validate(const Experience &e) {
 }
 
 void Character::set_goal(Goal goal) {
-    require(objectives.size() < goal_limit && goal_name(goal.name) && valid(goal.priority) &&
+    require(objectives.size() < goal_limit && identifier(goal.name) && valid(goal.priority) &&
             valid(goal.motivation) && valid(goal.progress) && goal.progress < 1);
     auto it = std::ranges::lower_bound(objectives, goal.name, {}, &Goal::name);
     require(it == objectives.end() || it->name != goal.name);
@@ -76,7 +162,7 @@ void Character::score_goals(const Action &action, ActionScore *score, bool expla
     auto end = links.begin();
     bool ordered = true;
     for (const auto &link : action.goals) {
-        require(goal_name(link.first) && std::abs(link.second) <= 1);
+        require(identifier(link.first) && std::abs(link.second) <= 1);
         if (end != links.begin() && end[-1]->first > link.first)
             ordered = false;
         *end++ = &link;
@@ -115,7 +201,9 @@ std::vector<ActionScore> ActionEvaluation::ranked() const {
 ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vector<Action> &actions,
                                              const OutcomeLearner *learner,
                                              const std::string &context, double influence,
-                                             bool explain) const {
+                                             bool explain,
+                                             std::optional<std::string_view> other_id) const {
+    require(!other_id || (identifier(*other_id) && *other_id != identity));
     require(valid(influence) && (!influence || (learning && learner)));
     for (double x : {d.self_preservation, d.cooperation, d.hesitation, d.avoidance, d.withdrawal,
                      d.initiative})
@@ -124,15 +212,26 @@ ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vecto
     ActionEvaluation result;
     std::unordered_set<std::string_view> seen;
     std::vector<std::string> available;
-    seen.reserve(actions.size());
+    const bool small = actions.size() <= 16;
+    if (!small)
+        seen.reserve(actions.size());
     if (learner)
         available.reserve(actions.size());
-    for (const auto &a : actions) {
+    for (auto it = actions.begin(); it != actions.end(); ++it) {
+        const auto &a = *it;
+        const bool unique =
+            small ? std::ranges::find(actions.begin(), it, a.name, &Action::name) == it
+                  : seen.insert(a.name).second;
         require(a.name.find_first_not_of(" \t\n\r\v\f") != std::string::npos &&
-                a.name.find('\0') == std::string::npos && seen.insert(a.name).second);
-        for (double weight : {a.bias, a.self_preservation, a.cooperation, a.hesitation, a.avoidance,
-                              a.withdrawal, a.initiative})
+                a.name.find('\0') == std::string::npos && unique);
+        for (double weight :
+             {a.bias, a.self_preservation, a.cooperation, a.hesitation, a.avoidance, a.withdrawal,
+              a.initiative, a.trust, a.affinity, a.familiarity, a.threat})
             require(std::abs(weight) <= 1);
+        if (a.other_id)
+            require(identifier(*a.other_id) && *a.other_id != identity);
+        else
+            require(other_id || !social_weights(a));
         if (!a.available) {
             if (!a.goals.empty())
                 score_goals(a, nullptr, false);
@@ -163,6 +262,21 @@ ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vecto
         if (!a.goals.empty()) {
             score_goals(a, &s, explain);
             s.score += s.goal_utility;
+        }
+        if ((a.other_id || other_id) && (explain || social_weights(a))) {
+            const std::string_view key = a.other_id ? std::string_view(*a.other_id) : *other_id;
+            const auto *r = find_person(key);
+            if (!r && !explain)
+                continue;
+            const double trust = r ? a.trust * r->trust() : 0;
+            const double affinity = r ? a.affinity * r->affinity() : 0;
+            const double familiarity = r ? a.familiarity * r->familiarity() : 0;
+            const double threat = r ? a.threat * r->threat() : 0;
+            s.social_utility = std::clamp(trust + affinity + familiarity + threat, -1., 1.);
+            s.score += s.social_utility;
+            if (explain)
+                s.social = std::make_shared<SocialContribution>(r ? *r : relationship(key), trust,
+                                                                affinity, familiarity, threat);
         }
     }
     if (!result.scores.empty())
@@ -241,9 +355,10 @@ Preference Preferences::observe(size_t choice) {
 }
 
 Character::Character(std::string id, Personality p, bool learn, size_t n,
-                     std::optional<Profile> body, bool outcomes)
-    : identity(std::move(id)), personality(p), learning(learn), recall_outcomes(outcomes),
-      limit(n) {
+                     std::optional<Profile> body, bool outcomes, size_t relationship_limit)
+    : identity(std::move(id)), personality(p), learning(learn), recall_outcomes(outcomes), limit(n),
+      capacity(relationship_limit) {
+    require(capacity && capacity <= social_limit);
     require(std::isfinite(p.valence_sensitivity) && p.valence_sensitivity >= 0 &&
             std::isfinite(p.arousal_sensitivity) && p.arousal_sensitivity >= 0 &&
             std::isfinite(p.half_life) && p.half_life > 0 && valid(p.agency) &&
@@ -581,6 +696,8 @@ std::optional<Decision> Character::receive(const SocialSignal &s, bool use_memor
         std::ranges::find(received, s.event) != received.end())
         return {};
     auto before = emotion_at(s.time);
+    if (s.use_trust)
+        require(identifier(s.source) && s.time >= last_interaction.value_or(0));
     struct Cue {
         const char *name;
         double direction, valence, arousal, danger, uncertainty, stimulus;
@@ -597,9 +714,8 @@ std::optional<Decision> Character::receive(const SocialSignal &s, bool use_memor
     double load = social_load * decay(s.time - social_time.value_or(s.time), 20);
     double susceptibility = personality.social_susceptibility;
     double trust = 0, conflict = 0, strength = 0, balance = 0;
-    auto it =
-        use_memory ? std::ranges::find(relationships, s.source, &Trace::key) : relationships.end();
-    if (it != relationships.end()) {
+    auto it = use_memory ? std::ranges::find(signals, s.source, &Trace::key) : signals.end();
+    if (it != signals.end()) {
         const double retained = decay(s.time - it->time, 120);
         strength = it->amount * retained;
         balance = it->impact * retained;
@@ -612,15 +728,18 @@ std::optional<Decision> Character::receive(const SocialSignal &s, bool use_memor
     }
     if (learning && external && c.direction)
         susceptibility = unit(susceptibility * (1 - .25 * c.direction * external->influence()));
+    if (s.use_trust)
+        if (auto r = find_person(s.source))
+            susceptibility = unit(susceptibility * (1 + r->trust()));
     double weight = s.intensity * susceptibility * (1 - load);
     if (weight < .01)
         return {};
     if (use_memory) {
-        if (it != relationships.end())
-            relationships.erase(it);
-        if (relationships.size() == std::min<size_t>(64, limit ? limit : 64))
-            relationships.pop_front();
-        relationships.push_back(
+        if (it != signals.end())
+            signals.erase(it);
+        if (signals.size() == std::min<size_t>(64, limit ? limit : 64))
+            signals.pop_front();
+        signals.push_back(
             {s.source, s.time, strength + s.intensity, balance + c.direction * s.intensity});
     }
     social_load = load + weight;

@@ -1,24 +1,14 @@
 from collections.abc import Mapping
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, field
 from math import isfinite
 from typing import NamedTuple
 
 from .appraisal import Appraisal
 from .emotion import Emotion, _unit
 from .physiology import valid
+from .social import Relationship, _identifier
 
 _GOAL_LIMIT = 64
-
-
-def _check_goal_name(name):
-    if (
-        type(name) is not str
-        or not 1 <= len(name) <= 64
-        or not name.isascii()
-        or not name.isprintable()
-        or not name.strip()
-    ):
-        raise ValueError("Expected a nonblank goal name of up to 64 printable ASCII characters")
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +20,7 @@ class Goal:
     active: bool = True
 
     def __post_init__(self):
-        _check_goal_name(self.name)
+        _identifier(self.name)
         if type(self.active) is not bool or not all(
             valid(x, 0, 1) for x in (self.priority, self.motivation, self.progress)
         ):
@@ -61,6 +51,15 @@ class Decision:
 
 
 @dataclass(frozen=True, slots=True)
+class SocialContribution:
+    relationship: Relationship
+    trust: float
+    affinity: float
+    familiarity: float
+    threat: float
+
+
+@dataclass(frozen=True, slots=True)
 class Action:
     """Game-defined weights for one candidate. Negative weights discourage it."""
 
@@ -75,12 +74,21 @@ class Action:
     initiative: float = 0.0
     available: bool = True
     goals: Mapping[str, float] | tuple[tuple[str, float], ...] = ()
+    other_id: str | None = None
+    trust: float = 0.0
+    affinity: float = 0.0
+    familiarity: float = 0.0
+    threat: float = 0.0
+    _social: bool = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         if type(self.name) is not str or not self.name.strip(" \t\n\r\v\f") or "\0" in self.name:
             raise ValueError("Expected a nonblank action name without null characters")
         if type(self.available) is not bool:
             raise ValueError("Action availability must be a boolean")
+        if self.other_id is not None:
+            _identifier(self.other_id)
+        social = self.trust, self.affinity, self.familiarity, self.threat
         for weight in (
             self.bias,
             self.self_preservation,
@@ -89,9 +97,11 @@ class Action:
             self.avoidance,
             self.withdrawal,
             self.initiative,
+            *social,
         ):
             if not valid(weight, -1, 1):
                 raise ValueError("Action bias and weights must be in [-1, 1]")
+        object.__setattr__(self, "_social", any(social))
         if type(self.goals) is tuple and not self.goals:
             return
         if not isinstance(self.goals, (Mapping, tuple)) or len(self.goals) > _GOAL_LIMIT:
@@ -102,13 +112,13 @@ class Action:
             if not isinstance(pair, tuple) or len(pair) != 2:
                 raise ValueError("Expected a goal name and alignment")
             name, alignment = pair
-            _check_goal_name(name)
+            _identifier(name)
             if name in weights or not valid(alignment, -1, 1):
                 raise ValueError("Expected distinct goals with alignments in [-1, 1]")
             weights[name] = alignment
         object.__setattr__(self, "goals", tuple(sorted(weights.items())))
 
-    def _score(self, decision, probability, influence, goals, explain):
+    def _score(self, decision, probability, influence, goals, explain, other_id, people):
         preservation = self.self_preservation * decision.self_preservation
         cooperation = self.cooperation * decision.cooperation
         hesitation = self.hesitation * decision.hesitation
@@ -144,6 +154,21 @@ class Action:
                 details = tuple(contributions)
             utility = max(-1.0, min(1.0, utility))
             score += utility
+        social = None
+        social_utility = 0.0
+        if self._social or (explain and (self.other_id or other_id)):
+            target = self.other_id or other_id
+            r = people.get(target)
+            if r is not None or explain:
+                r = r or Relationship(target)
+                trust = self.trust * r.trust
+                affinity = self.affinity * r.affinity
+                familiarity = self.familiarity * r.familiarity
+                threat = self.threat * r.threat
+                social_utility = max(-1.0, min(1.0, trust + affinity + familiarity + threat))
+                score += social_utility
+                if explain:
+                    social = SocialContribution(r, trust, affinity, familiarity, threat)
         return ActionScore(
             self.name,
             score,
@@ -158,10 +183,13 @@ class Action:
             probability,
             utility,
             details,
+            social_utility,
+            social,
         )
 
 
-class ActionScore(NamedTuple):
+@dataclass(slots=True)
+class ActionScore:
     """Each tendency field holds its signed contribution to the score."""
 
     name: str
@@ -177,6 +205,18 @@ class ActionScore(NamedTuple):
     probability: float | None
     goal_utility: float = 0.0
     goals: tuple[GoalContribution, ...] = ()
+    social_utility: float = 0.0
+    social: SocialContribution | None = None
+
+    # Keep the 0.5.0 positional view fixed as named fields grow
+    def __iter__(self):
+        return (getattr(self, name) for name in self.__match_args__[:13])
+
+    def __len__(self):
+        return 13
+
+    def __getitem__(self, key):
+        return tuple(self)[key]
 
     @property
     def behavioral(self) -> float:

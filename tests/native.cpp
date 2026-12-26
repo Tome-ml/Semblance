@@ -218,7 +218,161 @@ static void compare_goals(int count) {
     }
 }
 
+static void check_relationships() {
+    Character g("g", {}, true, 2, Profile{}, true, 2);
+    auto d = g.respond({0, "visit", -.2, .1, true});
+    check(!g.relationship("a").last_time && !g.relationship("a").trust());
+    check(g.interact({1, "first", "a", 1, 0}));
+    check(g.interact({2, "second", "b", -1, 1, 1, "peer", .5}));
+    g.set_goal({.name = "aid", .motivation = g.relationship("a").affinity()});
+    auto saved = g.save();
+    check(saved.starts_with("SC04"));
+    g = Character::restore(saved);
+    auto r = g.relationship("b");
+    check(!r.direct.count && r.witnessed.count == 1 && r.last_witnessed_recipient == "peer" &&
+          r.trust() == .2 && r.threat() == .2 && r.affinity() == -.2 && r.familiarity() == .2);
+    check(!g.interact({2, "second", "b", 1}));
+    for (auto id : {"", "g", " ", "a\n"})
+        rejects([&] { g.interact({3, "retry", id}); });
+    for (double value : {-1., 2., std::numeric_limits<double>::quiet_NaN()}) {
+        rejects([&] { g.interact({3, "retry", "b", {}, value}); });
+        rejects([&] { g.interact({3, "retry", "b", {}, {}, {}, {}, value}); });
+    }
+    rejects([&] { g.interact({1, "retry", "b"}); });
+    rejects([&] { g.interact({3, "retry", "b", {}, {}, {}, "g"}); });
+    rejects([&] { g.interact({3, "retry", "b", {}, {}, {}, "b"}); });
+    rejects([&] { g.forget_relationship("c"); });
+    rejects([&] { g.evaluate_actions(d, {{.name = "help", .trust = 1}}); });
+    rejects([&] { g.evaluate_actions(d, {{.name = "help", .other_id = "g"}}); });
+    rejects([&] {
+        g.evaluate_actions(d, {{.name = "help", .available = false, .other_id = "a", .threat = 2}});
+    });
+    rejects([&] { g.receive({1, "cue", "a", "g", Expression::alarm, 1, true}); });
+    OutcomeLearner model({"ask", "help", "locked"});
+    auto token = model.record("ask");
+    const auto pending = model.save();
+    for (int i = 0; i < 3; ++i) {
+        auto result = g.evaluate_actions(
+            d,
+            {{.name = "ask", .trust = 1},
+             {.name = "help", .goals = {{"aid", 1}}, .other_id = "b", .trust = 1, .affinity = -1},
+             {.name = "locked", .bias = 1, .available = false, .familiarity = 1}},
+            &model, "", .1, true, "a");
+        check(result.best == "help" && result.scores.at(0).social_utility == -1. / 3);
+        const auto &s = result.scores.at(1);
+        check(s.social && s.social->relationship.other_id == "b" && s.social->affinity == .2 &&
+              s.score == s.behavioral() + s.learned + s.goal_utility + s.social_utility);
+    }
+    check(g.save() == saved && model.save() == pending);
+    model.resolve(token, 0);
+    for (auto [offset, value] :
+         std::vector<std::pair<size_t, uint64_t>>{{16, std::bit_cast<uint64_t>(.25)},
+                                                  {72, 0},
+                                                  {72, 1ULL << 53},
+                                                  {64, std::bit_cast<uint64_t>(-1.)}}) {
+        auto bad = saved;
+        set_number(bad, bad.size() - offset, value);
+        rejects([&] { Character::restore(bad); });
+    }
+    check(g.interact({3, "retry", "c"}));
+    check(!g.relationship("a").last_time);
+    g.forget_relationship("c");
+    check(!g.interact({3, "retry", "c"}) && !g.relationship("c").last_time);
+    for (int i = 0; i < 64; ++i)
+        check(g.interact({4, std::to_string(i), "b", {}, 1}));
+    auto full = g.save();
+    set_number(full, full.size() - 72, (1ULL << 53) - 65);
+    g = Character::restore(full);
+    rejects([&] { g.interact({5, "retry", "b"}); });
+    check(g.save() == full && g.interact({5, "retry", "a"}));
+}
+
+static void compare_relationships(int count) {
+    Random rng("harbor/people");
+    Character actor("guard", {}, true, 4, {}, true, 4);
+    auto d = actor.respond({.time = 0, .label = "cue", .danger = .4});
+    actor.set_goal({"aid"});
+    OutcomeLearner model({"x", "y", "z"}, 32, true);
+    const std::string names = "abcdefg";
+    auto person = [&] { return names.substr(size_t(rng.uniform() * 7), 1); };
+    Interaction event;
+    for (int i = 0; i < count; ++i) {
+        auto who = person();
+        if (i % 2 == 0) {
+            event = {double(i), std::to_string(i), who, rng.uniform(-1, 1)};
+            if (i % 6)
+                event.reliability = rng.uniform();
+            if (i % 10)
+                event.harm = rng.uniform();
+            if (i % 4)
+                event.recipient_id = "peer";
+            event.weight = rng.uniform(.01, 1);
+            check(actor.interact(event) && !actor.interact(event));
+            if (i % 74 == 0)
+                actor.forget_relationship(who);
+        }
+        const auto r = actor.relationship(who);
+        if (i % 4 == 0) {
+            actor.update_goal("aid",
+                              {.motivation = std::max(0., r.affinity()), .active = i % 15 != 0});
+            model.record(std::string("xyz").substr(i % 3, 1), r.trust());
+        }
+        if (i % 50 == 0) {
+            auto state = actor.save();
+            actor = Character::restore(state);
+            check(actor.save() == state && !actor.interact(event));
+            model = OutcomeLearner::restore(model.save());
+        }
+        if (i % 100 == 0)
+            d = actor
+                    .receive(
+                        {double(i), std::to_string(i), who, "guard", Expression::alarm, 1, true})
+                    .value_or(d);
+        std::vector<Action> actions;
+        for (auto name : {"x", "y", "z"}) {
+            Action a{.name = name, .avoidance = .25, .other_id = person()};
+            a.bias = rng.uniform(-1, 1);
+            a.trust = rng.uniform(-1, 1);
+            a.affinity = rng.uniform(-1, 1);
+            a.familiarity = rng.uniform(-1, 1);
+            a.threat = rng.uniform(-1, 1);
+            a.goals.emplace_back("aid", rng.uniform(-1, 1));
+            a.available = rng.uniform() > .2;
+            actions.push_back(std::move(a));
+        }
+        if (i % 101 == 1)
+            actions = {{.name = "x", .bias = -r.trust(), .trust = 1},
+                       {.name = "y", .bias = std::nextafter(-r.trust(), 1.), .trust = 1}};
+        auto result =
+            actor.evaluate_actions(d, actions, &model, "", i % 101 == 1 ? 0 : .25, true, who);
+        std::string known, order, excluded, targets;
+        for (char k : names)
+            if (actor.relationship(std::string(1, k)).last_time)
+                known += k;
+        for (const auto &s : result.ranked())
+            order += s.name;
+        for (const auto &id : result.excluded)
+            excluded += id;
+        for (const auto &s : result.scores)
+            targets += s.social->relationship.other_id;
+        auto show = [](const auto &s) { return s.empty() ? "-" : s; };
+        auto &g = actor.goals().front();
+        std::cout << show(known) << " " << who << " " << r.direct.count << " " << r.witnessed.count
+                  << " " << r.last_witnessed_recipient.value_or("-") << " " << r.trust() << " "
+                  << r.affinity() << " " << r.familiarity() << " " << r.threat() << " " << g.active
+                  << " " << g.effective_priority() << " " << model.predict().observations << " "
+                  << result.best.value_or("-") << " " << show(order) << " " << show(excluded) << " "
+                  << show(targets);
+        for (auto &s : result.scores)
+            std::cout << " " << s.social_utility;
+        for (auto &s : result.scores)
+            std::cout << " " << s.score;
+        std::cout << "\n";
+    }
+}
+
 int main(int argc, char **argv) {
+    check_relationships();
     check_goals();
     std::cout << std::setprecision(17);
     if (argc > 1)
@@ -505,6 +659,14 @@ int main(int argc, char **argv) {
     choices.record("a", 1, "port");
     const auto actor_state = guard.save(), learner_state = choices.save();
     rejects([&] { guard.evaluate_actions(d, {z, z}); });
+    for (int size : {16, 17}) {
+        std::vector<Action> many;
+        for (int i = 0; i < size; ++i)
+            many.push_back({std::to_string(i)});
+        check(guard.evaluate_actions(d, many).best == "0");
+        many.back().name = "0";
+        rejects([&] { guard.evaluate_actions(d, many); });
+    }
     rejects([&] { guard.evaluate_actions(d, {{" "}}); });
     rejects([&] { guard.evaluate_actions(d, {{"unknown"}}, &choices); });
     rejects([&] { choices.predict("port", {"a", "a"}); });
@@ -564,5 +726,7 @@ int main(int argc, char **argv) {
         if (argc > 2)
             compare_goals(std::stoi(argv[2]));
         compare_actions();
+        if (argc > 3)
+            compare_relationships(std::stoi(argv[3]));
     }
 }

@@ -9,7 +9,6 @@ from .decisions import (
     ActionEvaluation,
     Decision,
     Goal,
-    _check_goal_name,
     tendencies,
 )
 from .emotion import Emotion, EmotionalState
@@ -18,7 +17,7 @@ from .learning.outcomes import OutcomeLearner
 from .memory import Experience, Memory, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile, valid
-from .social import SocialMemory
+from .social import Interaction, Relationship, SocialMemory, _identifier
 
 _NEUTRAL = Expectation()
 
@@ -33,6 +32,7 @@ class Character:
         memory_limit: int | None = None,
         physiology: Profile | None = None,
         recall_outcomes: bool = True,
+        relationship_limit: int = 64,
     ):
         self.physiology = Physiology(physiology) if physiology is not None else None
         self.character_id = character_id
@@ -41,9 +41,28 @@ class Character:
         self.recall_outcomes = recall_outcomes
         self._expectations: dict[tuple[str, bool], Expectation] = {}
         self._history = Memory(memory_limit)
-        self._social = SocialMemory(memory_limit)
+        self._social = SocialMemory(memory_limit, relationship_limit)
         self._state = EmotionalState(personality)
         self._goals: dict[str, Goal] = {}
+
+    def interact(self, event: Interaction) -> bool:
+        """Record confirmed evidence once. Return False for a retained event ID."""
+        return self._social.interact(event, self.character_id)
+
+    def relationship(self, other_id: str) -> Relationship:
+        _identifier(other_id, self.character_id)
+        return self._social.people.get(other_id) or Relationship(other_id)
+
+    def forget_relationship(self, other_id: str) -> None:
+        _identifier(other_id, self.character_id)
+        if self._social.people.pop(other_id, None) is None:
+            raise ValueError("Unknown relationship")
+
+    def save_relationships(self) -> str:
+        return self._social.save(self.character_id)
+
+    def restore_relationships(self, data: str) -> None:
+        self._social.restore(data, self.character_id)
 
     @property
     def goals(self) -> tuple[Goal, ...]:
@@ -59,7 +78,7 @@ class Character:
 
     def update_goal(self, name: str, **changes) -> None:
         """Set absolute values. Progress of 1 completes and removes the goal."""
-        _check_goal_name(name)
+        _identifier(name)
         if name not in self._goals or not changes:
             raise ValueError("Expected changes to an existing goal")
         goal = replace(self._goals[name], **changes)
@@ -69,7 +88,7 @@ class Character:
             self._goals[name] = goal
 
     def remove_goal(self, name: str) -> None:
-        _check_goal_name(name)
+        _identifier(name)
         if name not in self._goals:
             raise ValueError("Unknown goal")
         del self._goals[name]
@@ -208,12 +227,15 @@ class Character:
         context: str = "",
         influence: float = 0.0,
         explain: bool = False,
+        other_id: str | None = None,
     ) -> ActionEvaluation:
         """Score an ordered set of alternatives without observing or committing a choice."""
         if not isinstance(decision, Decision):
             raise ValueError("Expected a decision")
         if type(explain) is not bool:
             raise ValueError("Expected a boolean explanation flag")
+        if other_id is not None:
+            _identifier(other_id, self.character_id)
         for value in (
             decision.self_preservation,
             decision.cooperation,
@@ -240,6 +262,10 @@ class Character:
                 raise TypeError("Expected an Action")
             if action.name in seen:
                 raise ValueError("Duplicate action name")
+            if (action.other_id is not None and action.other_id == self.character_id) or (
+                action._social and not (action.other_id or other_id)
+            ):
+                raise ValueError("Social weights require a target other than the character")
             seen.add(action.name)
             if action.available:
                 eligible.append(action)
@@ -251,9 +277,12 @@ class Character:
         scores = []
         best = None
         goals = self._goals
+        people = self._social.people
         for action in eligible:
             probability = probabilities[action.name] if probabilities else None
-            entry = action._score(decision, probability, influence, goals, explain)
+            entry = action._score(
+                decision, probability, influence, goals, explain, other_id, people
+            )
             scores.append(entry)
             if best is None or entry.score > best.score:
                 best = entry
@@ -315,7 +344,7 @@ class Character:
 
     def replay(
         self,
-        observations: Iterable[Experience | SocialSignal | Measurement],
+        observations: Iterable[Experience | SocialSignal | Measurement | Interaction],
         *,
         learning: bool | None = None,
         decisions: bool = False,
@@ -328,10 +357,13 @@ class Character:
             physiology=self.physiology.profile if self.physiology else None,
             learning=self.learning if learning is None else learning,
             recall_outcomes=self.recall_outcomes,
+            relationship_limit=self._social.capacity,
         )
         results = []
         for event in observations:
-            if isinstance(event, Measurement):
+            if isinstance(event, Interaction):
+                fresh.interact(event)
+            elif isinstance(event, Measurement):
                 fresh.measure(event)
             elif isinstance(event, Experience) and event.signal is None:
                 results.append(

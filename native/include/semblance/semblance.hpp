@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -62,12 +63,43 @@ struct GoalContribution {
     double effective_priority, alignment, contribution;
 };
 
+struct Interaction {
+    double time;
+    std::string event_id, other_id;
+    std::optional<double> benefit, reliability, harm;
+    std::optional<std::string> recipient_id;
+    double weight = 1;
+};
+
+struct Relationship {
+    struct Evidence {
+        uint64_t count = 0;
+        double exposure = 0, reliability = 0, reliability_weight = 0, benefit = 0,
+               benefit_weight = 0, harm = 0, harm_weight = 0;
+    };
+    std::string other_id;
+    std::optional<double> last_time;
+    Evidence direct, witnessed;
+    std::optional<std::string> last_witnessed_recipient;
+    double familiarity() const;
+    double trust() const;
+    double affinity() const;
+    double threat() const;
+};
+
+struct SocialContribution {
+    Relationship relationship;
+    double trust, affinity, familiarity, threat;
+};
+
 struct Action {
     std::string name;
     double bias = 0, self_preservation = 0, cooperation = 0, hesitation = 0, avoidance = 0,
            withdrawal = 0, initiative = 0;
     bool available = true;
     std::vector<std::pair<std::string, double>> goals;
+    std::optional<std::string> other_id;
+    double trust = 0, affinity = 0, familiarity = 0, threat = 0;
 };
 
 struct ActionScore {
@@ -77,6 +109,8 @@ struct ActionScore {
     std::optional<double> probability;
     double goal_utility = 0;
     std::vector<GoalContribution> goals;
+    double social_utility = 0;
+    std::shared_ptr<const SocialContribution> social;
     double behavioral() const {
         return bias + self_preservation + cooperation + hesitation + avoidance + withdrawal +
                initiative;
@@ -124,6 +158,7 @@ struct SocialSignal {
     std::string event, source, recipient;
     Expression expression;
     double intensity;
+    bool use_trust = false;
 };
 
 struct Profile {
@@ -222,7 +257,7 @@ class Character {
 public:
     Character(std::string id, Personality traits = {}, bool learning = false,
               size_t memory_limit = 0, std::optional<Profile> body = {},
-              bool recall_outcomes = true);
+              bool recall_outcomes = true, size_t relationship_limit = 64);
     const Personality &traits() const { return personality; }
     const std::string &id() const { return identity; }
     const std::optional<Physiology> &body() const { return physiology; }
@@ -232,6 +267,9 @@ public:
     void set_goal(Goal);
     void update_goal(std::string_view name, GoalUpdate);
     void remove_goal(std::string_view name);
+    bool interact(const Interaction &);
+    Relationship relationship(std::string_view other_id) const;
+    void forget_relationship(std::string_view other_id);
     Emotion emotion_at(double time, double recovery_rate = 1) const;
     void advance(double time, double recovery_rate = 1, double demand = 0,
                  std::optional<double> body_demand = {}, std::optional<double> exertion = {});
@@ -248,7 +286,8 @@ public:
     ActionEvaluation evaluate_actions(const Decision &, const std::vector<Action> &,
                                       const OutcomeLearner *learner = nullptr,
                                       const std::string &context = {}, double influence = 0,
-                                      bool explain = false) const;
+                                      bool explain = false,
+                                      std::optional<std::string_view> other_id = {}) const;
     Emotion observe(const Experience &);
     std::optional<Decision> receive(const SocialSignal &, bool recall = true,
                                     std::optional<Expectation> prior = {});
@@ -280,7 +319,14 @@ private:
         std::string location, other_id;
     };
     std::deque<EventTrace> traces;
-    std::deque<Trace> places, relationships;
+    std::deque<Trace> places, signals;
+    static constexpr size_t social_limit = 64;
+    size_t capacity;
+    std::optional<double> last_interaction;
+    std::vector<Relationship> people;
+    std::vector<std::string> interactions;
+    static bool identifier(std::string_view);
+    const Relationship *find_person(std::string_view) const;
     std::array<std::map<std::string, Expectation>, 2> beliefs;
     static constexpr size_t goal_limit = 64;
     std::vector<Goal> objectives;

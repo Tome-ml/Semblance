@@ -8,19 +8,19 @@
     "evaluation/events.py": "c0db7e65e946fd3ee061c8b599454abafdfc901dc878a56c4c22c27e98707dba",
     "evaluation/choices.py": "091bad9df4158d098ec30f4153b4413a66fbf23e60397baf70a47799a703ee77",
     "evaluation/controls.py": "68ac0bb2cd47e6f4b783319a930c4b7950b98a29e9af47cdf21c437ab042e1e0",
-    "src/semblance/__init__.py": "d8884f42a65103269628f059b8f04332d16636b6cc03c3db40eb13925ac48054",
+    "src/semblance/__init__.py": "8a62ff5eada7c9b7f43abbc9ac48dfaa2e0f808a42b925531646881ed4adaa45",
     "src/semblance/appraisal.py": "cc206179ca0fe065dbabde01c293f23dff3c7ed39fde4d4f6ee4ce7eecc3f59d",
-    "src/semblance/character.py": "02e16341bbc5f21c9b2adf6d8658735d21f36fb005ae68b83b005b933876df6e",
-    "src/semblance/decisions.py": "39026249114242202fdcde040f48555cab20aae06d41a263fd70536ee51d32ee",
+    "src/semblance/character.py": "ded5fbbff385fdb17cb237e4b6ab908924192c325c4f5ea43f5c5bbfb89df32c",
+    "src/semblance/decisions.py": "0aa5a11529421a9ea4f4413de6758669145ecf60df1d7e3f487ed30f4511f55c",
     "src/semblance/emotion.py": "d1167a2014358751766bf5365cffc50620aed60b9ccab1e6c350892c53acd4c1",
     "src/semblance/learning/__init__.py": "c6b2dda57a54be71796a3fb75374a555a17a3ba6d24e839a8ed5a8be78c5e63d",
     "src/semblance/learning/expectations.py": "1d24d239840575cc48e8f9417472895f06a2d4f9c84de86bde6cd8f799c384cc",
     "src/semblance/learning/outcomes.py": "ac695fa9cd7c4a4863f629c98a9d8d32c42422cd4f4978a0df15fdaa5c985afb",
     "src/semblance/learning/preferences.py": "f466ef7fabdeaf3f0be95bc93a354ae5f77f01a61aff501397ebef2249e8ddea",
-    "src/semblance/memory.py": "504e824a8ad57b8b97f2ac5b82f21d1fa3941961358fb0defd0c087dae6c427f",
+    "src/semblance/memory.py": "4147ca4b589256a822a9c4fa3d5af5d286ac4770d8bdcf4d05e4f865a2d88f7d",
     "src/semblance/personality.py": "3da114f4918a8cc2a35f5af5248813d25e5a37bd4b74f5bee8f3e8452fc3fa62",
     "src/semblance/physiology.py": "62ad84631bdc636581ed2b7bc74de9bebe5c22fd449c8ce9f9bbb0f976a68dd7",
-    "src/semblance/social.py": "676d58962d712057ee96e43a4e4afb3f1799ffe76afb4d12ebf37c78936dc8f8"
+    "src/semblance/social.py": "e886f3969d8162bc9f5fa8e3db0fa37987440c5c3b19a16dc832cf148a8688af"
   },
   "environment": {
     "python": "3.12.4",
@@ -2492,163 +2492,163 @@
       "resources": {
         "time": {
           "us_per_window": {
-            "min": 0.027493917274939172,
-            "median": 0.03948648994749648,
-            "max": 0.04433346139070304
+            "min": 0.023972339608144447,
+            "median": 0.025028812908182863,
+            "max": 0.037623255218337814
           },
           "peak_python_bytes": 752
         },
         "activity": {
           "us_per_window": {
-            "min": 0.06021897810218978,
-            "median": 0.10811243437059802,
-            "max": 0.10938660519912921
+            "min": 0.05608272506082725,
+            "median": 0.05850941221667307,
+            "max": 0.10056985529517223
           },
           "peak_python_bytes": 6712
         },
         "demand": {
           "us_per_window": {
-            "min": 2.6618260980919453,
-            "median": 4.088814188756563,
-            "max": 5.097195543603534
+            "min": 2.5558650275323345,
+            "median": 2.6121270329107444,
+            "max": 4.805916250480215
           },
-          "peak_python_bytes": 4632
+          "peak_python_bytes": 4760
         },
         "onset": {
           "us_per_window": {
-            "min": 4.682180817006018,
-            "median": 5.7169099756690995,
-            "max": 6.1632411320271485
+            "min": 3.0155781790242027,
+            "median": 3.3822384428223846,
+            "max": 5.676072480471251
           },
-          "peak_python_bytes": 5672
+          "peak_python_bytes": 5800
         },
         "onset_no_recall": {
           "us_per_window": {
-            "min": 5.369515943142528,
-            "median": 7.42011140991164,
-            "max": 9.141400947624536
+            "min": 4.131028300678704,
+            "median": 4.371680112690486,
+            "max": 7.530093481879883
           },
-          "peak_python_bytes": 6792
+          "peak_python_bytes": 6920
         },
         "onset_familiarity": {
           "us_per_window": {
-            "min": 7.039652964528109,
-            "median": 8.282379305929057,
-            "max": 11.42211550774747
+            "min": 3.9702138558074016,
+            "median": 4.137930592905621,
+            "max": 7.535343834037649
           },
-          "peak_python_bytes": 6864
+          "peak_python_bytes": 6992
         },
         "no_recall": {
           "us_per_window": {
-            "min": 11.542719938532462,
-            "median": 14.581822256370854,
-            "max": 20.99634396209502
+            "min": 8.6189268792419,
+            "median": 9.665815085158151,
+            "max": 15.215411704443591
           },
-          "peak_python_bytes": 8344
+          "peak_python_bytes": 8472
         },
         "familiarity": {
           "us_per_window": {
-            "min": 13.395505186323472,
-            "median": 14.495396337559226,
-            "max": 18.068702778844923
+            "min": 9.483301318990907,
+            "median": 13.973978742476628,
+            "max": 14.569496734537074
           },
-          "peak_python_bytes": 8416
+          "peak_python_bytes": 8544
         },
         "outcomes": {
           "us_per_window": {
-            "min": 11.13530541682674,
-            "median": 15.902996542451017,
-            "max": 16.68251376616724
+            "min": 8.372147522089895,
+            "median": 10.799436547573311,
+            "max": 14.91015494941734
           },
-          "peak_python_bytes": 8344
+          "peak_python_bytes": 8472
         },
         "uniform": {
           "us_per_window": {
-            "min": 14.87034831604559,
-            "median": 17.637354334741964,
-            "max": 19.37185299013958
+            "min": 9.784338583685491,
+            "median": 13.075496222307594,
+            "max": 15.67872967089256
           },
-          "peak_python_bytes": 8680
+          "peak_python_bytes": 8808
         },
         "shuffled": {
           "us_per_window": {
-            "min": 85.34496094250224,
-            "median": 92.39234216929185,
-            "max": 237.31347163529261
+            "min": 55.569426302983736,
+            "median": 57.450345754898194,
+            "max": 92.18684850813165
           },
-          "peak_python_bytes": 30208
+          "peak_python_bytes": 30336
         },
         "time_activity": {
           "us_per_window": {
-            "min": 0.28576002048917915,
-            "median": 0.4631642976053272,
-            "max": 0.7217441413753362
+            "min": 0.23614419259828404,
+            "median": 0.24882187219874505,
+            "max": 0.43671404789345625
           },
           "peak_python_bytes": 30640
         },
         "telemetry": {
           "us_per_window": {
-            "min": 2.336272249967986,
-            "median": 2.711237034191318,
-            "max": 6.170610833653477
+            "min": 1.558496606479703,
+            "median": 1.5866948392880011,
+            "max": 2.700659495453963
           },
           "peak_python_bytes": 420838
         },
         "combined_onset_no_recall": {
           "us_per_window": {
-            "min": 8.10790113971059,
-            "median": 8.497566909975669,
-            "max": 17.73709822000256
+            "min": 4.453316685875272,
+            "median": 4.652042515046741,
+            "max": 8.370040978358304
           },
-          "peak_python_bytes": 38016
+          "peak_python_bytes": 38144
         },
         "combined_onset_familiarity": {
           "us_per_window": {
-            "min": 5.766673069535152,
-            "median": 8.43104750928416,
-            "max": 18.070521193494685
+            "min": 4.4879177871686515,
+            "median": 7.580093481879882,
+            "max": 8.735299013958253
           },
-          "peak_python_bytes": 38088
+          "peak_python_bytes": 38216
         },
         "combined_no_recall": {
           "us_per_window": {
-            "min": 8.87433090024331,
-            "median": 15.606530925854782,
-            "max": 17.57191061595595
+            "min": 8.868241772313997,
+            "median": 15.23457548981944,
+            "max": 15.80005122294788
           },
-          "peak_python_bytes": 38776
+          "peak_python_bytes": 38904
         },
         "combined_familiarity": {
           "us_per_window": {
-            "min": 14.579037008579844,
-            "median": 15.41491868357024,
-            "max": 17.86602637981816
+            "min": 9.23147650147266,
+            "median": 14.732763478038162,
+            "max": 15.735126136509155
           },
-          "peak_python_bytes": 38848
+          "peak_python_bytes": 38976
         },
         "combined_outcomes": {
           "us_per_window": {
-            "min": 12.691042386989372,
-            "median": 14.550640286848507,
-            "max": 17.57904341144833
+            "min": 9.384120886156998,
+            "median": 10.430247150723524,
+            "max": 16.193571520040976
           },
-          "peak_python_bytes": 38776
+          "peak_python_bytes": 38904
         },
         "combined_uniform": {
           "us_per_window": {
-            "min": 16.17046356767832,
-            "median": 17.888942246126266,
-            "max": 19.93885900883596
+            "min": 15.398155973876298,
+            "median": 17.640664617748754,
+            "max": 18.777148162376744
           },
-          "peak_python_bytes": 39064
+          "peak_python_bytes": 39192
         },
         "combined_shuffled": {
           "us_per_window": {
-            "min": 86.27801254962223,
-            "median": 91.54923165578178,
-            "max": 103.02152004097836
+            "min": 65.35594186195415,
+            "median": 67.12439492892815,
+            "max": 98.00510948905111
           },
-          "peak_python_bytes": 59768
+          "peak_python_bytes": 59896
         }
       },
       "status": "RUN"
@@ -4049,5 +4049,5 @@
     "Readme_sep19.pdf": "6a1c2cae293c6481b177e585429a08e88a43fd139007c2e15863bd3516fb0495"
   },
   "fit_sha256": "66f744a58a9c52810a9c93ad05f8b34cc813905b76a8d618ac3c68f8b9b55635",
-  "results_sha256": "4935abbac0de935c1db0a0b8fe253d8ff9f20e150fcc3442e58ca382a84ee571"
+  "results_sha256": "73b8ab6fc0cad312f97f4def4a1d8a43d3a550cdfb39b6ed996e5b5edcb812e2"
 }

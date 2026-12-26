@@ -5,11 +5,20 @@ import gc
 import json
 import platform
 import tracemalloc
+from dataclasses import replace
 from math import ceil
 from statistics import median
 from time import perf_counter_ns
 
-from semblance import Action, Character, Experience, Goal, OutcomeLearner, PreferenceLearner
+from semblance import (
+    Action,
+    Character,
+    Experience,
+    Goal,
+    OutcomeLearner,
+    PreferenceLearner,
+    SocialSignal,
+)
 
 HISTORY = 32
 
@@ -248,6 +257,78 @@ def actions(npcs, ticks, goals=False):
                 goal_state([actor for actor, _, _ in batch], count, ticks)
 
 
+def relationships(npcs, ticks, count):
+    if count:
+        from semblance import Interaction
+
+    def population(size, links):
+        guards = [Character("guard", learning=True, memory_limit=HISTORY) for _ in range(size)]
+        for g in guards:
+            g.set_goal(Goal("watch"))
+            for j in range(links):
+                g.interact(Interaction(0, str(j), f"p{j}", reliability=1, benefit=0.5))
+        return guards
+
+    def memory(links):
+        gc.collect()
+        tracemalloc.start()
+        group = population(min(npcs, 100), links)
+        gc.collect()
+        used = tracemalloc.get_traced_memory()[0] / len(group)
+        tracemalloc.stop()
+        return used
+
+    population(HISTORY, 0)
+    used = memory(count)
+    extra = (used - memory(0)) / count if count else 0
+    print(f"{count} relationships, {used:.1f} bytes/NPC, {extra:.1f} bytes/relationship")
+    guards = population(npcs, count)
+    decision = Character("guard").respond(delivery(0))
+    samples = {}
+
+    def time_batch(name, run):
+        start = perf_counter_ns()
+        for guard in guards:
+            run(guard)
+        if tick >= HISTORY:
+            samples.setdefault(name, []).append((perf_counter_ns() - start) / 1e6)
+
+    plain = [Action(str(i), bias=i / 4, avoidance=0.5) for i in range(4)]
+    if not count:
+        for tick in range(HISTORY + ticks):
+            cue = SocialSignal(tick * 30, str(tick), "p0", "guard", "alarm", 0.6)
+            time_batch("signal", lambda a: a.receive(cue))
+            time_batch("plain", lambda a: a.evaluate_actions(decision, plain))
+        report(samples, npcs)
+        return
+    snapshot = guards[0].save_relationships()
+    print(len(snapshot), "serialized bytes")
+    target = f"p{count // 2}"
+    social = [replace(a, trust=0.5, threat=-0.25, other_id=target) for a in plain]
+    linked = [replace(a, goals={"watch": 0.25}) for a in social]
+    model = OutcomeLearner([a.name for a in plain])
+    for i in range(HISTORY):
+        model.record(str(i % 4), 0.5)
+    for tick in range(HISTORY + ticks):
+        time_batch("restore", lambda a: a.restore_relationships(snapshot))
+        time_batch("save", Character.save_relationships)
+        time_batch("lookup", lambda a: a.relationship(target))
+        time_batch("social", lambda a: a.evaluate_actions(decision, social))
+        time_batch("social + goal", lambda a: a.evaluate_actions(decision, linked))
+        time_batch(
+            "social + goal + learn",
+            lambda a: a.evaluate_actions(decision, linked, learner=model, influence=0.2),
+        )
+        direct = Interaction(tick, f"d{tick}", target, benefit=0.5, reliability=1)
+        witness = replace(direct, event_id=f"w{tick}", recipient_id="peer", weight=0.5)
+        fresh = replace(direct, event_id=f"f{tick}", other_id="new")
+        time_batch("direct", lambda a: a.interact(direct))
+        time_batch("witnessed", lambda a: a.interact(witness))
+        time_batch("evict + create" if count == 64 else "create", lambda a: a.interact(fresh))
+        time_batch("remove", lambda a: a.forget_relationship("new"))
+    report(samples, npcs)
+
+
 def report(samples, npcs):
     print("Operation               Median ms     p95 ms   Median us/NPC")
     for mode, times in samples.items():
@@ -266,11 +347,16 @@ def main():
     )
     mode.add_argument("--actions", action="store_true", help="Score and rank 2 to 16 actions")
     mode.add_argument("--goals", action="store_true", help="Evaluate, change and persist goals")
+    mode.add_argument(
+        "--relationships", type=int, choices=(0, 1, 4, 16, 64), help="Relationships per NPC"
+    )
     args = parser.parse_args()
     if min(args.npcs, args.ticks) < 1:
         parser.error("--npcs and --ticks must be positive")
     print(f"Python {platform.python_version()} on {platform.platform()} ({platform.machine()})")
     print(f"{args.npcs} NPCs per batch, {HISTORY} warmup ticks, {args.ticks} timed ticks")
+    if args.relationships is not None:
+        return relationships(args.npcs, args.ticks, args.relationships)
     if args.learning:
         return learning(args.npcs, args.ticks)
     if args.actions or args.goals:

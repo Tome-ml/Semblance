@@ -34,6 +34,9 @@ assert set(semblance.__all__) == {
     "Goal",
     "GoalContribution",
     "SocialSignal",
+    "Interaction",
+    "Relationship",
+    "SocialContribution",
     "Expectation",
     "Preference",
     "PreferenceLearner",
@@ -71,6 +74,18 @@ assert isinstance(actor.learn("river", True), Expectation)
 assert actor.expectation("river").probability == 2 / 3
 signal = SocialSignal(11, "message", "peer", "Mira", "alarm", 0.48)
 assert actor.receive(signal) is not None
+actor.interact(semblance.Interaction(12, "aid", "peer", benefit=1))
+actor.interact(semblance.Interaction(13, "promise", "peer", reliability=1, recipient_id="friend"))
+saved = actor.save_relationships()
+actor.forget_relationship("peer")
+actor.restore_relationships(saved)
+peer = actor.relationship("peer")
+assert isinstance(peer, semblance.Relationship) and peer.witnessed.count == 1
+actor.update_goal("cross", motivation=peer.affinity)
+score = actor.evaluate_actions(
+    response, [semblance.Action("ask", trust=1)], other_id="peer", explain=True
+).scores[0]
+assert isinstance(score.social, semblance.SocialContribution) and score.social.trust == 1 / 3
 learner = PreferenceLearner(["red", "blue"])
 learner.observe("Mira", "side", "blue")
 assert learner.predict("Mira", "side").probabilities["blue"] == 2 / 3

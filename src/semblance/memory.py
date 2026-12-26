@@ -16,8 +16,11 @@ class SocialSignal:
     recipient: str
     expression: str
     intensity: float
+    use_trust: bool = False
 
     def __post_init__(self):
+        if type(self.use_trust) is not bool:
+            raise ValueError("Expected a boolean trust flag")
         if not all(isinstance(x, str) and x for x in (self.event_id, self.source, self.recipient)):
             raise ValueError("Missing social observation identity")
         if self.expression not in ("alarm", "reassurance", "ambiguity"):

@@ -34,6 +34,11 @@ class DeveloperTools(unittest.TestCase):
         self.assertIn("Gunfire: cover", replay)
         self.assertIn("All clear: patrol", replay)
         self.assertIn("Warehouse progress: 0.5 Experiences: 9", replay)
+        self.assertEqual(replay.count("+0.600  allow"), 2)
+        self.assertIn("-0.200  inspect", replay)
+        self.assertIn("+0.333  inspect", replay)
+        self.assertIn("witnessed 1  direct 0", replay)
+        self.assertIn("Gunfire: cover Ada", replay)
         played = subprocess.check_output(
             [*demo, "--play"], input="smuggle\nwait\nhonest\nquit\nhonest\n", text=True
         )
@@ -59,6 +64,9 @@ class DeveloperTools(unittest.TestCase):
         self.assertEqual(goals.count("evaluate + best"), 10)
         self.assertEqual(goals.count("suspend + resume"), 4)
         self.assertIn("bytes/goal", goals)
+        social = subprocess.check_output([*command, "3", "--relationships", "4"], text=True)
+        self.assertIn("social + goal + learn", social)
+        self.assertIn("bytes/relationship", social)
         invalid = subprocess.run([*command, "0"], capture_output=True, text=True)
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("must be positive", invalid.stderr)

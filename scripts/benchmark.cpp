@@ -238,7 +238,108 @@ void actions(int count, int size, std::string_view mode, int goals = -1) {
         goal_state(guards);
 }
 
+void relationships(int n, int count) {
+    auto start = live;
+    std::vector<Character> guards(n, Character("guard", {}, true, 32));
+    for (auto &g : guards)
+        g.set_goal({"watch"});
+    auto empty = live;
+    for (auto &g : guards)
+        for (int i = 0; i < count; ++i)
+            g.interact({0, std::to_string(i), "p" + std::to_string(i), .5, 1});
+    std::cout << n << " NPCs, " << count << " relationships, " << (live - start) / double(n)
+              << " bytes/NPC, " << (count ? (live - empty) / double(n * count) : 0)
+              << " bytes/relationship, " << guards.front().save().size() << " serialized bytes\n";
+    auto decision =
+        Character("guard").respond({.time = 0, .label = "delivery", .arousal = .12, .danger = .4});
+    std::vector<Action> options;
+    for (int i = 0; i < 4; ++i)
+        options.push_back({.name = choices[i], .bias = i / 4., .avoidance = .5});
+    auto evaluate = [&](const char *label, OutcomeLearner *learner = nullptr) {
+        time_batch(n, label, [&](int) {
+            size_t sum = 0;
+            for (auto &g : guards)
+                sum += g.evaluate_actions(decision, options, learner, "", learner ? .2 : 0)
+                           .best->size();
+            return sum;
+        });
+    };
+    if (!count) {
+        time_batch(n, "signal", [&](int tick) {
+            SocialSignal cue{tick * 30., std::to_string(tick), "p0",
+                             "guard",    Expression::alarm,    .6};
+            for (auto &g : guards)
+                g.receive(cue);
+            return n;
+        });
+        evaluate("plain");
+        return;
+    }
+    const auto target = "p" + std::to_string(count / 2);
+    time_batch(n, "lookup", [&](int) {
+        double sum = 0;
+        for (auto &g : guards)
+            sum += g.relationship(target).trust();
+        return sum;
+    });
+    for (auto &a : options) {
+        a.other_id = target;
+        a.trust = .5;
+        a.threat = -.25;
+    }
+    evaluate("social");
+    for (auto &a : options)
+        a.goals.emplace_back("watch", .25);
+    evaluate("social + goal");
+    OutcomeLearner model({"inspect", "allow", "refuse", "wait"});
+    for (int i = 0; i < 32; ++i)
+        model.record(choices[i % 4], .5);
+    evaluate("social + goal + learn", &model);
+    auto snapshot = guards.front().save();
+    time_batch(n, "save", [&](int) {
+        size_t size = 0;
+        for (auto &g : guards)
+            size += g.save().size();
+        return size;
+    });
+    time_batch(n, "restore", [&](int) {
+        for (auto &g : guards)
+            g = Character::restore(snapshot);
+        return n;
+    });
+    for (bool witnessed : {false, true})
+        time_batch(n, witnessed ? "witnessed" : "direct", [&](int tick) {
+            Interaction e{double(tick + 64 * witnessed),
+                          "e" + std::to_string(tick + 64 * witnessed), target, .5, 1};
+            if (witnessed) {
+                e.recipient_id = "peer";
+                e.weight = .5;
+            }
+            size_t sum = 0;
+            for (auto &g : guards)
+                sum += g.interact(e);
+            return sum;
+        });
+    time_batch(n, count == 64 ? "evict + create" : "create + remove", [&](int tick) {
+        auto id = "n" + std::to_string(tick);
+        Interaction e{double(tick + 128), id, id, .5, 1};
+        for (auto &g : guards) {
+            g.interact(e);
+            if (count < 64)
+                g.forget_relationship(id);
+        }
+        return n;
+    });
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--relationships") {
+        for (int n : {100, 1000, 10000})
+            for (int count : {0, 1, 4, 16, 64})
+                if (n == 100 || count == 0 || count == 4)
+                    relationships(n, count);
+        return 0;
+    }
     bool goals = argc == 2 && std::string_view(argv[1]) == "--goals";
     if (argc > 1 && !goals && (argc != 2 || std::string_view(argv[1]) != "--actions"))
         return 1;

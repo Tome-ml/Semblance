@@ -106,6 +106,10 @@ template <class IO, class T> void event_io(IO &io, T &e) {
     io(e.time, e.label, e.valence, e.arousal, e.outcome, e.control, e.uncertainty, e.danger,
        e.weight, e.stimulus);
 }
+template <class IO, class E> void evidence_io(IO &io, E &e) {
+    io(e.exposure, e.reliability, e.reliability_weight, e.benefit, e.benefit_weight, e.harm,
+       e.harm_weight);
+}
 } // namespace
 
 std::string Preferences::save() const {
@@ -283,7 +287,8 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
 }
 
 std::string Character::save() const {
-    Writer out{"SC03"};
+    const bool social = last_interaction || capacity != social_limit;
+    Writer out{social ? "SC04" : "SC03"};
     out(identity, learning, recall_outcomes);
     out.number(limit);
     out.number(count);
@@ -309,7 +314,7 @@ std::string Character::save() const {
     out.number(traces.size());
     for (auto &t : traces)
         out(t.key, t.time, t.amount, t.impact, t.evidence, t.feeling, t.location, t.other_id);
-    for (auto list : {&places, &relationships}) {
+    for (auto list : {&places, &signals}) {
         out.number(list->size());
         for (auto &t : *list)
             out(t.key, t.time, t.amount, t.impact);
@@ -324,13 +329,29 @@ std::string Character::save() const {
     out.number(objectives.size());
     for (const auto &g : objectives)
         out(g.name, g.priority, g.motivation, g.progress, g.active);
+    if (social) {
+        out.number(capacity);
+        out(last_interaction);
+        out.number(interactions.size());
+        for (auto &key : interactions)
+            out(key);
+        out.number(people.size());
+        for (auto &r : people) {
+            out(r.other_id, *r.last_time, r.last_witnessed_recipient);
+            for (auto e : {&r.direct, &r.witnessed}) {
+                out.number(e->count);
+                evidence_io(out, *e);
+            }
+        }
+    }
     return out.finish();
 }
 
 Character Character::restore(std::string_view bytes) {
     const bool legacy = bytes.starts_with("SC01");
-    const bool has_goals = bytes.starts_with("SC03");
-    Reader in(bytes, legacy ? "SC01" : has_goals ? "SC03" : "SC02");
+    const bool social = bytes.starts_with("SC04");
+    const bool has_goals = social || bytes.starts_with("SC03");
+    Reader in(bytes, social ? "SC04" : legacy ? "SC01" : has_goals ? "SC03" : "SC02");
     std::string id;
     Personality traits;
     bool enabled, has_body, has_pending;
@@ -393,7 +414,7 @@ Character Character::restore(std::string_view bytes) {
         check(!t.key.empty() && c.time && t.time <= *c.time && std::abs(t.impact) <= t.evidence &&
               t.evidence <= t.amount && std::abs(t.feeling) <= t.amount);
     }
-    for (auto list : {&c.places, &c.relationships}) {
+    for (auto list : {&c.places, &c.signals}) {
         uint64_t maximum = list == &c.places ? 32 : 64;
         for (auto n = in.number(std::min(bound, maximum)); n; --n) {
             auto &t = list->emplace_back();
@@ -419,6 +440,58 @@ Character Character::restore(std::string_view bytes) {
             in(goal.name, goal.priority, goal.motivation, goal.progress, goal.active);
             c.set_goal(std::move(goal));
         }
+    }
+    if (social) {
+        c.capacity = in.number(social_limit);
+        in(c.last_interaction);
+        auto recent = in.number(social_limit);
+        check(c.capacity && (!recent || identifier(c.identity)) &&
+              c.last_interaction.has_value() == bool(recent) &&
+              c.last_interaction.value_or(0) >= 0);
+        c.interactions.reserve(recent);
+        for (auto n = recent; n; --n) {
+            std::string key;
+            in(key);
+            check(identifier(key) &&
+                  std::ranges::find(c.interactions, key) == c.interactions.end());
+            c.interactions.push_back(std::move(key));
+        }
+        const auto size = in.number(c.capacity);
+        check(size <= recent);
+        c.people.reserve(size);
+        double previous = 0;
+        uint64_t total = 0;
+        constexpr uint64_t maximum = (1ULL << 53) - 1;
+        for (auto n = size; n; --n) {
+            Relationship r;
+            in(r.other_id, r.last_time.emplace(), r.last_witnessed_recipient);
+            check(identifier(r.other_id) && r.other_id != c.identity &&
+                  !c.find_person(r.other_id) && previous <= *r.last_time &&
+                  *r.last_time <= *c.last_interaction);
+            previous = *r.last_time;
+            for (auto channel : {&r.direct, &r.witnessed}) {
+                auto &a = *channel;
+                a.count = in.number(maximum);
+                evidence_io(in, a);
+                check(a.exposure >= 0 && a.exposure <= a.count &&
+                      bool(a.exposure) == bool(a.count) && a.reliability >= 0 &&
+                      a.reliability <= a.reliability_weight &&
+                      std::abs(a.benefit) <= a.benefit_weight && a.harm >= 0 &&
+                      a.harm <= a.harm_weight);
+                for (double w : {a.reliability_weight, a.benefit_weight, a.harm_weight})
+                    check(w <= a.exposure && (a.count != 1 || w == 0 || w == a.exposure));
+            }
+            auto observations = r.direct.count + r.witnessed.count;
+            check(observations && observations <= maximum &&
+                  bool(r.witnessed.count) == r.last_witnessed_recipient.has_value());
+            if (auto &target = r.last_witnessed_recipient)
+                check(identifier(*target) && *target != r.other_id && *target != c.identity);
+            total += observations;
+            c.people.push_back(std::move(r));
+        }
+        if (recent < social_limit)
+            check(total <= recent &&
+                  (!total || total != recent || previous == *c.last_interaction));
     }
     check(in.data.empty());
     return c;

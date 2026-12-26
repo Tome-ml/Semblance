@@ -10,6 +10,7 @@ from semblance import (
     Expectation,
     Experience,
     Goal,
+    Interaction,
     OutcomeLearner,
     Personality,
     PreferenceLearner,
@@ -355,14 +356,103 @@ def goal_rows(count):
         )
 
 
-def compare(program, count=96, goal_count=150):
+def social_rows(count):
+    rng = random.Random("harbor/people")
+    actor = Character("guard", learning=True, memory_limit=4, relationship_limit=4)
+    d = actor.respond(Experience(0, "cue", 0, 0, danger=0.4))
+    actor.set_goal(Goal("aid"))
+    model = OutcomeLearner("xyz", decay=True)
+    names = "abcdefg"
+    for i in range(count):
+        who = names[int(rng.random() * 7)]
+        if i % 2 == 0:
+            event = Interaction(
+                i,
+                str(i),
+                who,
+                benefit=rng.uniform(-1, 1),
+                reliability=rng.random() if i % 6 else None,
+                harm=rng.random() if i % 10 else None,
+                recipient_id="peer" if i % 4 else None,
+                weight=rng.uniform(0.01, 1),
+            )
+            if not actor.interact(event) or actor.interact(event):
+                raise AssertionError(("duplicate", i))
+            if i % 74 == 0:
+                actor.forget_relationship(who)
+        r = actor.relationship(who)
+        if i % 4 == 0:
+            actor.update_goal("aid", motivation=max(0, r.affinity), active=i % 15 != 0)
+            model.record("xyz"[i % 3], r.trust)
+        if i % 50 == 0:
+            state = actor.save_relationships()
+            actor.restore_relationships(state)
+            assert actor.save_relationships() == state and not actor.interact(event)
+            actor.restore_goals(actor.save_goals())
+            model = OutcomeLearner.restore(model.save())
+        if i % 100 == 0:
+            d = (
+                actor.receive(SocialSignal(i, str(i), who, "guard", "alarm", 1, use_trust=True))
+                or d
+            )
+        actions = [
+            Action(
+                name,
+                other_id=names[int(rng.random() * 7)],
+                bias=rng.uniform(-1, 1),
+                trust=rng.uniform(-1, 1),
+                affinity=rng.uniform(-1, 1),
+                familiarity=rng.uniform(-1, 1),
+                threat=rng.uniform(-1, 1),
+                goals={"aid": rng.uniform(-1, 1)},
+                avoidance=0.25,
+                available=rng.random() > 0.2,
+            )
+            for name in "xyz"
+        ]
+        if i % 101 == 1:
+            actions = [
+                Action("x", trust=1, bias=-r.trust),
+                Action("y", trust=1, bias=math.nextafter(-r.trust, 1)),
+            ]
+        result = actor.evaluate_actions(
+            d,
+            actions,
+            other_id=who,
+            learner=model,
+            influence=0 if i % 101 == 1 else 0.25,
+            explain=True,
+        )
+        yield (
+            "".join(k for k in names if actor.relationship(k).last_time is not None) or "-",
+            who,
+            r.direct.count,
+            r.witnessed.count,
+            r.last_witnessed_recipient or "-",
+            r.trust,
+            r.affinity,
+            r.familiarity,
+            r.threat,
+            int(actor.goals[0].active),
+            actor.goals[0].effective_priority,
+            model.predict().observations,
+            result.best or "-",
+            "".join(s.name for s in result.ranked) or "-",
+            "".join(result.excluded) or "-",
+            "".join(s.social.relationship.other_id for s in result.scores) or "-",
+            *(s.social_utility for s in result.scores),
+            *(s.score for s in result.scores),
+        )
+
+
+def compare(program, count=96, goal_count=150, social_count=200):
     inputs = []
     rows = list(action_rows(inputs, count))
     lines = subprocess.check_output(
-        [program, "compare", str(goal_count)], input="\n".join(inputs), text=True
+        [program, "compare", str(goal_count), str(social_count)], input="\n".join(inputs), text=True
     ).splitlines()
     worst = 0
-    references = chain(expected(), goal_rows(goal_count), rows)
+    references = chain(expected(), goal_rows(goal_count), rows, social_rows(social_count))
     for i, (reference, line) in enumerate(zip(references, lines, strict=True)):
         for j, (a, token) in enumerate(zip(reference, line.split(), strict=True)):
             if isinstance(a, (str, int)):
@@ -377,10 +467,11 @@ def compare(program, count=96, goal_count=150):
     print(len(lines), "matching rows, maximum absolute difference", worst)
     print(count, "exact action selections and rankings")
     print(goal_count, "exact goal lifecycles, selections and rankings")
+    print(social_count, "exact social selections, rankings, targets and lifecycles")
 
 
 if __name__ == "__main__":
     if "--stress" in sys.argv:
-        compare(sys.argv[1], 100_000, 105_000)
+        compare(sys.argv[1], 100_000, 105_000, 101_000)
     else:
         compare(sys.argv[1])

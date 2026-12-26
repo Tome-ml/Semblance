@@ -1,5 +1,139 @@
+import json
+from dataclasses import KW_ONLY, dataclass
+from sys import float_info
+from typing import NamedTuple
+
 from .emotion import _unit
 from .memory import Experience, _remember
+from .physiology import valid
+
+_LIMIT = 64
+_MAX_COUNT = 2**53 - 1
+
+
+def _identifier(name, owner=None):
+    if (
+        type(name) is not str
+        or not 1 <= len(name) <= 64
+        or not name.isascii()
+        or not name.isprintable()
+        or not name.strip()
+        or name == owner
+    ):
+        raise ValueError("Expected a distinct nonblank ID of up to 64 printable ASCII characters")
+
+
+@dataclass(frozen=True, slots=True)
+class Interaction:
+    """Omit recipient_id for direct evidence. Otherwise name the person affected."""
+
+    time_seconds: float
+    event_id: str
+    other_id: str
+    _: KW_ONLY
+    benefit: float | None = None
+    reliability: float | None = None
+    harm: float | None = None
+    recipient_id: str | None = None
+    weight: float = 1.0
+
+    def __post_init__(self):
+        _identifier(self.event_id)
+        _identifier(self.other_id)
+        if self.recipient_id is not None:
+            _identifier(self.recipient_id, self.other_id)
+        if (
+            not valid(self.time_seconds, 0, float_info.max)
+            or not valid(self.weight, 0, 1)
+            or not self.weight
+            or (self.benefit is not None and not valid(self.benefit, -1, 1))
+            or (self.reliability is not None and not valid(self.reliability, 0, 1))
+            or (self.harm is not None and not valid(self.harm, 0, 1))
+        ):
+            raise ValueError("Invalid interaction time, weight or evidence")
+
+
+class _Evidence(NamedTuple):
+    count: int = 0
+    exposure: float = 0.0
+    reliability: float = 0.0
+    reliability_weight: float = 0.0
+    benefit: float = 0.0
+    benefit_weight: float = 0.0
+    harm: float = 0.0
+    harm_weight: float = 0.0
+
+    def add(self, event):
+        w = event.weight
+        return _Evidence(
+            self.count + 1,
+            self.exposure + w,
+            self.reliability + w * (event.reliability or 0),
+            self.reliability_weight + (w if event.reliability is not None else 0),
+            self.benefit + w * (event.benefit or 0),
+            self.benefit_weight + (w if event.benefit is not None else 0),
+            self.harm + w * (event.harm or 0),
+            self.harm_weight + (w if event.harm is not None else 0),
+        )
+
+    @classmethod
+    def restore(cls, row):
+        if type(row) is not list or len(row) != 8:
+            raise ValueError("Invalid evidence record")
+        e = cls(*row)
+        if (
+            type(e.count) is not int
+            or not 0 <= e.count <= _MAX_COUNT
+            or not valid(e.exposure, 0, e.count)
+            or bool(e.count) != bool(e.exposure)
+            or not all(
+                valid(w, 0, e.exposure) and (e.count != 1 or w == 0 or w == e.exposure)
+                for w in (e.reliability_weight, e.benefit_weight, e.harm_weight)
+            )
+            or not valid(e.reliability, 0, e.reliability_weight)
+            or not valid(e.benefit, -e.benefit_weight, e.benefit_weight)
+            or not valid(e.harm, 0, e.harm_weight)
+        ):
+            raise ValueError("Invalid relationship evidence")
+        return e
+
+
+@dataclass(frozen=True, slots=True)
+class Relationship:
+    other_id: str
+    last_time: float | None = None
+    direct: _Evidence = _Evidence()
+    witnessed: _Evidence = _Evidence()
+    last_witnessed_recipient: str | None = None
+
+    @property
+    def familiarity(self):
+        mass = self.direct.exposure + self.witnessed.exposure
+        return mass / (2 + mass)
+
+    @property
+    def trust(self):
+        d, w = self.direct, self.witnessed
+        mass = d.reliability_weight + w.reliability_weight
+        return (2 * (d.reliability + w.reliability) - mass) / (2 + mass)
+
+    @property
+    def affinity(self):
+        d, w = self.direct, self.witnessed
+        return (d.benefit + w.benefit) / (2 + (d.benefit_weight + w.benefit_weight))
+
+    @property
+    def threat(self):
+        d, w = self.direct, self.witnessed
+        mass = d.harm_weight + w.harm_weight
+        return (2 * (d.harm + w.harm) - mass) / (2 + mass)
+
+
+def _capacity(limit):
+    if type(limit) is not int or not 1 <= limit <= _LIMIT:
+        raise ValueError("Expected a relationship limit from 1 to 64")
+    return limit
+
 
 CUES = {
     "alarm": (-1, -0.16, 0.20, 0.55, 0.7),
@@ -9,18 +143,128 @@ CUES = {
 
 
 class SocialMemory:
-    def __init__(self, limit):
+    __slots__ = (
+        "limit",
+        "_received",
+        "_cues",
+        "_social_load",
+        "_social_time",
+        "capacity",
+        "people",
+        "_events",
+        "_last",
+    )
+
+    def __init__(self, limit, capacity):
         self.limit = limit
         self._received: dict[str, None] = {}
-        self._relationships: dict[str, tuple[float, float, float]] = {}
+        self._cues: dict[str, tuple[float, float, float]] = {}
         self._social_load = 0.0
         self._social_time = None
+        self.capacity = _capacity(capacity)
+        self.people: dict[str, Relationship] = {}
+        self._events: dict[str, None] = {}
+        self._last = None
+
+    def interact(self, event, owner):
+        if type(event) is not Interaction:
+            raise TypeError("Expected an Interaction")
+        _identifier(owner)
+        if owner in (event.other_id, event.recipient_id):
+            raise ValueError("Omit the recipient for direct interactions with another person")
+        if event.event_id in self._events:
+            return False
+        now = float(event.time_seconds)
+        if self._last is not None and now < self._last:
+            raise ValueError("Out of order interaction")
+        other = event.other_id
+        old = self.people.get(other) or Relationship(other)
+        direct, witnessed = old.direct, old.witnessed
+        if direct.count + witnessed.count >= _MAX_COUNT:
+            raise ValueError("Observation count limit reached")
+        if event.recipient_id is None:
+            direct = direct.add(event)
+        else:
+            witnessed = witnessed.add(event)
+        new = Relationship(
+            other, now, direct, witnessed, event.recipient_id or old.last_witnessed_recipient
+        )
+        _remember(self.people, other, new, self.capacity)
+        _remember(self._events, event.event_id, None, _LIMIT)
+        self._last = now
+        return True
+
+    def save(self, owner):
+        _identifier(owner)
+        rows = [
+            [r.other_id, r.last_time, r.direct, r.witnessed, r.last_witnessed_recipient]
+            for r in self.people.values()
+        ]
+        return json.dumps(
+            ["SR01", owner, self.capacity, self._last, list(self._events), rows],
+            separators=(",", ":"),
+        )
+
+    def restore(self, data, owner):
+        _identifier(owner)
+        snapshot = json.loads(data)
+        if type(snapshot) is not list or len(snapshot) != 6:
+            raise ValueError("Invalid relationship snapshot")
+        version, who, cap, last, ids, rows = snapshot
+        if (
+            version != "SR01"
+            or who != owner
+            or type(ids) is not list
+            or len(ids) > _LIMIT
+            or not (valid(last, 0, float_info.max) if ids else last is None)
+            or type(rows) is not list
+            or len(rows) > _capacity(cap)
+            or len(rows) > len(ids)
+        ):
+            raise ValueError("Invalid relationship snapshot")
+        events = {}
+        for key in ids:
+            _identifier(key)
+            if key in events:
+                raise ValueError("Duplicate interaction")
+            events[key] = None
+        people = {}
+        previous = 0
+        total = 0
+        for row in rows:
+            if type(row) is not list or len(row) != 5:
+                raise ValueError("Invalid relationship record")
+            other, when, direct, witnessed, recipient = row
+            _identifier(other, owner)
+            d, w = _Evidence.restore(direct), _Evidence.restore(witnessed)
+            if w.count:
+                _identifier(recipient, other)
+            if (
+                other in people
+                or not valid(when, previous, last)
+                or not 0 < d.count + w.count <= _MAX_COUNT
+                or recipient == owner
+                or (not w.count and recipient is not None)
+            ):
+                raise ValueError("Inconsistent relationship")
+            total += d.count + w.count
+            people[other] = Relationship(other, when, d, w, recipient)
+            previous = when
+        if len(ids) < _LIMIT and (
+            total > len(ids) or (total and total == len(ids) and previous != last)
+        ):
+            raise ValueError("Inconsistent interaction history")
+        self.people, self.capacity, self._last, self._events = people, cap, last, events
 
     def seen(self, event_id):
         return event_id in self._received
 
     def interpret(self, signal, traits, before, recall, expectation):
         now = signal.time_seconds
+        if signal.use_trust:
+            _identifier(signal.source)
+            if not valid(now, self._last or 0, float_info.max) or not valid(signal.intensity, 0, 1):
+                raise ValueError("Invalid trust signal time or intensity")
         _remember(self._received, signal.event_id, None, self.limit)
         elapsed = now - self._social_time if self._social_time is not None else 0
         load = self._social_load * 0.5 ** (elapsed / 20)
@@ -28,7 +272,7 @@ class SocialMemory:
         trust = conflict = 0.0
         cue, valence, arousal, danger, uncertainty = CUES[signal.expression]
         if recall:
-            when, strength, balance = self._relationships.get(signal.source, (now, 0, 0))
+            when, strength, balance = self._cues.get(signal.source, (now, 0, 0))
             decay = 0.5 ** ((now - when) / 120)
             strength, balance = strength * decay, balance * decay
             familiarity = strength / (2 + strength)
@@ -41,12 +285,14 @@ class SocialMemory:
             )
         if expectation and cue:
             susceptibility = _unit(susceptibility * (1 - 0.25 * cue * expectation.influence))
+        if signal.use_trust and (source := self.people.get(signal.source)):
+            susceptibility = _unit(susceptibility * (1 + source.trust))
         weight = signal.intensity * susceptibility * (1 - load)
         if weight < 0.01:
             return None
         if recall:
             relationship = (now, strength + signal.intensity, balance + cue * signal.intensity)
-            _remember(self._relationships, signal.source, relationship, min(64, self.limit or 64))
+            _remember(self._cues, signal.source, relationship, min(64, self.limit or 64))
         self._social_load, self._social_time = load + weight, now
         valence *= 1 - max(0, before.valence if valence > 0 else -before.valence)
         if arousal < 0:
