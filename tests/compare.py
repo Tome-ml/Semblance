@@ -9,6 +9,7 @@ from semblance import (
     Character,
     Expectation,
     Experience,
+    Goal,
     OutcomeLearner,
     Personality,
     PreferenceLearner,
@@ -288,14 +289,81 @@ def action_rows(inputs, count):
             yield s.score, s.probability, s.learned
 
 
-def compare(program, count=96):
+def goal_rows(count):
+    rng = random.Random("harbor/goals")
+    actor = Character("guard", learning=True)
+    event = Experience(0, "cue", 0, 0, danger=0.6)
+    decision = actor.respond(event)
+    actor.set_goal(Goal("c", motivation=decision.self_preservation))
+    actor.set_goal(Goal("a"))
+    model = OutcomeLearner("xyzw")
+    token = None
+    for i in range(count):
+        if i % 5 == 0:
+            phase = (i // 5) % 10
+            x = rng.random()
+            if phase in (0, 5):
+                actor.set_goal(Goal("b", x))
+            elif phase == 1:
+                actor.update_goal("b", progress=x)
+            elif phase in (2, 3, 8):
+                actor.update_goal("b", active=phase == 3)
+            elif phase == 4:
+                actor.update_goal("b", progress=1)
+            elif phase == 6:
+                actor.update_goal("a", priority=x)
+            elif phase == 7:
+                actor.update_goal("b", motivation=x)
+            else:
+                actor.remove_goal("b")
+            if token:
+                model.resolve(token, 2 * x - 1)
+            token = model.record("xyzw"[i % 4])
+            if phase == 2:
+                saved = actor.save_goals()
+                actor = Character("guard", learning=True)
+                decision = actor.respond(event)
+                actor.restore_goals(saved)
+                model = OutcomeLearner.restore(model.save())
+        options = [
+            Action(
+                key,
+                bias=rng.uniform(-1, 1),
+                avoidance=rng.uniform(-1, 1),
+                available=rng.random() > 0.2,
+                goals={name: rng.uniform(-1, 1) for name in "cab"},
+            )
+            for key in "xyzw"
+        ]
+        if i % 50 == 0:
+            options = [
+                Action("x", goals={"a": 0.5}),
+                Action("y", goals={"a": math.nextafter(0.5, 1)}),
+            ]
+        result = actor.evaluate_actions(
+            decision, options, learner=model, influence=0.3 if i % 2 else 0
+        )
+        yield (
+            "".join(g.name for g in actor.goals),
+            "".join(g.name for g in actor.goals if g.active),
+            result.best or "-",
+            "".join(s.name for s in result.ranked) or "-",
+            "".join(result.excluded) or "-",
+            *(g.effective_priority for g in actor.goals),
+            *(s.goal_utility for s in result.scores),
+            *(s.score for s in result.scores),
+        )
+
+
+def compare(program, count=96, goal_count=150):
     inputs = []
     rows = list(action_rows(inputs, count))
     lines = subprocess.check_output(
-        [program, "compare"], input="\n".join(inputs), text=True
+        [program, "compare", str(goal_count)], input="\n".join(inputs), text=True
     ).splitlines()
     worst = 0
-    for i, (reference, line) in enumerate(zip(chain(expected(), rows), lines, strict=True)):
+    references = chain(expected(), goal_rows(goal_count), rows)
+    for i, (reference, line) in enumerate(zip(references, lines, strict=True)):
         for j, (a, token) in enumerate(zip(reference, line.split(), strict=True)):
             if isinstance(a, (str, int)):
                 if a != (token if isinstance(a, str) else int(token)):
@@ -308,7 +376,11 @@ def compare(program, count=96):
             worst = max(worst, abs(a - b))
     print(len(lines), "matching rows, maximum absolute difference", worst)
     print(count, "exact action selections and rankings")
+    print(goal_count, "exact goal lifecycles, selections and rankings")
 
 
 if __name__ == "__main__":
-    compare(sys.argv[1])
+    if "--stress" in sys.argv:
+        compare(sys.argv[1], 100_000, 105_000)
+    else:
+        compare(sys.argv[1])

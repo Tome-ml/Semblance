@@ -43,11 +43,31 @@ struct Decision {
     double self_preservation, cooperation, hesitation, avoidance, withdrawal, initiative;
 };
 
+struct Goal {
+    std::string name;
+    double priority = 1, motivation = 1, progress = 0;
+    bool active = true;
+    double effective_priority() const {
+        return active ? priority * motivation * (1 - progress) : 0;
+    }
+};
+
+struct GoalUpdate {
+    std::optional<double> priority, motivation, progress;
+    std::optional<bool> active;
+};
+
+struct GoalContribution {
+    std::string name;
+    double effective_priority, alignment, contribution;
+};
+
 struct Action {
     std::string name;
     double bias = 0, self_preservation = 0, cooperation = 0, hesitation = 0, avoidance = 0,
            withdrawal = 0, initiative = 0;
     bool available = true;
+    std::vector<std::pair<std::string, double>> goals;
 };
 
 struct ActionScore {
@@ -55,6 +75,12 @@ struct ActionScore {
     double score, bias, self_preservation, cooperation, hesitation, avoidance, withdrawal,
         initiative, learned;
     std::optional<double> probability;
+    double goal_utility = 0;
+    std::vector<GoalContribution> goals;
+    double behavioral() const {
+        return bias + self_preservation + cooperation + hesitation + avoidance + withdrawal +
+               initiative;
+    }
 };
 
 struct ActionEvaluation {
@@ -202,6 +228,10 @@ public:
     const std::optional<Physiology> &body() const { return physiology; }
     const std::deque<Experience> &memory() const { return history; }
     uint64_t experience_count() const { return count; }
+    const std::vector<Goal> &goals() const { return objectives; }
+    void set_goal(Goal);
+    void update_goal(std::string_view name, GoalUpdate);
+    void remove_goal(std::string_view name);
     Emotion emotion_at(double time, double recovery_rate = 1) const;
     void advance(double time, double recovery_rate = 1, double demand = 0,
                  std::optional<double> body_demand = {}, std::optional<double> exertion = {});
@@ -217,7 +247,8 @@ public:
     Decision respond_choice(const Experience &, OutcomeLearner &, double influence);
     ActionEvaluation evaluate_actions(const Decision &, const std::vector<Action> &,
                                       const OutcomeLearner *learner = nullptr,
-                                      const std::string &context = {}, double influence = 0) const;
+                                      const std::string &context = {}, double influence = 0,
+                                      bool explain = false) const;
     Emotion observe(const Experience &);
     std::optional<Decision> receive(const SocialSignal &, bool recall = true,
                                     std::optional<Expectation> prior = {});
@@ -251,6 +282,10 @@ private:
     std::deque<EventTrace> traces;
     std::deque<Trace> places, relationships;
     std::array<std::map<std::string, Expectation>, 2> beliefs;
+    static constexpr size_t goal_limit = 64;
+    std::vector<Goal> objectives;
+    std::vector<Goal>::iterator find_goal(std::string_view);
+    void score_goals(const Action &, ActionScore *, bool explain) const;
     void cue(double, double familiarity, double influence);
     static bool valid_context(std::string_view);
     static void validate(const Profile &);

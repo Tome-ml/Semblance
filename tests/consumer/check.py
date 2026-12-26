@@ -31,6 +31,8 @@ assert set(semblance.__all__) == {
     "Emotion",
     "Appraisal",
     "Decision",
+    "Goal",
+    "GoalContribution",
     "SocialSignal",
     "Expectation",
     "Preference",
@@ -54,6 +56,15 @@ response = actor.respond(Experience(10, "river", -0.1, 0.2))
 result = actor.evaluate_actions(response, [semblance.Action("wait", hesitation=1)])
 assert isinstance(result, semblance.ActionEvaluation) and result.best == "wait"
 assert isinstance(result.ranked[0], semblance.ActionScore)
+actor.set_goal(semblance.Goal("cross"))
+actor.update_goal("cross", progress=0.25)
+saved = actor.save_goals()
+actor.remove_goal("cross")
+actor.restore_goals(saved)
+result = actor.evaluate_actions(
+    response, [semblance.Action("swim", goals={"cross": 1})], explain=True
+)
+assert result.scores[0].goals == (semblance.GoalContribution("cross", 0.75, 1, 0.75),)
 assert isinstance(response.appraisal, Appraisal)
 assert performance(actor.personality, response.appraisal, response.emotion, 0.5, 0.4, 0.1)
 assert isinstance(actor.learn("river", True), Expectation)

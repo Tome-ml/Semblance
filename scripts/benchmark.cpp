@@ -134,18 +134,56 @@ void responses(int count) {
     });
 }
 
-void actions(int count, int size, std::string_view mode) {
+void goal_state(std::vector<Character> &guards) {
+    int count = int(guards.size());
+    auto snapshot = guards.front().save();
+    std::cout << snapshot.size() << " serialized bytes\n";
+    time_batch(count, "save", [&](int) {
+        size_t bytes = 0;
+        for (auto &guard : guards)
+            bytes += guard.save().size();
+        return bytes;
+    });
+    time_batch(count, "restore", [&](int) {
+        for (auto &guard : guards)
+            guard = Character::restore(snapshot);
+        return count;
+    });
+    if (guards.front().goals().empty())
+        return;
+    time_batch(count, "priority + progress", [&](int tick) {
+        double x = (tick % 8) / 8.;
+        for (auto &guard : guards)
+            guard.update_goal("0", {.priority = x, .progress = x});
+        return count;
+    });
+    time_batch(count, "suspend + resume", [&](int) {
+        for (auto &guard : guards) {
+            guard.update_goal("0", {.active = false});
+            guard.update_goal("0", {.active = true});
+        }
+        return count;
+    });
+}
+
+void actions(int count, int size, std::string_view mode, int goals = -1) {
     const bool enabled = mode != "off";
     const double influence = mode == "on" || mode == "restricted" ? .2 : 0;
     std::vector<Action> options;
     std::vector<std::string> names;
+    int links = goals == 4 || goals == 16 ? 3 : int(goals > 0);
     for (int i = 0; i < size; ++i) {
         names.push_back(std::to_string(i));
         options.push_back(
             {.name = names.back(), .bias = double(i) / size, .avoidance = .5, .initiative = -.3});
+        constexpr double weights[] = {.5, -.25, .125};
+        for (int j = 0; j < links; ++j)
+            options.back().goals.emplace_back(std::to_string((i + j) % goals), weights[j]);
     }
+    auto initial = live;
     std::vector<Character> guards(count, Character("guard", {}, enabled));
     std::vector<Decision> decisions;
+    decisions.reserve(count);
     for (auto &guard : guards)
         decisions.push_back(guard.respond({.time = 0,
                                            .label = "delivery",
@@ -155,6 +193,16 @@ void actions(int count, int size, std::string_view mode) {
                                            .consequence = -1.,
                                            .location = "port",
                                            .other_id = "0"}));
+    if (goals >= 0) {
+        auto before = live;
+        for (auto &guard : guards)
+            for (int i = 0; i < goals; ++i)
+                guard.set_goal({std::to_string(i)});
+        double extra = goals ? (live - before) / double(count * goals) : 0;
+        std::cout << count << " NPCs, " << goals << " goals, " << links << " links/action, "
+                  << (live - initial) / double(count) - sizeof(Decision) << " bytes/NPC, " << extra
+                  << " bytes/goal\n";
+    }
     std::vector<OutcomeLearner> models;
     if (enabled) {
         if (mode == "restricted")
@@ -174,7 +222,9 @@ void actions(int count, int size, std::string_view mode) {
     auto bytes = live - start + sizeof(sample);
     std::cout << size << " actions, prediction=" << mode << ", " << bytes
               << " retained bytes/result\n";
-    for (bool rank : {false, true})
+    for (bool rank : {false, true}) {
+        if (goals >= 0 && rank)
+            break;
         time_batch(count, rank ? "evaluate + rank" : "evaluate + best", [&](int) {
             size_t sum = 0;
             for (int i = 0; i < count; ++i) {
@@ -183,12 +233,22 @@ void actions(int count, int size, std::string_view mode) {
             }
             return sum;
         });
+    }
+    if (goals >= 0 && !enabled)
+        goal_state(guards);
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && (argc != 2 || std::string_view(argv[1]) != "--actions"))
+    bool goals = argc == 2 && std::string_view(argv[1]) == "--goals";
+    if (argc > 1 && !goals && (argc != 2 || std::string_view(argv[1]) != "--actions"))
         return 1;
     for (int n : {100, 1000, 10000}) {
+        if (goals) {
+            for (int g : {0, 1, 4, 8, 16})
+                for (auto mode : {"off", "on"})
+                    actions(n, g ? std::max(g, 2) : 4, mode, g);
+            continue;
+        }
         if (argc > 1) {
             responses(n);
             for (int size : {2, 4, 8, 16})

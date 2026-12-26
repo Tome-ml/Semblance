@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import KW_ONLY, dataclass
 from math import isfinite
 from typing import NamedTuple
@@ -5,6 +6,46 @@ from typing import NamedTuple
 from .appraisal import Appraisal
 from .emotion import Emotion, _unit
 from .physiology import valid
+
+_GOAL_LIMIT = 64
+
+
+def _check_goal_name(name):
+    if (
+        type(name) is not str
+        or not 1 <= len(name) <= 64
+        or not name.isascii()
+        or not name.isprintable()
+        or not name.strip()
+    ):
+        raise ValueError("Expected a nonblank goal name of up to 64 printable ASCII characters")
+
+
+@dataclass(frozen=True, slots=True)
+class Goal:
+    name: str
+    priority: float = 1.0
+    motivation: float = 1.0
+    progress: float = 0.0
+    active: bool = True
+
+    def __post_init__(self):
+        _check_goal_name(self.name)
+        if type(self.active) is not bool or not all(
+            valid(x, 0, 1) for x in (self.priority, self.motivation, self.progress)
+        ):
+            raise ValueError("Expected goal values in [0, 1] and a boolean active flag")
+
+    @property
+    def effective_priority(self) -> float:
+        return self.priority * self.motivation * (1.0 - self.progress) if self.active else 0.0
+
+
+class GoalContribution(NamedTuple):
+    name: str
+    effective_priority: float
+    alignment: float
+    contribution: float
 
 
 @dataclass(frozen=True)
@@ -33,6 +74,7 @@ class Action:
     withdrawal: float = 0.0
     initiative: float = 0.0
     available: bool = True
+    goals: Mapping[str, float] | tuple[tuple[str, float], ...] = ()
 
     def __post_init__(self):
         if type(self.name) is not str or not self.name.strip(" \t\n\r\v\f") or "\0" in self.name:
@@ -50,8 +92,23 @@ class Action:
         ):
             if not valid(weight, -1, 1):
                 raise ValueError("Action bias and weights must be in [-1, 1]")
+        if type(self.goals) is tuple and not self.goals:
+            return
+        if not isinstance(self.goals, (Mapping, tuple)) or len(self.goals) > _GOAL_LIMIT:
+            raise ValueError("Expected up to 64 goal associations")
+        links = self.goals.items() if isinstance(self.goals, Mapping) else self.goals
+        weights = {}
+        for pair in links:
+            if not isinstance(pair, tuple) or len(pair) != 2:
+                raise ValueError("Expected a goal name and alignment")
+            name, alignment = pair
+            _check_goal_name(name)
+            if name in weights or not valid(alignment, -1, 1):
+                raise ValueError("Expected distinct goals with alignments in [-1, 1]")
+            weights[name] = alignment
+        object.__setattr__(self, "goals", tuple(sorted(weights.items())))
 
-    def _score(self, decision: Decision, probability: float | None, influence: float):
+    def _score(self, decision, probability, influence, goals, explain):
         preservation = self.self_preservation * decision.self_preservation
         cooperation = self.cooperation * decision.cooperation
         hesitation = self.hesitation * decision.hesitation
@@ -69,6 +126,24 @@ class Action:
             + initiative
             + learned
         )
+        utility = 0.0
+        details = ()
+        if self.goals and goals:
+            contributions = [] if explain else None
+            for name, alignment in self.goals:
+                goal = goals.get(name)
+                if goal is None or not alignment:
+                    continue
+                priority = goal.effective_priority
+                if priority:
+                    value = priority * alignment
+                    utility += value
+                    if explain:
+                        contributions.append(GoalContribution(name, priority, alignment, value))
+            if explain:
+                details = tuple(contributions)
+            utility = max(-1.0, min(1.0, utility))
+            score += utility
         return ActionScore(
             self.name,
             score,
@@ -81,6 +156,8 @@ class Action:
             initiative,
             learned,
             probability,
+            utility,
+            details,
         )
 
 
@@ -98,6 +175,20 @@ class ActionScore(NamedTuple):
     initiative: float
     learned: float
     probability: float | None
+    goal_utility: float = 0.0
+    goals: tuple[GoalContribution, ...] = ()
+
+    @property
+    def behavioral(self) -> float:
+        return (
+            self.bias
+            + self.self_preservation
+            + self.cooperation
+            + self.hesitation
+            + self.avoidance
+            + self.withdrawal
+            + self.initiative
+        )
 
 
 class ActionEvaluation(NamedTuple):

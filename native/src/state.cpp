@@ -283,7 +283,7 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
 }
 
 std::string Character::save() const {
-    Writer out{"SC02"};
+    Writer out{"SC03"};
     out(identity, learning, recall_outcomes);
     out.number(limit);
     out.number(count);
@@ -321,12 +321,16 @@ std::string Character::save() const {
             out.number(e.observations);
         }
     }
+    out.number(objectives.size());
+    for (const auto &g : objectives)
+        out(g.name, g.priority, g.motivation, g.progress, g.active);
     return out.finish();
 }
 
 Character Character::restore(std::string_view bytes) {
     const bool legacy = bytes.starts_with("SC01");
-    Reader in(bytes, legacy ? "SC01" : "SC02");
+    const bool has_goals = bytes.starts_with("SC03");
+    Reader in(bytes, legacy ? "SC01" : has_goals ? "SC03" : "SC02");
     std::string id;
     Personality traits;
     bool enabled, has_body, has_pending;
@@ -405,6 +409,15 @@ Character Character::restore(std::string_view bytes) {
             value.observations = in.number();
             check(!key.empty() && value.consistent() &&
                   channel.emplace(std::move(key), value).second);
+        }
+    }
+    if (has_goals) {
+        const auto size = in.number(goal_limit);
+        c.objectives.reserve(size);
+        for (auto n = size; n; --n) {
+            Goal goal;
+            in(goal.name, goal.priority, goal.motivation, goal.progress, goal.active);
+            c.set_goal(std::move(goal));
         }
     }
     check(in.data.empty());

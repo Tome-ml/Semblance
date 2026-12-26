@@ -1,8 +1,17 @@
+import json
 from collections.abc import Iterable, Set
 from dataclasses import replace
 
 from .appraisal import Appraisal, appraise
-from .decisions import Action, ActionEvaluation, Decision, tendencies
+from .decisions import (
+    _GOAL_LIMIT,
+    Action,
+    ActionEvaluation,
+    Decision,
+    Goal,
+    _check_goal_name,
+    tendencies,
+)
 from .emotion import Emotion, EmotionalState
 from .learning.expectations import Expectation
 from .learning.outcomes import OutcomeLearner
@@ -34,6 +43,58 @@ class Character:
         self._history = Memory(memory_limit)
         self._social = SocialMemory(memory_limit)
         self._state = EmotionalState(personality)
+        self._goals: dict[str, Goal] = {}
+
+    @property
+    def goals(self) -> tuple[Goal, ...]:
+        return tuple(self._goals[name] for name in sorted(self._goals))
+
+    def set_goal(self, goal: Goal) -> None:
+        """Add an unfinished objective. Use update_goal to change an existing one."""
+        if type(goal) is not Goal:
+            raise TypeError("Expected a Goal")
+        if goal.name in self._goals or goal.progress == 1 or len(self._goals) >= _GOAL_LIMIT:
+            raise ValueError("Expected up to 64 distinct unfinished goals")
+        self._goals[goal.name] = goal
+
+    def update_goal(self, name: str, **changes) -> None:
+        """Set absolute values. Progress of 1 completes and removes the goal."""
+        _check_goal_name(name)
+        if name not in self._goals or not changes:
+            raise ValueError("Expected changes to an existing goal")
+        goal = replace(self._goals[name], **changes)
+        if goal.progress == 1:
+            del self._goals[name]
+        else:
+            self._goals[name] = goal
+
+    def remove_goal(self, name: str) -> None:
+        _check_goal_name(name)
+        if name not in self._goals:
+            raise ValueError("Unknown goal")
+        del self._goals[name]
+
+    def save_goals(self) -> str:
+        rows = [[g.name, g.priority, g.motivation, g.progress, g.active] for g in self.goals]
+        return json.dumps(["SG01", rows], separators=(",", ":"))
+
+    def restore_goals(self, data: str) -> None:
+        """Replace only objectives, leaving the character's replay and clocks intact."""
+        snapshot = json.loads(data)
+        if type(snapshot) is not list or len(snapshot) != 2:
+            raise ValueError("Invalid goal snapshot")
+        version, rows = snapshot
+        if version != "SG01" or type(rows) is not list or len(rows) > _GOAL_LIMIT:
+            raise ValueError("Invalid goal snapshot")
+        restored = {}
+        for row in rows:
+            if type(row) is not list or len(row) != 5:
+                raise ValueError("Invalid goal record")
+            goal = Goal(*row)
+            if goal.name in restored or goal.progress == 1:
+                raise ValueError("Duplicate or completed goal")
+            restored[goal.name] = goal
+        self._goals = restored
 
     @property
     def experience_count(self):
@@ -146,10 +207,13 @@ class Character:
         learner: OutcomeLearner | None = None,
         context: str = "",
         influence: float = 0.0,
+        explain: bool = False,
     ) -> ActionEvaluation:
         """Score an ordered set of alternatives without observing or committing a choice."""
         if not isinstance(decision, Decision):
             raise ValueError("Expected a decision")
+        if type(explain) is not bool:
+            raise ValueError("Expected a boolean explanation flag")
         for value in (
             decision.self_preservation,
             decision.cooperation,
@@ -186,9 +250,10 @@ class Character:
             probabilities, _ = learner._distribution(context, [a.name for a in eligible])
         scores = []
         best = None
+        goals = self._goals
         for action in eligible:
             probability = probabilities[action.name] if probabilities else None
-            entry = action._score(decision, probability, influence)
+            entry = action._score(decision, probability, influence, goals, explain)
             scores.append(entry)
             if best is None or entry.score > best.score:
                 best = entry

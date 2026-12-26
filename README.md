@@ -8,11 +8,13 @@
 
 </div>
 
-Semblance helps NPCs choose between actions in Python and C++20. Given a character's response to an experience and a list of possible actions, it recommends one and shows how the response affected each score.
+Semblance helps NPCs choose between actions in Python and C++20. A guard protecting a warehouse can take cover during gunfire and resume the patrol once the threat passes.
 
 Your game controls which actions are available and which one the NPC takes. You decide when the character learns the outcome.
 
-Characters remember encounters and react to social cues. They can also accumulate physical strain. Python supports deterministic event replay, and the C++ SDK can save and restore character state.
+Earlier encounters can affect how a character reacts to a social cue. Physical strain can build up over time.
+
+Python supports deterministic event replay. The C++ SDK can save and restore character state.
 
 ## Try the checkpoint
 
@@ -23,53 +25,86 @@ python -m pip install .
 python examples/harbor.py
 ```
 
-The radio is offline, so neither guard can call for backup. Try `python examples/harbor.py --play` and enter `smuggle` twice. On the second shipment, the guard who remembers the first one chooses to inspect it. The other guard lets it through. Use `switch` to send a different courier or `wait` to see memories fade.
+The radio is offline, so neither guard can call for backup. Try `python examples/harbor.py --play` and enter `smuggle` twice. The guard who remembers the first shipment inspects the second one. The other guard lets it through. Use `switch` to send a different courier or `wait` to see memories fade.
+
+Enter `alarm` to finish the shift on patrol. The output shows how much each winning goal contributes to the decision while warehouse progress stays at 50%.
 
 ## Choose an action
 
-You can also install the Python wheel from [Releases](https://github.com/Tome-ml/Semblance/releases/latest). Call `respond` once for the shipment. You can reuse that decision as often as you like, even if the radio comes back online and the available actions change.
+You can also install the Python wheel from [Releases](https://github.com/Tome-ml/Semblance/releases/latest). Call `respond` once per event. Reuse the decision whenever a goal or an available action changes. In this example the game accepts the first recommendation, then confirms the loading bay is secure.
 
 ```python
-from semblance import Action, Character, Experience, OutcomeLearner
+from semblance import Action, Character, Experience, Goal, OutcomeLearner
 
 guard = Character("guard", learning=True)
-history = OutcomeLearner(["inspect", "pass", "backup"])
-decision = guard.respond(Experience(10, "delivery", -0.2, 0.3, danger=0.6, location="port"))
+guard.set_goal(Goal("warehouse", priority=0.6))
+guard.set_goal(Goal("safety", motivation=0))
+history = OutcomeLearner(["patrol", "cover", "backup"])
 actions = [
-    Action("inspect", avoidance=1),
-    Action("pass", bias=0.38),
-    Action("backup", self_preservation=1, available=False),
+    Action("patrol", initiative=0.1, goals={"warehouse": 1}),
+    Action("cover", goals={"safety": 1}),
+    Action("backup", available=False, goals={"warehouse": 0.6, "safety": 0.7}),
 ]
-result = guard.evaluate_actions(decision, actions)
-print(result.best, result.excluded)
-for entry in result.ranked:
-    print(entry.name, entry.score, entry.avoidance)
-
-if result.best is not None:
-    executed = result.best  # The game accepted the recommendation
-    token = history.record(executed, context="port")
-    history.resolve(token, 0.6)  # Later, when the warehouse reports the result
+watch = guard.respond(Experience(0, "watch", 0, 0))
+executed = guard.evaluate_actions(watch, actions).best
+token = history.record(executed, context="port")
+guard.update_goal("warehouse", progress=0.25)
+alarm = guard.respond(Experience(10, "gunfire", -0.4, 0.7, danger=1))
+guard.update_goal("safety", motivation=alarm.self_preservation)
+result = guard.evaluate_actions(alarm, actions, explain=True)
+print(executed, result.best, result.excluded, result.ranked[0].goals)
+saved = guard.save_goals()
+guard.restore_goals(saved)
+history.resolve(token, 0.6)
+guard.update_goal("safety", progress=1)  # The game confirmed the all clear
+print(guard.evaluate_actions(alarm, actions).best, guard.goals)
 ```
+
+### Keep an objective across decisions
+
+`set_goal` adds a distinct unfinished goal. Read `guard.goals` (`guard.goals()` in C++) in name order. Each character can hold 64 goals, including suspended ones. An action can name up to 64 distinct goals. Use case-sensitive identifiers of 1 to 64 printable ASCII characters with at least one non-space character. A Python mapping or tuple of pairs is copied into a sorted tuple. Use pairs to detect duplicates before a dictionary could discard them.
+
+Priority sets the goal's baseline importance, while motivation reflects how urgently the character wants it now. Both range from 0 to 1 and default to 1.
+
+Progress starts at 0 and reaches 1 when the work is complete. The remaining fraction determines how much influence the goal retains.
+
+`effective_priority = priority × motivation × (1 − progress)`
+
+Read `goal.effective_priority` (`goal.effective_priority()` in C++). An inactive goal has zero weight. For a duty that stays equally important until the end, keep progress at zero until completion. Evaluation and elapsed time never advance it.
+
+- Change one or more values with `guard.update_goal("warehouse", priority=0.8, progress=0.5)`. Progress is an absolute measurement. Repeating it has no effect and lowering it reports a setback. The last accepted update wins. Filter late messages in your game if they might overwrite newer observations.
+- Set `active=False` to suspend and `active=True` to resume. In C++ use `guard.update_goal("warehouse", {.active = false})`. Other objectives can interrupt the patrol without suspending it. Each evaluation considers every current link, even after several interruptions.
+- Set `progress=1` to complete a goal, even during suspension, or call `remove_goal(name)` to abandon it. Both free the slot. Updating or removing a missing goal fails. You can reuse its name with `set_goal`.
+- Record confirmed progress separately from action execution and learner feedback. A failed patrol might teach the guard something without securing any part of the warehouse.
+
+Personality and memories of earlier encounters shape how the character interprets an event. Learned expectations adjust perceived risk, while emotion changes with events and recovery.
+
+You choose which signals from the decision affect motivation. For example, the guard uses `self_preservation` to set the urgency of staying safe. Giving cover a self-preservation weight too would count that signal twice. For a goal that depends on how familiar a situation feels, use `appraisal.familiarity`.
 
 ### Read the scores
 
-In this example, passing always scores 0.38. Inspection scores one point per unit of avoidance, so it wins at 0.38 or higher because it comes first in a tie. A negative weight reverses the effect. For example, `Action("pass", bias=0.6, avoidance=-0.5)` scores 0.4 at 0.4 avoidance.
+```text
+behavioral   = bias + Σ(weight × tendency)
+learned      = influence × choice_probability
+goal_utility = clamp(Σ(effective_priority × alignment), -1, 1)
+score        = behavioral + learned + goal_utility
+```
 
-`score = bias + Σ(weight × tendency) + influence × choice_probability`
+An alignment from −1 to 1 says how much an action harms or helps a goal. Missing, suspended, zero-weight and unlinked goals contribute nothing. Each action sums its links in name order, then caps the net effect at one point in either direction. Opposing contributions cancel before the cap. This keeps unrelated objectives from diluting a score, though two actions can reach the same cap. A goal with no available supporting action simply waits unless an available action works against it.
 
 - Weights and bias default to zero and range from −1 to 1. The six tendencies are `self_preservation`, `cooperation`, `hesitation`, `avoidance`, `withdrawal` and `initiative`. They range from 0 to 1 and already reflect the experience, personality, emotion and recall.
 - `ActionEvaluation.best` gives the name of the highest-scoring eligible action, even when all scores are negative. Only exactly equal scores tie. The first tied action in input order wins. If no action is available, including when the list is empty, Python returns `None` and C++ returns an empty optional.
-- `scores` follows input order. Each `ActionScore` gives the action's name and total `score`. The total starts at `bias` and includes all six signed contributions. When you use a learner, add `learned` to that sum. It equals the influence weight times the optional `probability`.
+- `scores` follows input order. Each `ActionScore` exposes the baseline `bias`, six signed contributions, their subtotal with bias (`behavioral`, or `behavioral()` in C++), `learned`, optional `probability`, `goal_utility` and final `score`. With `explain=True`, each entry's `goals` lists the name, effective priority, alignment and contribution before the cap. Otherwise the list stays empty.
 - `excluded` lists unavailable names. Reading `ranked` (`ranked()` in C++) sorts a copy from highest to lowest. Use `best` alone to skip sorting.
 - Give every action a unique, nonblank name without null characters, even if it's unavailable. Supply actions in an ordered collection and use a Boolean flag for availability. Numeric inputs must be finite (plain `int` or `float` in Python). Python raises `ValueError` or `TypeError` for invalid inputs. C++ throws `std::invalid_argument`.
 
 ### Learn from the executed action
 
-You can evaluate the same decision repeatedly without advancing time or changing the character or learner. A recommendation doesn't record a choice. If the game overrides it, record the action the NPC actually took. If the NPC does nothing, skip `record`.
+You can reevaluate a decision at the same simulation time without changing the character or learner. Call `record` only for the action the NPC actually took, which may differ from the recommendation.
 
 If you already know the outcome, call `history.record(executed, 0.6, "port")` once. Otherwise, keep the token and resolve it once the feedback arrives, as in the example. Leave unknown outcomes unresolved. Zero means a known neutral result.
 
-The experimental learner is optional. Omit `history` and the feedback calls for a purely behavioral score. To favor familiar choices on a later decision, use `guard.evaluate_actions(decision, actions, learner=history, context="port", influence=0.2)`. In C++ pass `&history, "port", 0.2` after the actions.
+The experimental learner is optional. Omit `history` and the feedback calls to score behavior and goals alone. To favor familiar choices on a later decision, use `guard.evaluate_actions(alarm, actions, learner=history, context="port", influence=0.2)`. In C++ pass `&history, "port", 0.2` after the actions.
 
 Every eligible name must belong to the supplied learner. The forecast divides all probability among eligible actions, so a lone candidate has probability 1. Both runtimes sum the probability weights in name order. Reordering the options leaves each score unchanged.
 
@@ -87,7 +122,11 @@ Utility scores express your game's priorities. The research below measures psych
 
 `memory_limit` bounds the event history and recall traces. The same limit applies to remembered social event IDs. Without a limit, these records can grow indefinitely. Characters retain at most 32 contexts and 64 social relationships. Bayesian expectations and Python preference histories keep each distinct key you supply.
 
-Python's `replay()` starts a fresh character from the supplied observations. Repeat any calls to `advance()` and `learn()` with the original timing and inputs. Do the same for external learners. In C++, `Character::save()` captures the character's current state, including its clocks.
+Python's `replay()` returns responses from a fresh character and leaves the caller unchanged. To continue a session, rebuild the character from the original events. Repeat calls to `advance()` and any learning calls at their original points in the sequence.
+
+Pass the JSON from `save_goals()` to `restore_goals()` at the point where you saved the game. It validates the entire snapshot before replacing the character's goals. To reproduce earlier recommendations, repeat each goal change when it originally occurred. The experience history alone doesn't capture those changes.
+
+In C++, `Character::save()` includes clocks and goals in SC03. SC01 and SC02 load with no goals. Save external learners separately in either language. The two runtimes use different snapshot formats.
 
 ## Predict choices (experimental)
 
@@ -115,7 +154,9 @@ The limit caps contexts and outstanding tokens separately. The oldest pending to
 
 For a committed action, `guard.respond_choice(event, model, influence=0.2)` uses the event label as choice and location as context. With `learning=True`, it blends 20% of the prior probability across **all** configured choices into initiative and records the choice once. The `available` argument affects only that call to `predict()`. With learning off, `respond_choice` acts like `respond`.
 
-Supply a signed consequence if known. Binary feedback stays in the Bayesian channel. An unknown consequence in `respond_choice` stays unknown. For delayed feedback, call `guard.respond(event)` and `model.record(event.label, context=event.location)` separately and keep the returned token for `resolve()`.
+If you know the signed consequence, pass it to `respond_choice`. Otherwise the consequence stays unknown, even if you supply binary feedback for Bayesian learning.
+
+For delayed feedback, call `guard.respond(event)` and `model.record(event.label, context=event.location)` separately. Keep the returned token for `resolve()`.
 
 ## Measure NPC update costs
 
@@ -124,13 +165,20 @@ Run the [Python benchmark](scripts/benchmark.py) on your target machine.
 ```sh
 python scripts/benchmark.py --npcs 1000 --ticks 100
 python scripts/benchmark.py --actions --npcs 1000 --ticks 31
+python scripts/benchmark.py --goals --npcs 1000 --ticks 31
 ```
 
 It reports median and 95th-percentile batch times for sustained pressure and for decisions with recall on or off. Each batch updates every NPC once after 32 warmup ticks. A separate pass estimates retained Python memory per NPC with a 32-event history. Use the batch times to budget how many characters can make decisions in one frame.
 
 The `--actions` run reuses each decision to time evaluation with `best` and with a full ranking for 2, 4, 8 and 16 actions. It also reports retained bytes per result. Compare `off` (no learner) with `zero` (prediction only) to see what forecasting costs. Both `on` and `restricted` use 0.2 influence. In the restricted run, the learner knows 256 choices and only the current candidates are eligible.
 
-Start with 100 NPCs in Python, then repeat the run at 1,000 and 10,000. The native `semblance_benchmark --actions` runs the same populations and times `respond` separately.
+In Python, increase the population tenfold per run from 100 to 10,000 NPCs. The native `semblance_benchmark --actions` runs the same populations and times `respond` separately.
+
+Use `--goals` in either runtime to compare 0, 1, 4, 8 and 16 goals, with one or three links per linked action. The benchmark times evaluation with and without a learner. It also measures the cost of changing a goal or suspending and resuming it.
+
+Both runs report retained bytes and snapshot costs. Python saves only the objectives in this benchmark, while C++ saves the whole character.
+
+Run `python tests/compare.py PATH_TO_semblance_check --stress` for the longer deterministic parity check outside CI.
 
 <details>
 <summary>0.3.0 preference learner benchmarks and snapshot compatibility</summary>
@@ -158,7 +206,7 @@ Retained bytes after warmup count traced allocations in Python and requested byt
 
 Python and C++ agreed within 2.22 × 10⁻¹⁶ across 1,113 comparisons covering both decay settings and snapshot restores. The installed SDK read snapshots from `50a31cb` and `00de965`. It handled both character formats (SC01 and SC02) and the SP01 preference format. Python restored both revisions' preference counts. Each language has its own `OutcomeLearner` snapshot format.
 
-The [native benchmark](scripts/benchmark.cpp) runs all three population sizes automatically. To match it in Python, run the command below for 1,000 NPCs and repeat it for 100 and 10,000. The executable path shown here is for Visual Studio.
+The [native benchmark](scripts/benchmark.cpp) runs every population size in the table automatically. To match it in Python, set `--npcs` to each population size in turn. The executable path shown here is for Visual Studio.
 
 ```sh
 python scripts/benchmark.py --learning --npcs 1000 --ticks 31
@@ -193,22 +241,28 @@ Include `<semblance/semblance.hpp>` and rebuild your application with the matchi
 #include <iostream>
 
 int main() {
-    semblance::Character guard("guard", {}, true);
-    semblance::OutcomeLearner history({"inspect", "pass", "backup"});
-    auto decision = guard.respond({.time = 10, .label = "delivery", .valence = -0.2,
-                                   .arousal = 0.3, .danger = 0.6, .location = "port"});
-    std::vector<semblance::Action> actions{
-        {.name = "inspect", .avoidance = 1},
-        {.name = "pass", .bias = 0.38},
-        {.name = "backup", .self_preservation = 1, .available = false}};
-    auto result = guard.evaluate_actions(decision, actions);
-    for (const auto &entry : result.ranked())
-        std::cout << entry.name << " " << entry.score << "\n";
-    if (result.best) {
-        auto executed = *result.best;
-        auto token = history.record(executed, {}, "port");
-        history.resolve(token, 0.6);
-    }
+    using namespace semblance;
+    Character guard("guard", {}, true);
+    guard.set_goal({"warehouse", 0.6});
+    guard.set_goal({.name = "safety", .motivation = 0});
+    OutcomeLearner history({"patrol", "cover", "backup"});
+    std::vector<Action> actions{
+        {.name = "patrol", .initiative = 0.1, .goals = {{"warehouse", 1}}},
+        {.name = "cover", .goals = {{"safety", 1}}},
+        {.name = "backup", .available = false, .goals = {{"warehouse", 0.6}, {"safety", 0.7}}}};
+    auto watch = guard.respond({0, "watch", 0, 0});
+    auto executed = guard.evaluate_actions(watch, actions).best.value();
+    auto token = history.record(executed, {}, "port");
+    guard.update_goal("warehouse", {.progress = 0.25});
+    auto alarm = guard.respond({10, "gunfire", -0.4, 0.7, {}, 0.5, 0.5, 1});
+    guard.update_goal("safety", {.motivation = alarm.self_preservation});
+    auto result = guard.evaluate_actions(alarm, actions, nullptr, "", 0, true);
+    auto winner = result.ranked().front();
+    std::cout << executed << " " << winner.name << " " << winner.goals.at(0).contribution << "\n";
+    auto restored = Character::restore(guard.save());
+    history.resolve(token, 0.6);
+    restored.update_goal("safety", {.progress = 1});
+    std::cout << restored.evaluate_actions(alarm, actions).best.value() << "\n";
 }
 ```
 

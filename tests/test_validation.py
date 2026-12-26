@@ -30,6 +30,10 @@ class DeveloperTools(unittest.TestCase):
         self.assertRegex(replay, r"20s +Ada +smuggle .*inspect +pass +1\b")
         self.assertRegex(replay, r"40s +Eli +honest +new .*pass +pass")
         self.assertRegex(replay, r"100s +Ada +honest .*pass +pass")
+        self.assertIn("On watch: patrol", replay)
+        self.assertIn("Gunfire: cover", replay)
+        self.assertIn("All clear: patrol", replay)
+        self.assertIn("Warehouse progress: 0.5 Experiences: 9", replay)
         played = subprocess.check_output(
             [*demo, "--play"], input="smuggle\nwait\nhonest\nquit\nhonest\n", text=True
         )
@@ -51,6 +55,10 @@ class DeveloperTools(unittest.TestCase):
                 self.assertIn(f"{size} actions, prediction={mode}", actions)
         self.assertEqual(actions.count("evaluate + best"), 16)
         self.assertEqual(actions.count("evaluate + rank"), 16)
+        goals = subprocess.check_output([*command, "3", "--goals"], text=True)
+        self.assertEqual(goals.count("evaluate + best"), 10)
+        self.assertEqual(goals.count("suspend + resume"), 4)
+        self.assertIn("bytes/goal", goals)
         invalid = subprocess.run([*command, "0"], capture_output=True, text=True)
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("must be positive", invalid.stderr)

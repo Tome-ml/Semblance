@@ -5,7 +5,14 @@ int main() {
     semblance::Character actor("Mira", {}, true);
     const auto decision = actor.respond({10, "river", -0.1, 0.2});
     actor.learn("river", true);
+    actor.set_goal({"cross"});
+    actor.update_goal("cross", {.progress = .25});
     const auto restored = semblance::Character::restore(actor.save());
+    actor.remove_goal("cross");
+    auto swim = restored.evaluate_actions(decision, {{.name = "swim", .goals = {{"cross", 1}}}},
+                                          nullptr, "", 0, true);
+    if (!actor.goals().empty() || swim.scores.at(0).goals.at(0).contribution != .75)
+        return 1;
     semblance::OutcomeLearner learner({"left", "right"});
     auto result = actor.evaluate_actions(
         decision, {{.name = "left", .initiative = 1}, {.name = "right", .available = false}},

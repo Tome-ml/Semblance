@@ -22,6 +22,10 @@ void require(bool ok) {
     if (!ok)
         throw std::invalid_argument("Invalid Semblance observation or parameter");
 }
+bool goal_name(std::string_view name) {
+    return name.size() <= 64 && name.find_first_not_of(' ') != name.npos &&
+           std::ranges::all_of(name, [](unsigned char c) { return c >= 32 && c <= 126; });
+}
 } // namespace
 
 void Character::validate(const Experience &e) {
@@ -29,6 +33,77 @@ void Character::validate(const Experience &e) {
             valid(e.control) && valid(e.uncertainty) && valid(e.danger) && e.weight > 0 &&
             e.weight <= 1 && std::abs(e.stimulus.value_or(0)) <= 1 &&
             std::abs(e.consequence.value_or(0)) <= 1 && !(e.outcome && e.consequence));
+}
+
+void Character::set_goal(Goal goal) {
+    require(objectives.size() < goal_limit && goal_name(goal.name) && valid(goal.priority) &&
+            valid(goal.motivation) && valid(goal.progress) && goal.progress < 1);
+    auto it = std::ranges::lower_bound(objectives, goal.name, {}, &Goal::name);
+    require(it == objectives.end() || it->name != goal.name);
+    objectives.insert(it, std::move(goal));
+}
+
+std::vector<Goal>::iterator Character::find_goal(std::string_view name) {
+    auto it = std::ranges::lower_bound(objectives, name, {}, &Goal::name);
+    require(it != objectives.end() && it->name == name);
+    return it;
+}
+
+void Character::update_goal(std::string_view name, GoalUpdate change) {
+    auto it = find_goal(name);
+    require(change.priority || change.motivation || change.progress || change.active);
+    const double priority = change.priority.value_or(it->priority);
+    const double motivation = change.motivation.value_or(it->motivation);
+    const double progress = change.progress.value_or(it->progress);
+    require(valid(priority) && valid(motivation) && valid(progress));
+    if (progress == 1) {
+        objectives.erase(it);
+        return;
+    }
+    it->priority = priority;
+    it->motivation = motivation;
+    it->progress = progress;
+    it->active = change.active.value_or(it->active);
+}
+
+void Character::remove_goal(std::string_view name) {
+    objectives.erase(find_goal(name));
+}
+
+void Character::score_goals(const Action &action, ActionScore *score, bool explain) const {
+    require(action.goals.size() <= goal_limit);
+    std::array<const std::pair<std::string, double> *, goal_limit> links;
+    auto end = links.begin();
+    bool ordered = true;
+    for (const auto &link : action.goals) {
+        require(goal_name(link.first) && std::abs(link.second) <= 1);
+        if (end != links.begin() && end[-1]->first > link.first)
+            ordered = false;
+        *end++ = &link;
+    }
+    if (!ordered)
+        std::sort(links.begin(), end, [](auto a, auto b) { return a->first < b->first; });
+    std::string_view previous;
+    double total = 0;
+    for (auto it = links.begin(); it != end; ++it) {
+        const auto &[name, alignment] = **it;
+        require(name != previous);
+        previous = name;
+        if (!score || !alignment)
+            continue;
+        auto goal = std::ranges::lower_bound(objectives, name, {}, &Goal::name);
+        if (goal == objectives.end() || goal->name != name)
+            continue;
+        const double priority = goal->effective_priority();
+        if (priority) {
+            const double value = priority * alignment;
+            total += value;
+            if (explain)
+                score->goals.push_back({name, priority, alignment, value});
+        }
+    }
+    if (score)
+        score->goal_utility = std::clamp(total, -1., 1.);
 }
 
 std::vector<ActionScore> ActionEvaluation::ranked() const {
@@ -39,7 +114,8 @@ std::vector<ActionScore> ActionEvaluation::ranked() const {
 
 ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vector<Action> &actions,
                                              const OutcomeLearner *learner,
-                                             const std::string &context, double influence) const {
+                                             const std::string &context, double influence,
+                                             bool explain) const {
     require(valid(influence) && (!influence || (learning && learner)));
     for (double x : {d.self_preservation, d.cooperation, d.hesitation, d.avoidance, d.withdrawal,
                      d.initiative})
@@ -57,9 +133,11 @@ ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vecto
         for (double weight : {a.bias, a.self_preservation, a.cooperation, a.hesitation, a.avoidance,
                               a.withdrawal, a.initiative})
             require(std::abs(weight) <= 1);
-        if (!a.available)
+        if (!a.available) {
+            if (!a.goals.empty())
+                score_goals(a, nullptr, false);
             result.excluded.push_back(a.name);
-        else if (learner)
+        } else if (learner)
             available.push_back(a.name);
     }
     std::optional<Forecast> forecast;
@@ -81,8 +159,11 @@ ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vecto
         if (forecast)
             s.probability = forecast->probabilities.at(a.name);
         s.learned = influence * s.probability.value_or(0);
-        s.score = s.bias + s.self_preservation + s.cooperation + s.hesitation + s.avoidance +
-                  s.withdrawal + s.initiative + s.learned;
+        s.score = s.behavioral() + s.learned;
+        if (!a.goals.empty()) {
+            score_goals(a, &s, explain);
+            s.score += s.goal_utility;
+        }
     }
     if (!result.scores.empty())
         result.best = std::ranges::max_element(result.scores, {}, &ActionScore::score)->name;

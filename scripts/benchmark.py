@@ -9,7 +9,7 @@ from math import ceil
 from statistics import median
 from time import perf_counter_ns
 
-from semblance import Action, Character, Experience, OutcomeLearner, PreferenceLearner
+from semblance import Action, Character, Experience, Goal, OutcomeLearner, PreferenceLearner
 
 HISTORY = 32
 
@@ -133,13 +133,68 @@ def learning(npcs, ticks):
             report(delayed, npcs)
 
 
-def actions(npcs, ticks):
-    for size in (2, 4, 8, 16):
+def goal_state(actors, count, ticks):
+    sample = actors[:100]
+    gc.collect()
+    tracemalloc.start()
+    copies = [Character(str(i)) for i in range(len(sample))]
+    for actor in copies:
+        actor.respond(delivery(0))
+    gc.collect()
+    base = tracemalloc.get_traced_memory()[0]
+    for actor in copies:
+        for i in range(count):
+            actor.set_goal(Goal(str(i)))
+    gc.collect()
+    used = tracemalloc.get_traced_memory()[0]
+    tracemalloc.stop()
+    snapshot = actors[0].save_goals()
+    extra = (used - base) / len(sample) / count if count else 0
+    print(
+        f"{used / len(sample):.1f} bytes/NPC, {extra:.1f} bytes/goal, {len(snapshot)} serialized bytes"
+    )
+
+    operations = {
+        "save": lambda a, _: a.save_goals(),
+        "restore": lambda a, _: a.restore_goals(snapshot),
+    }
+    if count:
+        operations["priority + progress"] = lambda a, x: a.update_goal("0", priority=x, progress=x)
+
+        def interrupt(actor, _):
+            actor.update_goal("0", active=False)
+            actor.update_goal("0", active=True)
+
+        operations["suspend + resume"] = interrupt
+    samples = {key: [] for key in operations}
+    for key, run in operations.items():
+        for tick in range(ticks):
+            value = (tick % 8) / 8
+            start = perf_counter_ns()
+            for actor in actors:
+                run(actor, value)
+            samples[key].append((perf_counter_ns() - start) / 1e6)
+    report(samples, len(actors))
+
+
+def actions(npcs, ticks, goals=False):
+    cases = [(4, 0), (2, 1), (4, 4), (8, 8), (16, 16)] if goals else [(n, 0) for n in (2, 4, 8, 16)]
+    for size, count in cases:
+        links = min(count, 3 if count in (4, 16) else 1)
+        if goals:
+            print(f"{count} goals, {links} links/action")
         options = [
-            Action(str(i), bias=i / size, avoidance=0.5, initiative=-0.3) for i in range(size)
+            Action(
+                str(i),
+                bias=i / size,
+                avoidance=0.5,
+                initiative=-0.3,
+                goals={str((i + j) % count): (0.5, -0.25, 0.125)[j] for j in range(links)},
+            )
+            for i in range(size)
         ]
         names = [a.name for a in options]
-        for mode in ("off", "zero", "on", "restricted"):
+        for mode in ("off", "on") if goals else ("off", "zero", "on", "restricted"):
             enabled = mode != "off"
             influence = 0.2 if mode in ("on", "restricted") else 0
             choices = [str(i) for i in range(256)] if mode == "restricted" else names
@@ -147,6 +202,8 @@ def actions(npcs, ticks):
             for i in range(npcs):
                 guard = Character(str(i), learning=enabled)
                 decision = guard.respond(delivery(0))
+                for j in range(count):
+                    guard.set_goal(Goal(str(j)))
                 model = None
                 if enabled:
                     model = OutcomeLearner(choices)
@@ -171,18 +228,24 @@ def actions(npcs, ticks):
             used = tracemalloc.get_traced_memory()[0] / len(results)
             tracemalloc.stop()
             print(f"{size} actions, prediction={mode}, {used:.1f} retained bytes/result")
-            samples = {"evaluate + best": [], "evaluate + rank": []}
+            samples = {"evaluate + best": []}
+            if not goals:
+                samples["evaluate + rank"] = []
             for _ in range(ticks):
                 start = perf_counter_ns()
                 for args in batch:
                     evaluate(*args).best
                 selected = perf_counter_ns()
+                samples["evaluate + best"].append((selected - start) / 1e6)
+                if goals:
+                    continue
                 for args in batch:
                     evaluate(*args).ranked
                 ranked = perf_counter_ns()
-                samples["evaluate + best"].append((selected - start) / 1e6)
                 samples["evaluate + rank"].append((ranked - selected) / 1e6)
             report(samples, npcs)
+            if goals and not enabled:
+                goal_state([actor for actor, _, _ in batch], count, ticks)
 
 
 def report(samples, npcs):
@@ -202,6 +265,7 @@ def main():
         "--learning", action="store_true", help="Compare preference learners across three contexts"
     )
     mode.add_argument("--actions", action="store_true", help="Score and rank 2 to 16 actions")
+    mode.add_argument("--goals", action="store_true", help="Evaluate, change and persist goals")
     args = parser.parse_args()
     if min(args.npcs, args.ticks) < 1:
         parser.error("--npcs and --ticks must be positive")
@@ -209,8 +273,8 @@ def main():
     print(f"{args.npcs} NPCs per batch, {HISTORY} warmup ticks, {args.ticks} timed ticks")
     if args.learning:
         return learning(args.npcs, args.ticks)
-    if args.actions:
-        return actions(args.npcs, args.ticks)
+    if args.actions or args.goals:
+        return actions(args.npcs, args.ticks, args.goals)
     report(timings(args.npcs, args.ticks), args.npcs)
     size = min(args.npcs, 100)
     print(

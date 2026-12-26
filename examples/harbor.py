@@ -3,19 +3,50 @@
 import argparse
 import sys
 
-from semblance import Action, Character, Experience
+from semblance import Action, Character, Experience, Goal, OutcomeLearner
 
 OPTIONS = (
-    Action("inspect", avoidance=1),
-    Action("pass", bias=0.38),
+    Action("inspect", avoidance=1, goals={"warehouse": 0.05}),
+    Action("pass", bias=0.42),
     Action("backup", self_preservation=1, available=False),
 )
-REPLAY = ("smuggle", "smuggle", "switch", "honest", "switch", "honest", "honest", "honest")
+REPLAY = ("smuggle", "smuggle", "switch", "honest", "switch", "honest", "honest", "honest", "alarm")
+
+
+def watch(guard, time):
+    actions = (
+        Action("patrol", goals={"warehouse": 1}),
+        Action("cover", goals={"safety": 1}),
+        Action("backup", available=False, goals={"safety": 1, "warehouse": 1}),
+    )
+    history = OutcomeLearner([a.name for a in actions])
+
+    def choose(label, decision):
+        result = guard.evaluate_actions(decision, actions, explain=True)
+        best = result.ranked[0]
+        print(label, best.name, [(g.name, g.contribution) for g in best.goals])
+        return history.record(best.name)
+
+    print("The warehouse confirms the loading bay is secure. Half the patrol remains.")
+    guard.update_goal("warehouse", progress=0.5)
+    guard.set_goal(Goal("safety", motivation=0))
+    first = choose("On watch:", guard.respond(Experience(time, "watch", 0, 0)))
+    alarm = guard.respond(Experience(time + 5, "gunfire", -0.4, 0.7, danger=1))
+    guard.update_goal("safety", motivation=alarm.self_preservation)
+    second = choose("Gunfire:", alarm)
+    clear = guard.respond(Experience(time + 30, "all clear", 0.2, -0.2))
+    history.resolve(first, 0)
+    history.resolve(second, 1)
+    guard.update_goal("safety", progress=1)
+    choose("All clear:", clear)
+    print("Warehouse progress:", guard.goals[0].progress, "Experiences:", guard.experience_count)
 
 
 def play(commands):
-    guard = Character("harbor", memory_limit=32)
+    guard = Character("harbor", memory_limit=32, learning=True)
     control = Character("harbor", memory_limit=32)
+    for actor in (guard, control):
+        actor.set_goal(Goal("warehouse", priority=0.8))
     courier = "Ada"
     time = coins = 0
     print("Harbor watch  |  Inspect when avoidance reaches 0.38. The radio is offline.")
@@ -24,6 +55,9 @@ def play(commands):
     for command in commands:
         action = command.strip().lower()
         if action == "quit":
+            break
+        if action == "alarm":
+            watch(guard, time)
             break
         if action == "wait":
             time += 600
@@ -34,7 +68,7 @@ def play(commands):
             print(f"{courier} takes the next shipment.")
             continue
         if action not in ("honest", "smuggle"):
-            print("Choose honest or smuggle. You can also switch couriers, wait or quit.")
+            print("Choose honest or smuggle. You can also switch couriers, wait, alarm or quit.")
             continue
 
         # The consequence enters memory only after this decision
@@ -71,5 +105,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.play:
         print("Type honest (+1 coin) or smuggle (+3 if passed, -2 if caught).")
-        print("Use switch to change couriers, wait to skip ten minutes or quit to end.")
+        print("Use switch to change couriers, wait to skip ten minutes or alarm to end on patrol.")
     play(sys.stdin if args.play else REPLAY)

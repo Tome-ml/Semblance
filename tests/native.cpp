@@ -84,7 +84,142 @@ static void compare_actions() {
     }
 }
 
-int main(int argc, char **) {
+static void check_goals() {
+    Character actor("guard", {}, true, 4, Profile{});
+    auto d = actor.respond({1, "delivery", -.2, .3, true});
+    actor.set_goal({"b", .5, 1, .25});
+    actor.set_goal({"a"});
+    Action patrol{.name = "patrol", .bias = -.25, .goals = {{"b", -1}, {"a", 1}, {"missing", 1}}};
+    Action cover{.name = "cover", .goals = {{"b", 1}}};
+    OutcomeLearner model({"patrol", "cover"});
+    auto token = model.record("patrol");
+    const auto saved = actor.save(), history = model.save();
+    for (int i = 0; i < 3; ++i) {
+        auto r = actor.evaluate_actions(d, {patrol, cover}, &model, "", .5, true);
+        auto &s = r.scores[0];
+        check(s.goals.size() == 2 && s.goals[0].name == "a" &&
+              s.goals[1].effective_priority == .375);
+        check(s.goals[1].contribution == -.375 && s.goal_utility == .625);
+        check(s.score == s.behavioral() + s.learned + s.goal_utility);
+        cover.available = !cover.available;
+    }
+    check(actor.save() == saved && model.save() == history);
+    for (auto id : {"", " ", "a\t", "a", "\xc3\xa9"})
+        rejects([&] { actor.set_goal({id}); });
+    rejects([&] { actor.set_goal({"done", 1, 1, 1}); });
+    rejects([&] { actor.remove_goal("missing"); });
+    rejects([&] { actor.update_goal("missing", {.active = true}); });
+    rejects([&] { actor.update_goal("a", {}); });
+    cover.goals.emplace_back("b", 1);
+    rejects([&] { actor.evaluate_actions(d, {cover}); });
+    for (double v : {1.1, -1.1, std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::quiet_NaN()}) {
+        rejects([&] { actor.update_goal("a", {.priority = v, .progress = 1}); });
+        rejects([&] { actor.update_goal("b", {.motivation = v}); });
+        rejects([&] { actor.update_goal("b", {.progress = v}); });
+        cover.goals = {{"a", v}};
+        rejects([&] { actor.evaluate_actions(d, {cover}); });
+    }
+    check(actor.save() == saved);
+    // Two one-byte names, three doubles and a flag per SC03 record
+    for (auto [offset, value] : std::vector<std::pair<size_t, uint64_t>>{
+             {84, 65}, {33, std::bit_cast<uint64_t>(-1.)}, {17, std::bit_cast<uint64_t>(1.)}}) {
+        auto bad = saved;
+        set_number(bad, bad.size() - offset, value);
+        rejects([&] { Character::restore(bad); });
+    }
+    auto duplicate = saved;
+    duplicate[duplicate.size() - 34] = 'a';
+    set_number(duplicate, duplicate.size() - 84, 2);
+    rejects([&] { Character::restore(duplicate); });
+    actor.update_goal("a", {.active = false});
+    actor = Character::restore(actor.save());
+    check(!actor.goals()[0].active && actor.goals()[1].progress == .25);
+    actor.update_goal("a", {.active = true});
+    check(actor.save() == saved);
+    model.resolve(token, -1);
+    actor.update_goal("b", {.progress = 1});
+    rejects([&] { actor.update_goal("b", {.progress = 1}); });
+    check(actor.evaluate_actions(d, {patrol}).scores[0].goal_utility == 1);
+    actor.remove_goal("a");
+    check(actor.evaluate_actions(d, {patrol}).scores[0].score == -.25);
+}
+
+static void compare_goals(int count) {
+    Random rng("harbor/goals");
+    Character actor("guard", {}, true);
+    auto decision = actor.respond({.time = 0, .label = "cue", .danger = .6});
+    actor.set_goal({"a"});
+    actor.set_goal({.name = "c", .motivation = decision.self_preservation});
+    const std::vector<std::string> names{"x", "y", "z", "w"};
+    OutcomeLearner model(names);
+    uint64_t token = 0;
+    for (int i = 0; i < count; ++i) {
+        if (i % 5 == 0) {
+            int phase = i / 5 % 10;
+            double x = rng.uniform();
+            if (phase == 0 || phase == 5)
+                actor.set_goal({"b", x});
+            else if (phase == 1)
+                actor.update_goal("b", {.progress = x});
+            else if (phase == 2 || phase == 3 || phase == 8)
+                actor.update_goal("b", {.active = phase == 3});
+            else if (phase == 4)
+                actor.update_goal("b", {.progress = 1});
+            else if (phase == 6)
+                actor.update_goal("a", {.priority = x});
+            else if (phase == 7)
+                actor.update_goal("b", {.motivation = x});
+            else
+                actor.remove_goal("b");
+            if (token)
+                model.resolve(token, 2 * x - 1);
+            token = model.record(names[i % 4]);
+            if (phase == 2) {
+                auto state = actor.save();
+                actor = Character::restore(state);
+                check(actor.save() == state);
+                model = OutcomeLearner::restore(model.save());
+            }
+        }
+        std::vector<Action> options;
+        for (const auto &key : names) {
+            Action a{.name = key,
+                     .bias = rng.uniform(-1, 1),
+                     .avoidance = rng.uniform(-1, 1),
+                     .available = rng.uniform() > .2};
+            for (auto goal : {"c", "a", "b"})
+                a.goals.emplace_back(goal, rng.uniform(-1, 1));
+            options.push_back(std::move(a));
+        }
+        if (i % 50 == 0)
+            options = {{.name = "x", .goals = {{"a", .5}}},
+                       {.name = "y", .goals = {{"a", std::nextafter(.5, 1.)}}}};
+        auto r = actor.evaluate_actions(decision, options, &model, "", i % 2 ? .3 : 0);
+        std::string all, active, order, excluded;
+        for (const auto &g : actor.goals()) {
+            all += g.name;
+            if (g.active)
+                active += g.name;
+        }
+        for (const auto &s : r.ranked())
+            order += s.name;
+        for (const auto &name : r.excluded)
+            excluded += name;
+        std::cout << all << " " << active << " " << r.best.value_or("-") << " "
+                  << (order.empty() ? "-" : order) << " " << (excluded.empty() ? "-" : excluded);
+        for (const auto &g : actor.goals())
+            std::cout << " " << g.effective_priority();
+        for (const auto &s : r.scores)
+            std::cout << " " << s.goal_utility;
+        for (const auto &s : r.scores)
+            std::cout << " " << s.score;
+        std::cout << "\n";
+    }
+}
+
+int main(int argc, char **argv) {
+    check_goals();
     std::cout << std::setprecision(17);
     if (argc > 1)
         for (int length : {111, 112, 119, 120, 240})
@@ -426,6 +561,8 @@ int main(int argc, char **) {
                     s.hesitation, s.avoidance, s.withdrawal, s.initiative, s.learned,
                     s.probability.value_or(-1));
         }
+        if (argc > 2)
+            compare_goals(std::stoi(argv[2]));
         compare_actions();
     }
 }
