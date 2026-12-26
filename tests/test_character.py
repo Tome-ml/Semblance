@@ -2,11 +2,13 @@ import json
 import math
 import pickle
 import unittest
-from dataclasses import asdict, replace
+from copy import copy, deepcopy
+from dataclasses import asdict, fields, replace
 from decimal import Decimal
 
 from semblance import (
     Action,
+    ActionScore,
     Character,
     Expectation,
     Experience,
@@ -213,6 +215,7 @@ class Relationships(unittest.TestCase):
         self.assertEqual(result.ranked[0].name, result.best)
         self.assertEqual(pickle.loads(pickle.dumps(result)), result)
         self.assertEqual(asdict(a)["social"]["trust"], a.social.trust)
+        original = deepcopy(result)
         model.resolve(token, 0)
         for active in (False, True):
             g.update_goal("protect", active=active)
@@ -222,6 +225,8 @@ class Relationships(unittest.TestCase):
             )
         g.interact(Interaction(6, "third", "c"))
         self.assertEqual(g.relationship("a").familiarity, 0)
+        self.assertEqual(result, original)
+        self.assertEqual(result.ranked[0], a)
 
     def test_eviction_removal_and_duplicate_window(self):
         g = self.guard
@@ -335,6 +340,34 @@ class Actions(unittest.TestCase):
     def setUp(self):
         self.guard = Character("guard", learning=True, physiology=Profile())
         self.decision = self.guard.respond(Experience(1, "cargo", -0.2, 0.3, True, danger=0.6))
+
+    def test_score_record_and_legacy_view(self):
+        values = ("a", 0.5, 0.1, 0.2, -0.1, 0.05, 0.15, 0.0, 0.1, 0.0, None)
+        score = ActionScore(*values)
+        self.assertEqual(tuple(score), (*values, 0.0, ()))
+        self.assertEqual(score[::-2], tuple(score)[::-2])
+        self.assertRaises(IndexError, score.__getitem__, 13)
+        self.assertRaises(IndexError, score.__getitem__, -14)
+        self.assertNotEqual(score, tuple(score))
+        self.assertRaises(TypeError, hash, score)
+        self.assertEqual(copy(score), score)
+        social = replace(score, social_utility=0.25)
+        self.assertEqual(social[:], score[:])
+        self.assertNotEqual(social, score)
+        self.assertEqual(ActionScore(**asdict(social)), social)
+        self.assertEqual(len(fields(score)), 15)
+        self.assertEqual(score.__getstate__(), (None, asdict(score)))
+        for field in fields(score):
+            self.assertRaises(AttributeError, setattr, score, field.name, None)
+            self.assertRaises(AttributeError, delattr, score, field.name)
+
+    def test_zero_contributions_preserve_sign_and_type(self):
+        d = replace(self.decision, cooperation=-0.0, initiative=1)
+        action = Action("wait", initiative=0, withdrawal=-0.0)
+        (s,) = self.guard.evaluate_actions(d, [action]).scores
+        self.assertIs(type(s.initiative), int)
+        self.assertEqual(math.copysign(1, s.cooperation), -1)
+        self.assertEqual(math.copysign(1, s.withdrawal), -1)
 
     def test_eligibility_and_stable_ranking(self):
         evaluate = self.guard.evaluate_actions

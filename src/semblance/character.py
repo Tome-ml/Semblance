@@ -9,6 +9,7 @@ from .decisions import (
     ActionEvaluation,
     Decision,
     Goal,
+    _score_actions,
     tendencies,
 )
 from .emotion import Emotion, EmotionalState
@@ -249,7 +250,7 @@ class Character:
             decision.withdrawal,
             decision.initiative,
         ):
-            if not valid(value, 0, 1):
+            if (type(value) is not float and type(value) is not int) or not 0 <= value <= 1:
                 raise ValueError("Expected decision tendencies in [0, 1]")
         if not isinstance(context, str) or not valid(influence, 0, 1):
             raise ValueError("Expected a named context and influence in [0, 1]")
@@ -257,7 +258,11 @@ class Character:
             raise TypeError("Expected an OutcomeLearner")
         if influence and (not self.learning or learner is None):
             raise ValueError("Positive influence requires learning and an OutcomeLearner")
-        if isinstance(actions, (Set, str, bytes)):
+        if (
+            type(actions) is not list
+            and type(actions) is not tuple
+            and isinstance(actions, (Set, str, bytes))
+        ):
             raise TypeError("Supply actions in tie-breaking order")
         eligible = []
         excluded = []
@@ -279,19 +284,17 @@ class Character:
         probabilities = None
         if learner is not None and eligible:
             probabilities, _ = learner._distribution(context, [a.name for a in eligible])
-        scores = []
-        best = None
-        goals = self._goals
-        people = self._social.people
-        for action in eligible:
-            probability = probabilities[action.name] if probabilities else None
-            entry = action._score(
-                decision, probability, influence, goals, explain, other_id, people
-            )
-            scores.append(entry)
-            if best is None or entry.score > best.score:
-                best = entry
-        return ActionEvaluation(best.name if best else None, tuple(scores), tuple(excluded))
+        return _score_actions(
+            decision,
+            eligible,
+            excluded,
+            probabilities,
+            influence,
+            self._goals,
+            explain,
+            other_id,
+            self._social.people,
+        )
 
     def respond_choice(
         self, event: Experience, learner: OutcomeLearner, *, influence: float
