@@ -199,7 +199,7 @@ An alignment from −1 to 1 says how much an action harms or helps a goal. Missi
 - `social_utility` is the signed subtotal after the cap. With explanations enabled and a target supplied, `social.relationship` identifies the person and their evidence. The four fields on `social` give the signed products before the cap. Otherwise `social` is empty.
 - Give every action a unique, nonblank name without null characters, even if it's unavailable. Supply actions in an ordered collection and use a Boolean flag for availability. Numeric inputs must be finite (plain `int` or `float` in Python). Python raises `ValueError` or `TypeError` for invalid inputs. C++ throws `std::invalid_argument`.
 
-**Upgrading from 0.5.0.** Python's `ActionScore` is a slotted dataclass. Named fields, indexing and 13-value unpacking still work. Read the new fields by name. Code relying on tuple identity, hashing or `_asdict()` needs to switch to named fields or `dataclasses.asdict`. Recompile C++ clients against the matching SDK. New aggregate fields follow the old ones. Use member access for aggregates whose structured bindings depended on the old field count.
+**Upgrading from 0.5.0.** Python's `ActionScore` is a frozen slotted dataclass. Named fields, indexing and 13-value unpacking still work. Read the new fields by name. Code relying on tuple identity, hashing or `_asdict()` needs to switch to named fields or `dataclasses.asdict`. Recompile C++ clients against the matching SDK. New aggregate fields follow the old ones. Use member access for aggregates whose structured bindings depended on the old field count.
 
 ### Learn from the executed action
 
@@ -223,7 +223,7 @@ Utility scores express your game's priorities. The research below measures psych
 - Set `recall=False` on a response to ignore memory, or `recall_outcomes=False` on the character to use familiarity alone.
 - Enable **`learning=True`** to update Bayesian risk estimates. Use a binary `adverse_outcome` (`outcome` in C++) in place of `consequence`, or call `guard.learn("delivery", adverse=True)` for separate evidence. Record each result once.
 
-`memory_limit` bounds the event history and recall traces. The same limit applies to remembered social signal IDs. Without a limit, these records can grow indefinitely. Characters retain at most 32 contexts and 64 recent signal sources. Their cue strength and balance halve every 120 seconds. These limits are independent of persistent relationships. Bayesian expectations and Python preference histories keep each distinct key you supply.
+`memory_limit` bounds the event history and recall traces. The same limit applies to remembered social signal IDs. A valid signal below the reaction threshold still uses its ID. A rejected signal leaves the ID available for a corrected retry. In Python, supply finite `int` or `float` values for signal time and intensity. Without a memory limit, these records can grow indefinitely. Characters retain at most 32 contexts and 64 recent signal sources. Their cue strength and balance halve every 120 seconds. These limits are independent of persistent relationships. Bayesian expectations and Python preference histories keep each distinct key you supply.
 
 Python's `replay()` returns responses from a fresh character and leaves the caller unchanged. To continue a session, rebuild the character from the original events. Repeat calls to `advance()` and any learning calls at their original points in the sequence.
 

@@ -190,6 +190,8 @@ class Character:
     def receive(
         self, signal: SocialSignal, *, recall: bool = True, expectation: Expectation | None = None
     ) -> Decision | None:
+        if not isinstance(signal, SocialSignal):
+            raise TypeError("Expected a SocialSignal")
         if (
             signal.recipient != self.character_id
             or signal.source == self.character_id
@@ -199,12 +201,15 @@ class Character:
         if expectation is not None and not isinstance(expectation, Expectation):
             raise TypeError("Expected an Expectation")
         before = self.emotion_at(signal.time_seconds)
-        event = self._social.interpret(
+        event, trace, load = self._social.interpret(
             signal, self.personality, before, recall, expectation if self.learning else None
         )
+        decision = None
         if event:
             # The social prior already shaped susceptibility
-            return self._apply(event, before, None, decide=True, recall=recall)
+            decision = self._apply(event, before, None, decide=True, recall=recall)
+        self._social.record(signal, trace, load)
+        return decision
 
     def respond(
         self, event: Experience, *, recall: bool = True, expectation: Expectation | None = None

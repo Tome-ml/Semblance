@@ -1,7 +1,8 @@
 import json
 import math
+import pickle
 import unittest
-from dataclasses import replace
+from dataclasses import asdict, replace
 from decimal import Decimal
 
 from semblance import (
@@ -97,6 +98,59 @@ class Relationships(unittest.TestCase):
             g.receive(replace(cue, event_id=str(i), source=f"s{i}", time_seconds=50 * i + 3))
         self.assertEqual(g.save_relationships(), before)
 
+    def test_signal_failure_does_not_evict_or_consume_ids(self):
+        for trust in (False, True):
+            g = Character("g", memory_limit=1, learning=True, physiology=Profile())
+            g.learn("social alarm", True)
+            g.interact(Interaction(1, "met", "a", reliability=1))
+            a = SocialSignal(2, "A", "a", "g", "alarm", 0.8, trust)
+            b = replace(a, time_seconds=20, event_id="B")
+            self.assertIsNotNone(g.receive(a))
+            before = pickle.dumps(g)
+            for field in ("intensity", "time_seconds"):
+                for value in (Decimal("0.8"), True, math.nan, math.inf, 10**400):
+                    with self.assertRaises(ValueError):
+                        g.receive(replace(b, **{field: value}))
+            self.assertRaises(ValueError, g.receive, replace(b, time_seconds=1))
+            self.assertIsNone(g.receive(replace(b, recipient="other")))
+            self.assertIsNone(g.receive(replace(b, source="g")))
+            self.assertIsNone(g.receive(a))
+            self.assertEqual(pickle.dumps(g), before)
+            self.assertIsNotNone(g.receive(b))
+            self.assertIsNone(g.receive(b))
+            self.assertIsNotNone(g.receive(replace(a, time_seconds=40)))
+            self.assertIsNone(g.receive(replace(b, time_seconds=60, intensity=0)))
+            self.assertIsNone(g.receive(replace(b, time_seconds=80)))
+            self.assertEqual(g.experience_count, 3)
+
+    def test_mixed_retries_eviction_and_restore(self):
+        control, g = (Character("g", memory_limit=2, relationship_limit=1) for _ in range(2))
+        actions = [Action("allow", trust=1), Action("inspect")]
+        for i in range(1, 70):
+            who, previous = ("a", "b") if i % 2 else ("b", "a")
+            event = Interaction(
+                i, str(i), who, reliability=i % 2, recipient_id="peer" if i % 3 else None
+            )
+            signal = SocialSignal(i, str(i), who, "g", "alarm", 0.8, True)
+            before = g.save_relationships()
+            self.assertRaises(ValueError, g.interact, replace(event, other_id="g"))
+            self.assertEqual(g.save_relationships(), before)
+            self.assertTrue(g.interact(event))
+            self.assertFalse(g.interact(event))
+            self.assertIsNone(g.relationship(previous).last_time)
+            self.assertRaises(ValueError, g.receive, replace(signal, time_seconds=i - 0.5))
+            g.restore_relationships(g.save_relationships())
+            control.interact(event)
+            self.assertEqual(g.save_relationships(), control.save_relationships())
+            expected = control.receive(signal)
+            actual = g.receive(signal)
+            self.assertEqual(actual, expected)
+            if actual:
+                self.assertEqual(
+                    g.evaluate_actions(actual, actions, other_id=who, explain=True),
+                    control.evaluate_actions(expected, actions, other_id=who, explain=True),
+                )
+
     def test_scoring_purity_targets_and_goals(self):
         g = self.guard
         d = g.respond(Experience(0, "visit", -0.2, 0.3, True))
@@ -148,6 +202,17 @@ class Relationships(unittest.TestCase):
                 self.assertEqual((s[0], s[1], s[-1]), (s.name, s.score, s.goals))
             self.assertIsNone(g.evaluate_actions(d, actions, other_id="a").scores[0].social)
         self.assertEqual(state(), before)
+        for record, field in (
+            (a, "score"),
+            (a, "social_utility"),
+            (a.goals[0], "contribution"),
+            (a.social, "trust"),
+            (a.social.relationship.direct, "count"),
+        ):
+            self.assertRaises(AttributeError, setattr, record, field, -1)
+        self.assertEqual(result.ranked[0].name, result.best)
+        self.assertEqual(pickle.loads(pickle.dumps(result)), result)
+        self.assertEqual(asdict(a)["social"]["trust"], a.social.trust)
         model.resolve(token, 0)
         for active in (False, True):
             g.update_goal("protect", active=active)
@@ -210,6 +275,23 @@ class Relationships(unittest.TestCase):
         self.assertRaises(ValueError, SocialSignal, 1, "x", "a", "g", "alarm", 1, 1)
         self.assertEqual(g.save_relationships(), before)
         self.assertTrue(g.interact(event))
+
+    def test_snapshot_rejects_impossible_support_and_stale_full_table(self):
+        g = Character("g", relationship_limit=1)
+        for t, who in enumerate("baa"):
+            g.interact(Interaction(t, str(t), who, reliability=0.25))
+        saved = g.save_relationships()
+        for when, exposure, reliability, benefit in (
+            (1, 2, 2, 0),
+            (2, 2, 0.5, 0),
+            (2, 1, 0.5, 0.6),
+        ):
+            snapshot = json.loads(saved)
+            row = snapshot[5][0]
+            row[1] = when
+            row[2][1], row[2][3], row[2][5] = exposure, reliability, benefit
+            self.assertRaises(ValueError, g.restore_relationships, json.dumps(snapshot))
+            self.assertEqual(g.save_relationships(), saved)
 
     def test_snapshot_validation_and_count_limit(self):
         g = self.guard

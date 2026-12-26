@@ -1,6 +1,7 @@
 from collections import deque
 from dataclasses import dataclass
 from math import isfinite
+from sys import float_info
 
 from .learning.expectations import Expectation
 from .physiology import valid
@@ -25,7 +26,9 @@ class SocialSignal:
             raise ValueError("Missing social observation identity")
         if self.expression not in ("alarm", "reassurance", "ambiguity"):
             raise ValueError("Unknown expression")
-        if not isfinite(self.time_seconds) or not 0 <= self.intensity <= 1:
+        if not valid(self.time_seconds, -float_info.max, float_info.max) or not valid(
+            self.intensity, 0, 1
+        ):
             raise ValueError("Invalid observation time or intensity")
 
 

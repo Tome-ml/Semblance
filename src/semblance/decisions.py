@@ -188,7 +188,7 @@ class Action:
         )
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class ActionScore:
     """Each tendency field holds its signed contribution to the score."""
 
@@ -207,6 +207,13 @@ class ActionScore:
     goals: tuple[GoalContribution, ...] = ()
     social_utility: float = 0.0
     social: SocialContribution | None = None
+
+    # Keep the slotted pickle state used by 0.6.0.
+    __getstate__ = object.__getstate__
+    __hash__ = None
+
+    def __setstate__(self, state):
+        self.__init__(**state[1])
 
     # Keep the 0.5.0 positional view fixed as named fields grow
     def __iter__(self):

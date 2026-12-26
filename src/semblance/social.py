@@ -1,5 +1,6 @@
 import json
 from dataclasses import KW_ONLY, dataclass
+from math import ceil
 from sys import float_info
 from typing import NamedTuple
 
@@ -86,15 +87,27 @@ class _Evidence(NamedTuple):
             or not 0 <= e.count <= _MAX_COUNT
             or not valid(e.exposure, 0, e.count)
             or bool(e.count) != bool(e.exposure)
-            or not all(
-                valid(w, 0, e.exposure) and (e.count != 1 or w == 0 or w == e.exposure)
-                for w in (e.reliability_weight, e.benefit_weight, e.harm_weight)
-            )
+            or not valid(e.reliability_weight, 0, e.exposure)
+            or not valid(e.benefit_weight, 0, e.exposure)
+            or not valid(e.harm_weight, 0, e.exposure)
             or not valid(e.reliability, 0, e.reliability_weight)
             or not valid(e.benefit, -e.benefit_weight, e.benefit_weight)
             or not valid(e.harm, 0, e.harm_weight)
         ):
             raise ValueError("Invalid relationship evidence")
+        partial = None
+        for w in (e.reliability_weight, e.benefit_weight, e.harm_weight):
+            if w == 0 or w == e.exposure:
+                continue
+            # At least ceil(w) observations reported this outcome, and at least one omitted it.
+            maximum = w + (e.count - ceil(w))
+            rounding = e.count * e.exposure * float_info.epsilon if e.count > 2 else 0
+            if w > e.count - 1 or e.exposure > maximum + rounding:
+                raise ValueError("Inconsistent evidence weight")
+            if e.count == 2:
+                if partial is not None and w != partial and w + partial != e.exposure:
+                    raise ValueError("Inconsistent observation weights")
+                partial = w
         return e
 
 
@@ -250,10 +263,10 @@ class SocialMemory:
             total += d.count + w.count
             people[other] = Relationship(other, when, d, w, recipient)
             previous = when
-        if len(ids) < _LIMIT and (
-            total > len(ids) or (total and total == len(ids) and previous != last)
-        ):
+        if len(ids) < _LIMIT and total > len(ids):
             raise ValueError("Inconsistent interaction history")
+        if (len(rows) == cap or (0 < total == len(ids) < _LIMIT)) and previous != last:
+            raise ValueError("Inconsistent last interaction")
         self.people, self.capacity, self._last, self._events = people, cap, last, events
 
     def seen(self, event_id):
@@ -263,9 +276,8 @@ class SocialMemory:
         now = signal.time_seconds
         if signal.use_trust:
             _identifier(signal.source)
-            if not valid(now, self._last or 0, float_info.max) or not valid(signal.intensity, 0, 1):
-                raise ValueError("Invalid trust signal time or intensity")
-        _remember(self._received, signal.event_id, None, self.limit)
+            if now < (self._last or 0):
+                raise ValueError("Trust signal precedes relationship history")
         elapsed = now - self._social_time if self._social_time is not None else 0
         load = self._social_load * 0.5 ** (elapsed / 20)
         susceptibility = traits.social_susceptibility
@@ -289,15 +301,11 @@ class SocialMemory:
             susceptibility = _unit(susceptibility * (1 + source.trust))
         weight = signal.intensity * susceptibility * (1 - load)
         if weight < 0.01:
-            return None
-        if recall:
-            relationship = (now, strength + signal.intensity, balance + cue * signal.intensity)
-            _remember(self._cues, signal.source, relationship, min(64, self.limit or 64))
-        self._social_load, self._social_time = load + weight, now
+            return None, None, None
         valence *= 1 - max(0, before.valence if valence > 0 else -before.valence)
         if arousal < 0:
             arousal *= before.arousal
-        return Experience(
+        event = Experience(
             now,
             "social " + signal.expression,
             valence,
@@ -310,3 +318,15 @@ class SocialMemory:
             external_prior=expectation,
             other_id=signal.source,
         )
+        trace = None
+        if recall:
+            trace = (now, strength + signal.intensity, balance + cue * signal.intensity)
+        return event, trace, load + weight
+
+    def record(self, signal, trace, load):
+        # Even a signal below the reaction threshold consumes its ID.
+        _remember(self._received, signal.event_id, None, self.limit)
+        if trace is not None:
+            _remember(self._cues, signal.source, trace, min(64, self.limit or 64))
+        if load is not None:
+            self._social_load, self._social_time = load, signal.time_seconds

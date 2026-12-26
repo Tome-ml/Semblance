@@ -3,7 +3,9 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace semblance {
 namespace {
@@ -401,8 +403,18 @@ Character Character::restore(std::string_view bytes) {
               (c.history.size() == 1 || event.time >= c.history[c.history.size() - 2].time));
         validate(event);
     }
-    for (auto n = in.number(bound); n; --n)
-        in(c.received.emplace_back());
+    std::unordered_set<std::string_view> ids;
+    for (auto n = in.number(bound); n; --n) {
+        auto &key = c.received.emplace_back();
+        in(key);
+        check(!key.empty() && ids.insert(key).second);
+    }
+    if (c.social_time)
+        check(c.time && *c.social_time <= *c.time && c.social_load >= .01 && count &&
+              !c.received.empty());
+    else
+        check(!c.social_load);
+    ids.clear();
     for (auto n = in.number(retained); n; --n) {
         auto &t = c.traces.emplace_back();
         in(t.key, t.time, t.amount, t.impact);
@@ -419,7 +431,13 @@ Character Character::restore(std::string_view bytes) {
         for (auto n = in.number(std::min(bound, maximum)); n; --n) {
             auto &t = list->emplace_back();
             in(t.key, t.time, t.amount, t.impact);
-            check((list == &c.places ? valid_context(t.key) : !t.key.empty()) && t.amount >= 0);
+            if (list == &c.places)
+                check(valid_context(t.key) && t.amount >= 0);
+            else
+                check(!t.key.empty() && t.key != c.identity && ids.insert(t.key).second &&
+                      c.social_time && t.time <= *c.social_time && t.amount > 0 &&
+                      std::abs(t.impact) <= t.amount &&
+                      (list->size() == 1 || t.time >= (*list)[list->size() - 2].time));
         }
     }
     for (auto &channel : c.beliefs) {
@@ -478,8 +496,22 @@ Character Character::restore(std::string_view bytes) {
                       a.reliability <= a.reliability_weight &&
                       std::abs(a.benefit) <= a.benefit_weight && a.harm >= 0 &&
                       a.harm <= a.harm_weight);
-                for (double w : {a.reliability_weight, a.benefit_weight, a.harm_weight})
-                    check(w <= a.exposure && (a.count != 1 || w == 0 || w == a.exposure));
+                double partial = 0;
+                for (double w : {a.reliability_weight, a.benefit_weight, a.harm_weight}) {
+                    check(w <= a.exposure);
+                    if (!w || w == a.exposure)
+                        continue;
+                    // Each reported or omitted observation weighs at most one.
+                    const double upper = w + (a.count - std::ceil(w));
+                    const double rounding =
+                        a.count > 2 ? a.count * a.exposure * std::numeric_limits<double>::epsilon()
+                                    : 0;
+                    check(w <= a.count - 1 && a.exposure <= upper + rounding);
+                    if (a.count == 2) {
+                        check(!partial || w == partial || w + partial == a.exposure);
+                        partial = w;
+                    }
+                }
             }
             auto observations = r.direct.count + r.witnessed.count;
             check(observations && observations <= maximum &&
@@ -490,8 +522,9 @@ Character Character::restore(std::string_view bytes) {
             c.people.push_back(std::move(r));
         }
         if (recent < social_limit)
-            check(total <= recent &&
-                  (!total || total != recent || previous == *c.last_interaction));
+            check(total <= recent);
+        if (size == c.capacity || (total && total == recent && recent < social_limit))
+            check(previous == *c.last_interaction);
     }
     check(in.data.empty());
     return c;

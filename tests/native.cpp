@@ -219,6 +219,30 @@ static void compare_goals(int count) {
 }
 
 static void check_relationships() {
+    Character one("g", {}, true, 1, Profile{}, true, 1);
+    one.interact({1, "met", "b"});
+    one.interact({2, "one", "a", {}, .25});
+    one.interact({3, "two", "a", {}, .25});
+    for (auto [offset, value] : {std::pair{145, 2.}, std::pair{112, .5}}) {
+        auto bad = one.save();
+        set_number(bad, bad.size() - offset, std::bit_cast<uint64_t>(value));
+        rejects([&] { Character::restore(bad); });
+    }
+    for (bool trust : {false, true}) {
+        auto actor = one;
+        SocialSignal first{4, "first", "a", "g", Expression::alarm, .8, trust};
+        check(actor.receive(first).has_value());
+        auto before = actor.save();
+        for (auto bad : {-1., 2., std::numeric_limits<double>::quiet_NaN(),
+                         std::numeric_limits<double>::infinity()})
+            rejects([&] { actor.receive({5, "next", "a", "g", Expression::alarm, bad, trust}); });
+        check(actor.save() == before);
+        actor = Character::restore(before);
+        SocialSignal next{5, "next", "a", "g", Expression::alarm, .8, trust};
+        check(!actor.receive(first) && actor.receive(next) && !actor.receive(next));
+        check(!actor.receive({6, "quiet", "a", "g", Expression::alarm, 0, trust}));
+        check(!actor.receive({7, "quiet", "a", "g", Expression::alarm, 1, trust}));
+    }
     Character g("g", {}, true, 2, Profile{}, true, 2);
     auto d = g.respond({0, "visit", -.2, .1, true});
     check(!g.relationship("a").last_time && !g.relationship("a").trust());
@@ -285,6 +309,18 @@ static void check_relationships() {
     g = Character::restore(full);
     rejects([&] { g.interact({5, "retry", "b"}); });
     check(g.save() == full && g.interact({5, "retry", "a"}));
+
+    g.receive({6, "11111111", "wire", "g", Expression::alarm, .6});
+    g.receive({7, "22222222", "wire", "g", Expression::alarm, .6});
+    auto signals = g.save();
+    auto duplicate = signals;
+    set_number(duplicate, duplicate.find("22222222"), 0x3131313131313131ULL);
+    rejects([&] { Character::restore(duplicate); });
+    for (auto offset : {0, 16}) {
+        auto bad = signals;
+        set_number(bad, bad.rfind("wire") + 4 + offset, std::bit_cast<uint64_t>(100.));
+        rejects([&] { Character::restore(bad); });
+    }
 }
 
 static void compare_relationships(int count) {
