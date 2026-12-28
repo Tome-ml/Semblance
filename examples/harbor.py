@@ -87,6 +87,51 @@ def watch(guard, time):
     compare("Ada")
 
 
+def warnings():
+    guard = Character("guard", adaptation=True)
+    options = (Action("inspect", self_preservation=1), Action("continue", bias=0.35))
+    print("\nQuay bell  |  Same personality, fresh emotions, ordinary recall off")
+    print("After               Cue  Self-preservation   Guard     Control")
+    tick = 0
+
+    def compare(stage, label="bell", danger=0.5):
+        # Start both probes at rest to isolate the effect of the saved evidence
+        probe = Character("guard", guard.personality)
+        probe.restore_adaptation(guard.save_adaptation())
+        control = Character("guard", guard.personality)
+        cue = probe.adaptation_at(label, tick, danger)
+        event = Experience(tick, label, 0, 0, danger=danger)
+        decision = probe.respond(event, recall=False)
+        plain = control.respond(event, recall=False)
+        print(
+            f"{stage:<18} {cue.effective:.3f}  {decision.self_preservation:.3f} vs "
+            f"{plain.self_preservation:.3f}     {probe.evaluate_actions(decision, options).best:<9} "
+            f"{control.evaluate_actions(plain, options).best}"
+        )
+
+    def bells(count, harm):
+        nonlocal tick
+        for _ in range(count):
+            tick += 1
+            guard.observe(Experience(tick, "bell", 0, 0, harm, danger=0.5, adaptation_id=tick))
+
+    original = guard.personality
+    compare("First warning")
+    bells(6, False)
+    compare("Six false alarms")
+    compare("Immediate danger", danger=1)
+    bells(1, True)
+    compare("One incident")
+    bells(4, True)
+    compare("Four more")
+    compare("Patrol", "patrol")
+    bells(1, False)
+    compare("Confirmed safe")
+    tick += 3 * 3600
+    compare("Three hours later")
+    print("Original caution:", original.caution, "Current:", guard.personality.caution)
+
+
 def play(commands):
     guard = Character("harbor", memory_limit=32, learning=True)
     control = Character("harbor", memory_limit=32)
@@ -152,3 +197,5 @@ if __name__ == "__main__":
         print("Type honest (+1 coin) or smuggle (+3 if passed, -2 if caught).")
         print("Use switch to change couriers, wait to skip ten minutes or alarm to end on patrol.")
     play(sys.stdin if args.play else REPLAY)
+    if not args.play:
+        warnings()

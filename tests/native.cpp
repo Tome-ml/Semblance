@@ -121,7 +121,7 @@ static void check_goals() {
         rejects([&] { actor.evaluate_actions(d, {cover}); });
     }
     check(actor.save() == saved);
-    // Two one-byte names, three doubles and a flag per SC03 record
+    // Each SC03 record stores two names of one byte each, three doubles and a flag
     for (auto [offset, value] : std::vector<std::pair<size_t, uint64_t>>{
              {84, 65}, {33, std::bit_cast<uint64_t>(-1.)}, {17, std::bit_cast<uint64_t>(1.)}}) {
         auto bad = saved;
@@ -407,7 +407,214 @@ static void compare_relationships(int count) {
     }
 }
 
+static void check_adaptation() {
+    Character g("g", {}, true, 4, Profile{});
+    Experience e{.time = 1, .label = "bell", .danger = .5, .weight = .5, .adaptation_id = 1};
+    const auto original = g.save();
+    rejects([&] { g.respond(e); });
+    check(g.save() == original);
+    g.set_adaptation(true);
+    check(g.respond(e).appraisal.danger == .5);
+    auto saved = g.save();
+    check(saved.starts_with("SC05") && g.adaptation_at("bell", 2).pending_id == 1);
+    rejects([&] { g.respond(e); });
+    rejects([&] { g.resolve_adaptation(1, 0, true); });
+    rejects([&] { g.resolve_adaptation(1, NAN, true); });
+    rejects([&] { g.resolve_adaptation(2, 1, true); });
+    rejects([&] { g.adaptation_at("", 1); });
+    rejects([&] { g.adaptation_at("bell", 1, INFINITY); });
+    e.adaptation_id = 2;
+    e.consequence = 1;
+    rejects([&] { g.respond(e); });
+    check(g.save() == saved);
+    // The tail holds the update time, signed response, pending weight, ID and count
+    for (auto [offset, value] :
+         std::vector<std::pair<size_t, uint64_t>>{{48, std::bit_cast<uint64_t>(2.)},
+                                                  {40, std::bit_cast<uint64_t>(.1)},
+                                                  {32, 0},
+                                                  {32, std::bit_cast<uint64_t>(.25)},
+                                                  {24, 2},
+                                                  {16, 1},
+                                                  {60, 33},
+                                                  {84, std::bit_cast<uint64_t>(2.)}}) {
+        auto bad = saved;
+        set_number(bad, bad.size() - offset, value);
+        rejects([&] { Character::restore(bad); });
+    }
+    auto restored = Character::restore(saved);
+    for (auto p : {&g, &restored}) {
+        p->resolve_adaptation(1, 2, true);
+        rejects([&] { p->resolve_adaptation(1, 2, false); });
+        auto a = p->adaptation_at("bell", 3602);
+        check(a.tendency == .0625 && a.retention == .5 && a.observations == 1 && !a.pending_id);
+        check(p->adaptation_at("bell", 2, 1).effective == 1);
+        check(p->adaptation_at("gate", 2).contribution() == 0);
+        p->set_adaptation(false);
+        check(p->adaptation_at("bell", 2).contribution() == 0);
+        *p = Character::restore(p->save());
+        p->set_adaptation(true);
+        check(p->respond({2, "bell", 0, 0}, false).appraisal.danger == .0625);
+        check(p->expectation("bell").observations == 0);
+    }
+    check(g.save() == restored.save());
+    for (uint64_t i = 2; i <= 34; ++i)
+        g.observe({.time = 3, .label = std::to_string(i), .adaptation_id = i});
+    rejects([&] { g.resolve_adaptation(2, 3, true); });
+    check(!g.adaptation_at("bell", 3).observations);
+    g.resolve_adaptation(3, 3, true);
+    g.reset_adaptation("3");
+    check(!g.adaptation_at("3", 3).observations);
+    g.reset_adaptation();
+    rejects([&] { g.resolve_adaptation(34, 3, false); });
+    e.consequence.reset();
+    e.time = 4;
+    e.adaptation_id = (1ULL << 53);
+    rejects([&] { g.observe(e); });
+    --e.adaptation_id;
+    g.observe(e);
+    g.resolve_adaptation(e.adaptation_id, 4, false);
+    check(Character::restore(g.save()).save() == g.save());
+}
+
+static void check_feedback_timing() {
+    Character a("g", {}, true, 1), b("g", {}, true, 1);
+    a.set_adaptation(true);
+    b.set_adaptation(true);
+    Experience e{.time = 0, .label = "bell", .valence = -1, .danger = .25, .adaptation_id = 1};
+    b.respond(e);
+    b.resolve_adaptation(1, 0, true);
+    e.outcome = true;
+    a.respond(e);
+    auto first = a.respond({0, "bell", 0, 0});
+    auto second = b.respond({0, "bell", 0, 0});
+    check(first.appraisal.remembered_adversity > 0 &&
+          first.appraisal.remembered_adversity == second.appraisal.remembered_adversity);
+
+    Character pending("g");
+    pending.set_adaptation(true);
+    pending.observe({.time = 3600, .label = "bell", .outcome = true, .adaptation_id = 1});
+    pending.observe({.time = 7200, .label = "bell", .adaptation_id = 2});
+    check(Character::restore(pending.save()).adaptation_at("bell", 7200).tendency == .125);
+    for (auto [offset, value] :
+         std::vector<std::pair<size_t, double>>{{16, 0.}, {16, 5000.}, {16, 7200.}, {48, -.25}}) {
+        auto altered = pending.save();
+        set_number(altered, altered.size() - offset, std::bit_cast<uint64_t>(value));
+        rejects([&] { Character::restore(altered); });
+    }
+
+    for (uint64_t i = 1; i <= 25000; ++i)
+        a.observe({.time = i * 1e-10, .label = "bell", .adaptation_id = i + 1});
+    a.observe({.time = 1800, .label = "bell", .adaptation_id = 25002});
+    auto snapshot = a.save();
+    auto bad = snapshot;
+    set_number(bad, bad.size() - 16, std::bit_cast<uint64_t>(1801.));
+    rejects([&] { Character::restore(bad); });
+    auto copy = Character::restore(snapshot);
+    for (auto actor : {&a, &copy}) {
+        auto x = actor->adaptation_at("bell", 3600);
+        check(x.retention == .5 && x.tendency == .125 && x.pending_id == 25002);
+        actor->resolve_adaptation(25002, 3600, false);
+        check(actor->adaptation_at("bell", 3600).tendency == -.15625);
+        actor->set_adaptation(false);
+        auto saved = actor->save();
+        rejects([&] { actor->respond({3599, "bell", 0, 0}); });
+        check(actor->save() == saved);
+        actor->respond({3600, "bell", 0, 0});
+    }
+    check(a.save() == copy.save());
+
+    b.observe({.time = 1, .label = "bell", .outcome = true, .adaptation_id = 2});
+    bad = b.save();
+    set_number(bad, bad.size() - 40, std::bit_cast<uint64_t>(-.4));
+    rejects([&] { Character::restore(bad); });
+}
+
+static void compare_adaptation(int steps) {
+    Random rng("harbor/adaptation");
+    Character c("g", {}, true, 4, Profile{});
+    c.set_adaptation(true);
+    c.set_goal({"watch"});
+    double now = 0;
+    for (int i = 1; i <= steps; ++i) {
+        auto bits = uint64_t(rng.uniform() * 65536);
+        auto key = std::to_string(i <= 1024 ? 0 : bits % 40);
+        now += i % 101 == 0 ? 7200 : i % 3 ? .125 : 1e-10;
+        if (i % 97 == 0)
+            c.reset_adaptation(key);
+        if (i % 997 == 0)
+            c.reset_adaptation();
+        if (i % 11 == 0)
+            c.interact({now, std::to_string(i), "Ada", {}, double(bits % 2)});
+        if (i % 5 == 0)
+            c.update_goal("watch", {.progress = double(bits % 8) / 8});
+        bool on = i % 47 != 0;
+        c.set_adaptation(on);
+        double danger = double(bits % 17) / 16;
+        auto prior = c.adaptation_at(key, now, danger);
+        Experience e{.time = now,
+                     .label = key,
+                     .arousal = .02,
+                     .danger = danger,
+                     .weight = double(1 + bits % 4) / 4,
+                     .adaptation_id = on ? uint64_t(i) : 0};
+        if (on && (i <= 1024 || bits % 3))
+            e.outcome = i <= 512 || (i <= 1024 ? i % 2 : bits % 2);
+        auto d = c.respond(e, i % 2);
+        if (on && !e.outcome && bits % 5)
+            c.resolve_adaptation(i, now, bool(bits % 2));
+        if (i % 23 == 0)
+            c = Character::restore(c.save());
+        bool rejected = false;
+        if (i % 17 == 0 && on) {
+            auto saved = c.save();
+            try {
+                c.observe(e);
+            } catch (const std::invalid_argument &) {
+                rejected = true;
+            }
+            check(rejected && c.save() == saved);
+        }
+        auto a = c.adaptation_at(key, now);
+        auto probe = c.adaptation_at(std::to_string((bits / 40) % 40), now);
+        std::vector<Action> options{
+            {.name = "a", .self_preservation = 1},
+            {.name = "b",
+             .bias = i % 2 ? d.self_preservation : std::nextafter(d.self_preservation, 2.)},
+            {.name = "c",
+             .available = bool(i % 7),
+             .goals = {{"watch", .5}},
+             .other_id = "Ada",
+             .trust = .25}};
+        auto result = c.evaluate_actions(d, options);
+        std::string order;
+        for (auto &s : result.ranked())
+            order += s.name;
+        row(a.label, a.enabled, a.observations, a.pending_id.value_or(0), a.tendency,
+            prior.retention, prior.effective, d.appraisal.danger, d.hesitation, d.self_preservation,
+            probe.observations, probe.pending_id.value_or(0), probe.tendency, rejected,
+            *result.best, order);
+    }
+    c.set_adaptation(true);
+    for (int i = 0; i < 256; ++i) {
+        now += 30;
+        auto id = uint64_t(steps + i + 1);
+        auto d = c.respond({.time = now,
+                            .label = "bell",
+                            .valence = (i % 3 - 1) * .25,
+                            .danger = .4,
+                            .adaptation_id = id});
+        c = Character::restore(c.save());
+        auto a = c.adaptation_at("bell", now + 15, .4);
+        row(a.pending_id.value(), a.observations, a.retention, a.tendency, a.effective,
+            d.appraisal.remembered_adversity, d.self_preservation);
+        if (i % 5 == 0)
+            c.resolve_adaptation(id, now + 15, bool(i % 2));
+    }
+}
+
 int main(int argc, char **argv) {
+    check_adaptation();
+    check_feedback_timing();
     check_relationships();
     check_goals();
     std::cout << std::setprecision(17);
@@ -501,6 +708,19 @@ int main(int argc, char **argv) {
     auto fresh = scout.respond(threat, false);
     check(recalled.appraisal.expected_consequence < 0 &&
           recalled.emotion.arousal > fresh.emotion.arousal && recalled.avoidance > fresh.avoidance);
+    Character repeated("guard", {}, false, 2);
+    for (auto place : {"A", "B", "A"})
+        repeated.observe({.time = 0, .label = "bell", .location = place});
+    auto resumed = Character::restore(repeated.save());
+    for (auto actor : {&repeated, &resumed}) {
+        auto visit = [&](const char *place) {
+            return actor->respond({.time = 0, .label = "bell", .location = place})
+                .appraisal.familiarity;
+        };
+        check(visit("C") == 0 && visit("A") == 2. / 3 && visit("B") == 0);
+    }
+    check(repeated.save() == resumed.save());
+
     Character limited("sample", {}, true, 1);
     const std::string label(64, 'x');
     limited.observe({0, label, -.1, .2, true});
@@ -621,7 +841,7 @@ int main(int argc, char **argv) {
         auto history = feedback.save();
         check(OutcomeLearner::restore(history).save() == history);
         auto support = feedback.predict().evidence.at("a");
-        // First trace after the context header, immediate feedback and one-byte key
+        // The first trace follows the context header, immediate feedback and a key of one byte
         set_number(history, 130, std::bit_cast<uint64_t>(support) + 1);
         rejects([&] { OutcomeLearner::restore(history); });
     }
@@ -641,7 +861,7 @@ int main(int argc, char **argv) {
     OutcomeLearner pending({"a", "b"}, 1);
     pending.record("a", 1);
     pending.record("b");
-    // SO01 with two one-byte choices, an empty context and one pending token
+    // SO01 has two choices of one byte each, an empty context and one pending token
     constexpr size_t clock_offset = 13, context_clock_offset = 97;
     auto capped = pending.save();
     const auto pending_offset = capped.size() - 33;
@@ -681,6 +901,9 @@ int main(int argc, char **argv) {
     auto d = guard.respond({1, "cargo", -.2, .3, true, .5, .5, .6});
     Action locked{.name = "locked", .bias = 1, .available = false};
     check(!guard.evaluate_actions(d, {}).best);
+    rejects([&] { guard.evaluate_actions(d, {Action{" \t\n\r\v\f"}}); });
+    rejects([&] { guard.evaluate_actions(d, {Action{std::string("a\0b", 3)}}); });
+    check(guard.evaluate_actions(d, {Action{" a "}}).best == " a ");
     auto none = guard.evaluate_actions(d, {locked});
     check(!none.best && none.ranked().empty() && none.excluded.front() == "locked");
     Action z{"z", -.5}, other{"a", -.5};
@@ -764,5 +987,7 @@ int main(int argc, char **argv) {
         compare_actions();
         if (argc > 3)
             compare_relationships(std::stoi(argv[3]));
+        if (argc > 4)
+            compare_adaptation(std::stoi(argv[4]));
     }
 }

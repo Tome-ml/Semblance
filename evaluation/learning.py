@@ -340,7 +340,7 @@ def describe(rows, count, paired=True):
     return result
 
 
-def train(data):
+def train(data, reference=None):
     studies = np.asarray([s for s, _ in data[3]])
     full = fit(data, np.ones(len(studies), dtype=bool))
     for name, (rate, weights) in zip(reversed(CANDIDATES), _PARAMETERS, strict=True):
@@ -348,6 +348,8 @@ def train(data):
             list(full["models"][name].values()), weights, rtol=0, atol=1e-7
         ):
             raise ValueError("Runtime coefficients differ from development fit")
+    if reference is not None:
+        full = validate.replay_weights(full, reference, tolerance=1e-8)
     folds = {}
     results = {}
     held = {}
@@ -461,7 +463,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=("fit", "test"))
     parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument(
+        "--replay-fit", type=Path, help="Verify and reuse the published training fit"
+    )
     args = parser.parse_args()
+    if args.replay_fit and args.step != "fit":
+        parser.error("--replay-fit applies to the development fit only")
     root = validate.external(args.root.expanduser().resolve())
     folder = validate.external(root / "output" / "learning")
     folder.mkdir(parents=True, exist_ok=True)
@@ -488,7 +495,12 @@ def main():
         ),
     )
     if args.step == "fit":
-        full, folds, dev = train(design(development(root), 4))
+        reference = None
+        if args.replay_fit:
+            reference, expected = validate.archived_fit(args.replay_fit, info)
+        full, folds, dev = train(design(development(root), 4), reference)
+        if args.replay_fit and validate.identity(full) != expected:
+            raise ValueError("Refitted choice parameters differ from the archive")
         frozen = dict(
             **info,
             fit=full,
@@ -502,7 +514,12 @@ def main():
     else:
         frozen = json.loads(path.read_text(encoding="utf8"))
         signature = frozen.pop("freeze_sha256")
-        if signature != validate.identity(frozen) or any(frozen[k] != v for k, v in info.items()):
+        if (
+            signature != validate.identity(frozen)
+            or any(frozen[k] != v for k, v in info.items())
+            or frozen["fit_sha256"] != validate.identity(frozen["fit"])
+            or frozen["folds_sha256"] != validate.identity(frozen["folds"])
+        ):
             raise ValueError("Source, protocol, environment or fit changed since freeze")
         transfer_report = evaluate(root, protocol, frozen)
         del frozen["folds"]

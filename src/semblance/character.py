@@ -1,7 +1,9 @@
 import json
 from collections.abc import Iterable, Set
 from dataclasses import replace
+from sys import float_info
 
+from .adaptation import Adaptation, _Adaptation
 from .appraisal import Appraisal, appraise
 from .decisions import (
     _GOAL_LIMIT,
@@ -34,6 +36,7 @@ class Character:
         physiology: Profile | None = None,
         recall_outcomes: bool = True,
         relationship_limit: int = 64,
+        adaptation: bool = False,
     ):
         self.physiology = Physiology(physiology) if physiology is not None else None
         self.character_id = character_id
@@ -45,6 +48,48 @@ class Character:
         self._social = SocialMemory(memory_limit, relationship_limit)
         self._state = EmotionalState(personality)
         self._goals: dict[str, Goal] = {}
+
+        self._adaptation = None
+        self.set_adaptation(adaptation)
+
+    def set_adaptation(self, enabled: bool):
+        if type(enabled) is not bool:
+            raise ValueError("Expected a boolean adaptation flag")
+        if self._adaptation is not None:
+            self._adaptation.enabled = enabled
+        elif enabled:
+            self._adaptation = _Adaptation()
+
+    def adaptation_at(self, label: str, time_seconds: float, danger: float = 0.5) -> Adaptation:
+        """Inspect the cue before appraisal without advancing simulation time."""
+        self._check_adaptation_time(time_seconds)
+        return (self._adaptation or _Adaptation(False)).inspect(label, time_seconds, danger)
+
+    def _check_adaptation_time(self, now):
+        last = self._state._emotion_time
+        if not valid(now, 0 if last is None else max(0, last), float_info.max):
+            raise ValueError("Invalid or out-of-order adaptation time")
+
+    def resolve_adaptation(self, event_id: int, time_seconds: float, adverse: bool):
+        self._check_adaptation_time(time_seconds)
+        if self._adaptation is None:
+            raise ValueError("Adaptation disabled")
+        self._adaptation.resolve(event_id, time_seconds, adverse)
+
+    def reset_adaptation(self, label: str | None = None):
+        if label is not None:
+            _identifier(label)
+        if self._adaptation is not None:
+            if label is None:
+                self._adaptation.traces.clear()
+            else:
+                self._adaptation.traces.pop(label, None)
+
+    def save_adaptation(self) -> str:
+        return (self._adaptation or _Adaptation(False)).save()
+
+    def restore_adaptation(self, data: str):
+        self._adaptation = _Adaptation.restore(data)
 
     def interact(self, event: Interaction) -> bool:
         """Record confirmed evidence once. Return False for a retained event ID."""
@@ -151,6 +196,8 @@ class Character:
         return posterior
 
     def emotion_at(self, time_seconds: float, *, recovery_rate: float = 1.0) -> Emotion:
+        if self._adaptation is not None and (self._adaptation.enabled or self._adaptation.last_id):
+            self._adaptation.check_time(time_seconds)
         return self._state.emotion_at(time_seconds, recovery_rate=recovery_rate)
 
     def measure(self, sample: Measurement):
@@ -320,10 +367,17 @@ class Character:
         return self._apply(experience, before, experience.external_prior)
 
     def _apply(self, event, before, prior, *, decide=False, recall=True):
+        adaptation = self._adaptation
+        tag = event.adaptation_id
+        if tag:
+            if adaptation is None:
+                raise ValueError("Adaptation disabled")
+            adaptation.validate(event)
         learned = self.expectation(event.label)
         prior = prior if self.learning and prior is not None else learned
         if (
             self.learning
+            and not tag
             and event.adverse_outcome is not None
             and learned.observations >= 2**53 - 1
         ):
@@ -340,14 +394,23 @@ class Character:
                 history if recall else (0.0, 0.0, 0.0, 0.0),
                 self.physiology,
                 self.expectation,
+                adaptation if adaptation and adaptation.enabled else None,
             )
         elif self.physiology is not None:
             cue = event.danger if event.stimulus is None else event.stimulus
             self.physiology.cue(event.time_seconds, cue)
-        if self.learning and event.adverse_outcome is not None:
+        if self.learning and not tag and event.adverse_outcome is not None:
             self.learn(event.label, event.adverse_outcome)
         emotion = self._state.respond(event, before, appraisal, prior if self.learning else None)
         self._history.record(event, trace, learning=self.learning)
+        if tag:
+            adaptation.record(
+                event.label,
+                tag,
+                event.time_seconds,
+                event.weight,
+                event.adverse_outcome,
+            )
         return self.tendencies(appraisal, emotion) if decide else emotion
 
     def replay(
@@ -366,6 +429,7 @@ class Character:
             learning=self.learning if learning is None else learning,
             recall_outcomes=self.recall_outcomes,
             relationship_limit=self._social.capacity,
+            adaptation=bool(self._adaptation and self._adaptation.enabled),
         )
         results = []
         for event in observations:

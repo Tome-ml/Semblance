@@ -28,7 +28,7 @@ class Appraisal:
         )
 
 
-def appraise(event, traits, prior, history, body, expectation):
+def appraise(event, traits, prior, history, body, expectation, adaptation=None):
     count, impact, evidence, feeling = history
     familiarity = count / (1 + count)
     # Past feelings shape perceived danger but only observed consequences change confidence
@@ -50,8 +50,9 @@ def appraise(event, traits, prior, history, body, expectation):
             body.context = event.label
             response = expectation("physiology/response/" + event.label)
             body.cue(event.time_seconds, cue, familiarity, response.influence)
+    cue_danger = adaptation.apply(event) if adaptation else event.danger
     danger = _unit(
-        event.danger * (1 + 0.4 * (traits.caution - control) + 0.5 * (prior.probability - 0.5))
+        cue_danger * (1 + 0.4 * (traits.caution - control) + 0.5 * (prior.probability - 0.5))
         + 0.35 * remembered
     )
     return Appraisal(

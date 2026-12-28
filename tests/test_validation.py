@@ -39,6 +39,10 @@ class DeveloperTools(unittest.TestCase):
         self.assertIn("+0.333  inspect", replay)
         self.assertIn("witnessed 1  direct 0", replay)
         self.assertIn("Gunfire: cover Ada", replay)
+        self.assertRegex(replay, r"Six false alarms .*continue +inspect")
+        self.assertRegex(replay, r"Immediate danger +1[.]000 .*inspect +inspect")
+        self.assertRegex(replay, r"Four more .*inspect +inspect")
+        self.assertRegex(replay, r"Patrol +0[.]500 .*inspect +inspect")
         played = subprocess.check_output(
             [*demo, "--play"], input="smuggle\nwait\nhonest\nquit\nhonest\n", text=True
         )
@@ -67,6 +71,9 @@ class DeveloperTools(unittest.TestCase):
         social = subprocess.check_output([*command, "3", "--relationships", "4"], text=True)
         self.assertIn("social + goal + learn", social)
         self.assertIn("bytes/relationship", social)
+        adapted = subprocess.check_output([*command, "3", "--adaptation", "4"], text=True)
+        self.assertIn("lookup + recovery", adapted)
+        self.assertIn("resolve safe", adapted)
         invalid = subprocess.run([*command, "0"], capture_output=True, text=True)
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("must be positive", invalid.stderr)
@@ -104,6 +111,46 @@ class Continuity(unittest.TestCase):
             self.assertRaises(AssertionError, self.check_full_studies, report)
         del report["studies"]["choices"]
         self.assertRaises(AssertionError, self.check_full_studies, report)
+
+    @unittest.skipUnless(find_spec("numpy"), "Only the offline evaluation uses NumPy")
+    def test_replay_requires_the_same_protocol_and_refit(self):
+        for name in ("results.json", "learning_results.json"):
+            path = EVALUATION / name
+            report = json.loads(path.read_bytes())
+            studies = report.get("studies")
+            weights, digest = validate.archived_fit(path, report, studies=studies)
+            self.assertEqual(digest, report["fit_sha256"])
+            self.assertNotIn("transfer", weights)
+            self.assertNotIn("development", weights)
+            for key in ("protocol_sha256", "dataset_sha256", "seed"):
+                self.assertRaises(ValueError, validate.archived_fit, path, report | {key: None})
+            with TemporaryDirectory() as tmp:
+                bad = Path(tmp) / name
+                bad.write_text(json.dumps(report | {"results_sha256": "0" * 64}))
+                self.assertRaises(ValueError, validate.archived_fit, bad, report, studies=studies)
+                if studies:
+                    partial = dict(studies)
+                    del partial["again"]
+                    bad.write_text(
+                        json.dumps(
+                            report
+                            | {
+                                "studies": partial,
+                                "fit_sha256": validate.fit_identity(partial),
+                                "results_sha256": validate.identity(partial),
+                            }
+                        )
+                    )
+                    self.assertRaises(
+                        ValueError, validate.archived_fit, bad, report, studies=studies
+                    )
+        self.assertRaises(ValueError, validate.replay_weights, 1.0, True)
+        fitted = {"a": 0.125, "b": 0.5}
+        frozen = {"a": 0.125 + 1e-15, "b": 0.5}
+        self.assertEqual(validate.replay_weights(fitted, frozen), frozen)
+        self.assertEqual(validate.replay_weights(fitted, None), fitted)
+        for bad in ({"b": 0.5, "a": 0.125}, {"a": 0.125}, {"a": 0.25, "b": 0.5}):
+            self.assertRaises(ValueError, validate.replay_weights, fitted, bad)
 
     def test_published_sources_parameters_and_results(self):
         def read(name):
@@ -312,7 +359,7 @@ class Continuity(unittest.TestCase):
             self.assertEqual(paths[name], again.forecast_one(windows, name, reference))
         self.assertIn("cue/activity", reference["telemetry"])
         self.assertIn("activity", reference["telemetry"])
-        # Duplicating one person's identical session and blocks preserves their total weight
+        # Duplicating the same session and blocks for one person preserves their total weight
         train["p", "fps", "3"] = first * 3
         repeated = again.fit(train)
         self.assertEqual(reference.keys(), again.COMBINED.keys())

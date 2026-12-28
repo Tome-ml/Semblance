@@ -130,7 +130,7 @@ class _ScoreField:
     def __get__(self, score, owner=None):
         if score is not None:
             return score._values[self.index]
-        # Dataclasses ask the class for each field's constructor default.
+        # Dataclasses ask the class for the constructor default of each field
         if self.default is MISSING:
             raise AttributeError
         return self.default
@@ -177,7 +177,7 @@ class ActionScore:
         social_utility: float = 0.0,
         social: SocialContribution | None = None,
     ) -> None:
-        # One frozen write instead of a separate object.__setattr__ for each contribution.
+        # One frozen write instead of a separate object.__setattr__ for each contribution
         object.__setattr__(
             self,
             "_values",
@@ -200,7 +200,7 @@ class ActionScore:
             ),
         )
 
-    # Keep the slotted pickle state used by 0.6.0.
+    # Keep the slotted pickle state used by 0.6.0
     def __getstate__(self):
         return None, dict(zip(self.__match_args__, self._values, strict=True))
 
@@ -250,7 +250,7 @@ def _score_actions(
     best = best_score = None
     previous = r = None
     for action in eligible:
-        # Reuse the default float zero only when multiplication preserves its sign and type.
+        # Reuse the default float zero only when multiplication preserves its sign and type
         preservation = action.self_preservation
         if preservation is not _ZERO or not decision.self_preservation:
             preservation *= decision.self_preservation

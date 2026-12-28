@@ -37,6 +37,15 @@ int main() {
     if (!social || social->trust != 1. / 3 || social->relationship.witnessed.count != 1 ||
         actor.relationship("peer").familiarity() != 0)
         return 1;
+    actor.set_adaptation(true);
+    actor.respond({.time = 14, .label = "bell", .adaptation_id = 1});
+    actor.resolve_adaptation(1, 15, false);
+    auto adapted = semblance::Character::restore(actor.save());
+    if (adapted.adaptation_at("bell", 15).contribution() >= 0)
+        return 1;
+    adapted.reset_adaptation("bell");
+    if (adapted.adaptation_at("bell", 15).observations)
+        return 1;
     return !std::isfinite(decision.hesitation) || restored.experience_count() != 1 ||
            std::abs(restored.expectation("river").probability() - 2.0 / 3.0) > 1e-12;
 }

@@ -192,7 +192,7 @@ def publish(head, manifest, out):
     uploads = path + "/assets"
     for name in sorted(verify_uploads(uploads, assets, partial=True)):
         api(uploads, method="POST", file=out / name)
-    # A manual publication or a changed draft during upload must leave this draft private.
+    # A manual publication or a changed draft during upload must leave this draft private
     newest, _, pending = history()
     require(
         newest == latest

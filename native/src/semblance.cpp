@@ -22,6 +22,9 @@ void require(bool ok) {
     if (!ok)
         throw std::invalid_argument("Invalid Semblance observation or parameter");
 }
+double adjusted(double danger, double tendency) {
+    return danger + .5 * (1 - danger) * tendency * (tendency < 0 ? danger : 1.);
+}
 bool social_weights(const Action &a) {
     return a.trust || a.affinity || a.familiarity || a.threat;
 }
@@ -222,8 +225,12 @@ ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vecto
         const bool unique =
             small ? std::ranges::find(actions.begin(), it, a.name, &Action::name) == it
                   : seen.insert(a.name).second;
-        require(a.name.find_first_not_of(" \t\n\r\v\f") != std::string::npos &&
-                a.name.find('\0') == std::string::npos && unique);
+        bool named = false;
+        for (unsigned char c : a.name) {
+            require(c != 0);
+            named |= c != ' ' && (c < '\t' || c > '\r');
+        }
+        require(named && unique);
         for (double weight :
              {a.bias, a.self_preservation, a.cooperation, a.hesitation, a.avoidance, a.withdrawal,
               a.initiative, a.trust, a.affinity, a.familiarity, a.threat})
@@ -355,9 +362,10 @@ Preference Preferences::observe(size_t choice) {
 }
 
 Character::Character(std::string id, Personality p, bool learn, size_t n,
-                     std::optional<Profile> body, bool outcomes, size_t relationship_limit)
-    : identity(std::move(id)), personality(p), learning(learn), recall_outcomes(outcomes), limit(n),
-      capacity(relationship_limit) {
+                     std::optional<Profile> body, bool outcomes, size_t relationship_limit,
+                     bool adaptation)
+    : identity(std::move(id)), personality(p), learning(learn), recall_outcomes(outcomes),
+      adapting(adaptation), limit(n), capacity(relationship_limit) {
     require(capacity && capacity <= social_limit);
     require(std::isfinite(p.valence_sensitivity) && p.valence_sensitivity >= 0 &&
             std::isfinite(p.arousal_sensitivity) && p.arousal_sensitivity >= 0 &&
@@ -367,6 +375,76 @@ Character::Character(std::string id, Personality p, bool learn, size_t n,
         validate(*body);
         physiology.emplace().profile = *body;
     }
+}
+
+double Character::ResponseTrace::retention(double now) const {
+    return observations ? decay(now - learned_at, 3600) : 1.;
+}
+
+const Character::ResponseTrace *Character::response(std::string_view label) const {
+    auto it = std::ranges::find(responses, label, &ResponseTrace::label);
+    return it == responses.end() ? nullptr : &*it;
+}
+
+Adaptation Character::adaptation_at(std::string_view label, double now, double danger) const {
+    require(identifier(label) && valid(danger) && std::isfinite(now) && now >= adaptation_time &&
+            (!time || now >= *time));
+    Adaptation a;
+    a.label = label;
+    a.baseline = danger;
+    a.enabled = adapting;
+    if (auto t = response(label)) {
+        a.observations = t->observations;
+        if (t->pending)
+            a.pending_id = t->event_id;
+        a.retention = t->retention(now);
+        a.tendency = t->tendency * a.retention;
+    }
+    a.effective = adapting ? adjusted(danger, a.tendency) : danger;
+    return a;
+}
+
+void Character::adapt(std::string label, uint64_t id, double now, double weight,
+                      std::optional<bool> adverse) {
+    auto it = std::ranges::find(responses, label, &ResponseTrace::label);
+    ResponseTrace next{std::move(label), id};
+    next.time = next.learned_at = now;
+    if (it != responses.end()) {
+        next.observations = it->observations;
+        next.tendency = it->tendency;
+        if (adverse)
+            next.tendency *= it->retention(now);
+        else if (it->observations)
+            next.learned_at = it->learned_at;
+        responses.erase(it);
+    } else if (responses.size() == adaptation_limit)
+        responses.erase(responses.begin());
+    if (adverse) {
+        next.tendency += (.25 * weight) * ((*adverse ? 1. : -1.) - next.tendency);
+        ++next.observations;
+    } else
+        next.pending = weight;
+    responses.push_back(std::move(next));
+    last_id = std::max(last_id, id);
+    adaptation_time = now;
+}
+
+void Character::resolve_adaptation(uint64_t id, double now, bool adverse) {
+    auto it = std::ranges::find(responses, id, &ResponseTrace::event_id);
+    require(adapting && it != responses.end() && it->pending && std::isfinite(now) &&
+            now >= adaptation_time && (!time || now >= *time));
+    adapt(it->label, id, now, it->pending, adverse);
+}
+
+void Character::reset_adaptation(std::optional<std::string_view> label) {
+    if (!label) {
+        responses.clear();
+        return;
+    }
+    require(identifier(*label));
+    auto it = std::ranges::find(responses, *label, &ResponseTrace::label);
+    if (it != responses.end())
+        responses.erase(it);
 }
 
 void Character::validate(const Profile &p) {
@@ -395,7 +473,8 @@ Expectation Character::learn(const std::string &key, bool adverse, bool witnesse
 }
 
 Emotion Character::emotion_at(double now, double rate) const {
-    require(std::isfinite(now) && valid(rate) && (!time || now >= *time));
+    require(std::isfinite(now) && valid(rate) && (!time || now >= *time) &&
+            ((!adapting && !last_id) || now >= adaptation_time));
     if (!time || now == *time || rate == 0)
         return emotion;
     double r = decay((now - *time) * rate, personality.half_life);
@@ -594,8 +673,12 @@ Appraisal Character::appraise(const Experience &e, const Expectation &prior, dou
             cue(stimulus, familiarity, expectation("physiology/response/" + e.label).influence());
         }
     }
+    double cue_danger = e.danger;
+    if (adapting)
+        if (auto t = response(e.label))
+            cue_danger = adjusted(cue_danger, t->tendency * t->retention(e.time));
     double danger = unit(
-        e.danger * (1 + .4 * (personality.caution - control) + .5 * (prior.probability() - .5)) +
+        cue_danger * (1 + .4 * (personality.caution - control) + .5 * (prior.probability() - .5)) +
         .35 * remembered);
     return {control,
             uncertainty,
@@ -610,18 +693,23 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
                           bool use_memory) {
     validate(e);
     auto state = emotion_at(e.time);
-    if (learning && e.outcome)
+    if (e.adaptation_id)
+        require(adapting && identifier(e.label) && e.adaptation_id > last_id &&
+                e.adaptation_id <= max_id && !e.consequence);
+    else if (learning && e.outcome)
         require(expectation(e.label).observations < (1ULL << 53) - 1);
-    auto trace = std::ranges::find_if(traces, [&](const EventTrace &t) {
+    auto trace = std::ranges::find_if(trace_order, [&](size_t slot) {
+        const auto &t = traces[slot];
         return t.key == e.label && t.location == e.location && t.other_id == e.other_id;
     });
     double mass = 0, impact = 0, evidence = 0, feeling = 0;
-    if (trace != traces.end()) {
-        const double retained = decay(e.time - trace->time, 120);
-        mass = trace->amount * retained;
-        impact = trace->impact * retained;
-        evidence = trace->evidence * retained;
-        feeling = trace->feeling * retained;
+    if (trace != trace_order.end()) {
+        const auto &t = traces[*trace];
+        const double retained = decay(e.time - t.time, 120);
+        mass = t.amount * retained;
+        impact = t.impact * retained;
+        evidence = t.evidence * retained;
+        feeling = t.feeling * retained;
     }
     advance_body(e.time);
     if (a) {
@@ -650,7 +738,9 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
         state.distress = (1 - blend) * state.distress + blend * negative * (1 - a->control);
     }
     auto value = e.consequence;
-    if (e.outcome) {
+    if (e.adaptation_id)
+        adapt(e.label, e.adaptation_id, e.time, e.weight, e.outcome);
+    if (e.outcome && !e.adaptation_id) {
         if (learning)
             learn(e.label, *e.outcome);
         else
@@ -661,12 +751,26 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
         impact -= e.weight * *value;
         evidence += e.weight;
     }
-    if (trace != traces.end())
-        traces.erase(trace);
-    if (limit && traces.size() == limit)
-        traces.pop_front();
-    traces.push_back(
-        {{e.label, e.time, mass + e.weight, impact}, evidence, feeling, e.location, e.other_id});
+    // Refresh eviction order without copying the context strings on every visit
+    if (trace == trace_order.end()) {
+        if (limit && traces.size() == limit)
+            trace = trace_order.begin();
+        else {
+            trace = trace_order.insert(trace_order.end(), traces.size());
+            traces.emplace_back();
+        }
+        auto &entry = traces[*trace];
+        entry.key = e.label;
+        entry.location = e.location;
+        entry.other_id = e.other_id;
+    }
+    auto &next = traces[*trace];
+    next.time = e.time;
+    next.amount = mass + e.weight;
+    next.impact = impact;
+    next.evidence = evidence;
+    next.feeling = feeling;
+    std::rotate(trace, trace + 1, trace_order.end());
     history.push_back(e); // The input may reference the oldest event
     if (limit && history.size() > limit)
         history.pop_front();

@@ -149,6 +149,16 @@ struct Experience {
     std::optional<double> stimulus = {};
     std::optional<double> consequence = {};
     std::string location = {}, other_id = {};
+    uint64_t adaptation_id = 0;
+};
+
+struct Adaptation {
+    std::string label;
+    uint64_t observations = 0;
+    std::optional<uint64_t> pending_id;
+    double tendency = 0, retention = 1, baseline = 0, effective = 0;
+    bool enabled = false;
+    double contribution() const { return effective - baseline; }
 };
 
 enum class Expression { alarm, reassurance, ambiguity };
@@ -257,7 +267,11 @@ class Character {
 public:
     Character(std::string id, Personality traits = {}, bool learning = false,
               size_t memory_limit = 0, std::optional<Profile> body = {},
-              bool recall_outcomes = true, size_t relationship_limit = 64);
+              bool recall_outcomes = true, size_t relationship_limit = 64, bool adaptation = false);
+    void set_adaptation(bool enabled) { adapting = enabled; }
+    Adaptation adaptation_at(std::string_view label, double time, double danger = .5) const;
+    void resolve_adaptation(uint64_t event_id, double time, bool adverse);
+    void reset_adaptation(std::optional<std::string_view> label = {});
     const Personality &traits() const { return personality; }
     const std::string &id() const { return identity; }
     const std::optional<Physiology> &body() const { return physiology; }
@@ -297,7 +311,7 @@ public:
 private:
     std::string identity;
     Personality personality;
-    bool learning, recall_outcomes;
+    bool learning, recall_outcomes, adapting;
     size_t limit;
     uint64_t count = 0;
     Emotion emotion;
@@ -318,7 +332,8 @@ private:
         double evidence = 0, feeling = 0;
         std::string location, other_id;
     };
-    std::deque<EventTrace> traces;
+    std::vector<EventTrace> traces;
+    std::vector<size_t> trace_order;
     std::deque<Trace> places, signals;
     static constexpr size_t social_limit = 64;
     size_t capacity;
@@ -332,6 +347,20 @@ private:
     std::vector<Goal> objectives;
     std::vector<Goal>::iterator find_goal(std::string_view);
     void score_goals(const Action &, ActionScore *, bool explain) const;
+    struct ResponseTrace {
+        std::string label;
+        uint64_t event_id = 0, observations = 0;
+        double time = 0, tendency = 0, pending = 0, learned_at = 0;
+        double retention(double now) const;
+    };
+    static constexpr size_t adaptation_limit = 32;
+    static constexpr uint64_t max_id = (1ULL << 53) - 1;
+    uint64_t last_id = 0;
+    double adaptation_time = 0;
+    std::vector<ResponseTrace> responses;
+    const ResponseTrace *response(std::string_view label) const;
+    void adapt(std::string label, uint64_t event_id, double now, double weight,
+               std::optional<bool> adverse);
     void cue(double, double familiarity, double influence);
     static bool valid_context(std::string_view);
     static void validate(const Profile &);

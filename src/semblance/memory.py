@@ -49,12 +49,15 @@ class Experience:
     consequence: float | None = None
     location: str = ""
     other_id: str = ""
+    adaptation_id: int = 0
 
     @property
     def memory_key(self):
         return self.label, self.location, self.other_id
 
     def __post_init__(self):
+        if type(self.adaptation_id) is not int or not 0 <= self.adaptation_id < 2**53:
+            raise ValueError("Invalid adaptation ID")
         if not isinstance(self.label, str) or not self.label:
             raise ValueError("Missing experience label")
         if not all(
@@ -137,8 +140,8 @@ class Memory:
         count, impact, evidence, feeling = self.recall(experience) if trace is None else trace
         weight = experience.weight
         value = experience.consequence
-        if experience.adverse_outcome is not None:
-            # A binary observation belongs to the Bayesian channel when enabled.
+        # Tagged feedback must leave the same emotional trace whether immediate or delayed
+        if experience.adverse_outcome is not None and not experience.adaptation_id:
             value = None if learning else -float(experience.adverse_outcome)
         elif value is None and experience.valence_delta:
             feeling -= weight * max(-1.0, min(1.0, experience.valence_delta))

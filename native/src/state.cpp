@@ -289,8 +289,9 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
 }
 
 std::string Character::save() const {
-    const bool social = last_interaction || capacity != social_limit;
-    Writer out{social ? "SC04" : "SC03"};
+    const bool adaptive = adapting || last_id;
+    const bool social = adaptive || last_interaction || capacity != social_limit;
+    Writer out{adaptive ? "SC05" : social ? "SC04" : "SC03"};
     out(identity, learning, recall_outcomes);
     out.number(limit);
     out.number(count);
@@ -309,13 +310,17 @@ std::string Character::save() const {
     for (auto &e : history) {
         event_io(out, e);
         out(e.consequence, e.location, e.other_id);
+        if (adaptive)
+            out.number(e.adaptation_id);
     }
     out.number(received.size());
     for (auto &key : received)
         out(key);
     out.number(traces.size());
-    for (auto &t : traces)
+    for (auto slot : trace_order) {
+        const auto &t = traces[slot];
         out(t.key, t.time, t.amount, t.impact, t.evidence, t.feeling, t.location, t.other_id);
+    }
     for (auto list : {&places, &signals}) {
         out.number(list->size());
         for (auto &t : *list)
@@ -346,14 +351,33 @@ std::string Character::save() const {
             }
         }
     }
+    if (adaptive) {
+        out(adapting, adaptation_time);
+        out.number(last_id);
+        out.number(responses.size());
+        for (auto &t : responses) {
+            out(t.label, t.time, t.tendency, t.pending);
+            out.number(t.event_id);
+            out.number(t.observations);
+        }
+        // Pending cues alone can have separate exposure and evidence times
+        for (const auto &t : responses)
+            if (t.pending && t.observations)
+                out.put(t.learned_at);
+    }
     return out.finish();
 }
 
 Character Character::restore(std::string_view bytes) {
     const bool legacy = bytes.starts_with("SC01");
-    const bool social = bytes.starts_with("SC04");
+    const bool adaptive = bytes.starts_with("SC05");
+    const bool social = adaptive || bytes.starts_with("SC04");
     const bool has_goals = social || bytes.starts_with("SC03");
-    Reader in(bytes, social ? "SC04" : legacy ? "SC01" : has_goals ? "SC03" : "SC02");
+    Reader in(bytes, adaptive    ? "SC05"
+                     : social    ? "SC04"
+                     : legacy    ? "SC01"
+                     : has_goals ? "SC03"
+                                 : "SC02");
     std::string id;
     Personality traits;
     bool enabled, has_body, has_pending;
@@ -394,6 +418,7 @@ Character Character::restore(std::string_view bytes) {
     const auto bound = cap ? cap : UINT64_MAX;
     const auto retained = std::min(count, bound);
     check(in.number() == retained);
+    uint64_t first = 0, latest = 0;
     for (auto n = retained; n; --n) {
         auto &event = c.history.emplace_back();
         event_io(in, event);
@@ -402,6 +427,16 @@ Character Character::restore(std::string_view bytes) {
         check(c.time && event.time <= *c.time &&
               (c.history.size() == 1 || event.time >= c.history[c.history.size() - 2].time));
         validate(event);
+        if (adaptive) {
+            event.adaptation_id = in.number(max_id);
+            if (event.adaptation_id) {
+                check(event.adaptation_id > latest && identifier(event.label) && event.time >= 0 &&
+                      !event.consequence);
+                if (!first)
+                    first = event.adaptation_id;
+                latest = event.adaptation_id;
+            }
+        }
     }
     std::unordered_set<std::string_view> ids;
     for (auto n = in.number(bound); n; --n) {
@@ -416,10 +451,11 @@ Character Character::restore(std::string_view bytes) {
         check(!c.social_load);
     ids.clear();
     for (auto n = in.number(retained); n; --n) {
+        c.trace_order.push_back(c.traces.size());
         auto &t = c.traces.emplace_back();
         in(t.key, t.time, t.amount, t.impact);
         if (legacy) {
-            t.feeling = t.impact; // SC01 only recorded emotional valence.
+            t.feeling = t.impact; // SC01 only recorded emotional valence
             t.impact = 0;
         } else
             in(t.evidence, t.feeling, t.location, t.other_id);
@@ -501,7 +537,7 @@ Character Character::restore(std::string_view bytes) {
                     check(w <= a.exposure);
                     if (!w || w == a.exposure)
                         continue;
-                    // Each reported or omitted observation weighs at most one.
+                    // Each reported or omitted observation weighs at most one
                     const double upper = w + (a.count - std::ceil(w));
                     const double rounding =
                         a.count > 2 ? a.count * a.exposure * std::numeric_limits<double>::epsilon()
@@ -525,6 +561,108 @@ Character Character::restore(std::string_view bytes) {
             check(total <= recent);
         if (size == c.capacity || (total && total == recent && recent < social_limit))
             check(previous == *c.last_interaction);
+    }
+    if (adaptive) {
+        in(c.adapting, c.adaptation_time);
+        c.last_id = in.number(max_id);
+        check(c.adaptation_time >= 0 && latest <= c.last_id &&
+              (c.last_id ? count > 0 : c.adapting && c.adaptation_time == 0));
+        if (latest || count == retained)
+            check(latest == c.last_id);
+        const auto size = in.number(adaptation_limit);
+        c.responses.reserve(size);
+        double previous = 0;
+        uint64_t total = 0, greatest = 0;
+        for (auto n = size; n; --n) {
+            ResponseTrace t;
+            in(t.label, t.time, t.tendency, t.pending);
+            t.event_id = in.number(c.last_id);
+            t.observations = in.number(t.event_id);
+            check(identifier(t.label) && !c.response(t.label) && t.event_id &&
+                  std::ranges::find(c.responses, t.event_id, &ResponseTrace::event_id) ==
+                      c.responses.end());
+            check(t.time >= previous && t.time <= c.adaptation_time && t.pending >= 0 &&
+                  t.pending <= 1 && (t.observations || t.pending) &&
+                  t.observations + bool(t.pending) <= t.event_id && std::abs(t.tendency) <= 1 &&
+                  std::abs(t.tendency) <=
+                      1 - std::pow(.75, double(t.observations)) + (t.observations ? 1e-15 : 0));
+            if (t.pending)
+                check(c.time && t.time <= *c.time && t.event_id > greatest);
+            greatest = std::max(greatest, t.event_id);
+            t.learned_at = t.time;
+            total += t.observations + bool(t.pending);
+            previous = t.time;
+            c.responses.push_back(std::move(t));
+        }
+        check(total <= count && total <= c.last_id);
+        if (size == adaptation_limit || total == c.last_id || total == count)
+            check(previous == c.adaptation_time && greatest == c.last_id);
+        if (!in.data.empty())
+            for (auto &t : c.responses)
+                if (t.pending && t.observations) {
+                    in(t.learned_at);
+                    check(t.learned_at >= 0 && t.learned_at <= t.time);
+                }
+        for (auto &event : c.history)
+            check(!event.adaptation_id || event.time <= c.adaptation_time);
+        uint64_t missing = 0;
+        for (const auto &t : c.responses) {
+            uint64_t prefix = 0, matches = 0;
+            for (const auto &other : c.responses)
+                if (other.event_id <= t.event_id)
+                    prefix += other.observations + bool(other.pending);
+            check(prefix <= t.event_id);
+            bool found = false;
+            const Experience *evidence = nullptr;
+            for (const auto &event : c.history) {
+                if (!event.adaptation_id)
+                    continue;
+                if (event.label == t.label) {
+                    check(event.adaptation_id <= t.event_id);
+                    ++matches;
+                    if (t.pending && t.observations && event.adaptation_id < t.event_id) {
+                        if (event.outcome)
+                            check(event.time <= t.learned_at);
+                        // A later unresolved exposure may have received delayed feedback
+                        if (event.time <= t.learned_at)
+                            evidence = event.outcome ? &event : nullptr;
+                    }
+                }
+                if (event.adaptation_id != t.event_id)
+                    continue;
+                found = true;
+                check(t.label == event.label && event.time <= t.time);
+                if (t.pending)
+                    check(!event.outcome && event.time == t.time && t.pending == event.weight);
+                if (event.outcome)
+                    check(event.time == t.time);
+                if (!t.pending)
+                    evidence = &event;
+            }
+            if (evidence) {
+                double retained_value = 1;
+                if (t.pending && evidence->time != t.learned_at) {
+                    // Early SC05 writers folded decay into the pending exposure
+                    check(t.learned_at == t.time);
+                    retained_value = std::pow(.5, (t.time - evidence->time) / 3600);
+                }
+                const double step = .25 * evidence->weight;
+                const double prior = 1 - std::pow(.75, double(t.observations - 1));
+                const double signed_value = evidence->outcome
+                                                ? (*evidence->outcome ? t.tendency : -t.tendency)
+                                                : std::abs(t.tendency);
+                check(std::abs(signed_value - step * retained_value) <=
+                      (1 - step) * prior * retained_value +
+                          (prior || retained_value < 1 ? 1e-15 : 0));
+            }
+            if (!found)
+                check((!first || t.event_id < first) &&
+                      (!t.pending || t.time <= c.history.front().time));
+            const auto required = t.observations + bool(t.pending);
+            if (required > matches)
+                missing += required - matches;
+        }
+        check(missing <= count - retained);
     }
     check(in.data.empty());
     return c;

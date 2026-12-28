@@ -329,6 +329,59 @@ def relationships(npcs, ticks, count):
     report(samples, npcs)
 
 
+def adaptation(npcs, ticks, count):
+    def population(n, enabled):
+        actors = [
+            Character("guard", adaptation=enabled, learning=True, memory_limit=1) for _ in range(n)
+        ]
+        for i in range(count):
+            event = Experience(
+                0, str(i), 0, 0, True if enabled else None, adaptation_id=i + 1 if enabled else 0
+            )
+            for actor in actors:
+                actor.observe(event)
+        return actors
+
+    def retained(enabled):
+        gc.collect()
+        tracemalloc.start()
+        actors = population(min(npcs, 100), enabled)
+        gc.collect()
+        used = tracemalloc.get_traced_memory()[0] / len(actors)
+        tracemalloc.stop()
+        return used
+
+    actors = population(npcs, True)
+    snapshot = actors[0].save_adaptation()
+    print(f"{count} contexts, {len(snapshot)} serialized bytes")
+    samples = {}
+
+    def batch(name, run):
+        start = perf_counter_ns()
+        for actor in actors:
+            run(actor)
+        if tick >= HISTORY:
+            samples.setdefault(name, []).append((perf_counter_ns() - start) / 1e6)
+
+    for tick in range(HISTORY + ticks):
+        event = Experience(tick, "0", 0, 0.1, danger=0.5)
+        batch("respond", lambda a: a.respond(event))
+        batch("lookup + recovery", lambda a: a.adaptation_at("0", tick + 3600))
+        batch("save", Character.save_adaptation)
+        batch("restore", lambda a: a.restore_adaptation(snapshot))
+    if count:
+        for tick in range(HISTORY + ticks):
+            now = HISTORY + ticks + tick
+            event_id = count + 2 * tick + 1
+            event = Experience(now, "0", 0, 0, True, adaptation_id=event_id)
+            batch("observe harm", lambda a: a.observe(event))
+            pending = replace(event, adverse_outcome=None, adaptation_id=event_id + 1)
+            batch("observe pending", lambda a: a.observe(pending))
+            batch("resolve safe", lambda a: a.resolve_adaptation(event_id + 1, now, False))
+    report(samples, npcs)
+    print(f"Adaptation overhead: {retained(True) - retained(False):.1f} bytes/NPC")
+
+
 def report(samples, npcs):
     print("Operation               Median ms     p95 ms   Median us/NPC")
     for mode, times in samples.items():
@@ -350,11 +403,16 @@ def main():
     mode.add_argument(
         "--relationships", type=int, choices=(0, 1, 4, 16, 64), help="Relationships per NPC"
     )
+    mode.add_argument(
+        "--adaptation", type=int, choices=(0, 4, 32), help="Adaptation contexts per NPC"
+    )
     args = parser.parse_args()
     if min(args.npcs, args.ticks) < 1:
         parser.error("--npcs and --ticks must be positive")
     print(f"Python {platform.python_version()} on {platform.platform()} ({platform.machine()})")
     print(f"{args.npcs} NPCs per batch, {HISTORY} warmup ticks, {args.ticks} timed ticks")
+    if args.adaptation is not None:
+        return adaptation(args.npcs, args.ticks, args.adaptation)
     if args.relationships is not None:
         return relationships(args.npcs, args.ticks, args.relationships)
     if args.learning:

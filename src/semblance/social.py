@@ -99,7 +99,7 @@ class _Evidence(NamedTuple):
         for w in (e.reliability_weight, e.benefit_weight, e.harm_weight):
             if w == 0 or w == e.exposure:
                 continue
-            # At least ceil(w) observations reported this outcome, and at least one omitted it.
+            # At least ceil(w) observations reported this outcome, and at least one omitted it
             maximum = w + (e.count - ceil(w))
             rounding = e.count * e.exposure * float_info.epsilon if e.count > 2 else 0
             if w > e.count - 1 or e.exposure > maximum + rounding:
@@ -324,7 +324,7 @@ class SocialMemory:
         return event, trace, load + weight
 
     def record(self, signal, trace, load):
-        # Even a signal below the reaction threshold consumes its ID.
+        # Even a signal below the reaction threshold consumes its ID
         _remember(self._received, signal.event_id, None, self.limit)
         if trace is not None:
             _remember(self._cues, signal.source, trace, min(64, self.limit or 64))

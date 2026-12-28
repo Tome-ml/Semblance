@@ -332,7 +332,71 @@ void relationships(int n, int count) {
     });
 }
 
+void adaptation(int n, int count) {
+    auto population = [&](bool enabled) {
+        std::vector<Character> guards(n, Character("guard", {}, true, 1));
+        for (auto &g : guards) {
+            g.set_adaptation(enabled);
+            for (int i = 0; i < count; ++i)
+                g.observe({.time = 0,
+                           .label = std::to_string(i),
+                           .outcome = enabled ? std::optional(true) : std::nullopt,
+                           .adaptation_id = enabled ? uint64_t(i + 1) : 0});
+        }
+        return guards;
+    };
+    size_t plain;
+    {
+        auto control = population(false);
+        plain = live;
+    }
+    auto guards = population(true);
+    auto used = live - plain;
+    std::cout << n << " NPCs, " << count << " contexts, " << used / double(n)
+              << " additional bytes/NPC\n";
+    time_batch(n, "respond", [&](int tick) {
+        Experience cue{.time = double(tick), .label = "0", .arousal = .1, .danger = .5};
+        double sum = 0;
+        for (auto &g : guards)
+            sum += g.respond(cue).self_preservation;
+        return sum;
+    });
+    time_batch(n, "lookup + recovery", [&](int tick) {
+        double sum = 0;
+        for (auto &g : guards)
+            sum += g.adaptation_at("0", tick + 3600).effective;
+        return sum;
+    });
+    goal_state(guards);
+    if (!count)
+        return;
+    time_batch(n, "observe harm", [&](int tick) {
+        Experience e{.time = double(tick + 100),
+                     .label = "0",
+                     .outcome = true,
+                     .adaptation_id = uint64_t(tick + 100)};
+        for (auto &g : guards)
+            g.observe(e);
+        return n;
+    });
+    time_batch(n, "observe + resolve safe", [&](int tick) {
+        Experience e{
+            .time = double(tick + 200), .label = "0", .adaptation_id = uint64_t(tick + 200)};
+        for (auto &g : guards) {
+            g.observe(e);
+            g.resolve_adaptation(e.adaptation_id, e.time, false);
+        }
+        return n;
+    });
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--adaptation") {
+        for (int n : {1, 100, 1000, 10000})
+            for (int count : {0, 4, 32})
+                adaptation(n, count);
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--relationships") {
         for (int n : {100, 1000, 10000})
             for (int count : {0, 1, 4, 16, 64})

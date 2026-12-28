@@ -23,6 +23,7 @@ dist = distribution("tome-ml-semblance")
 assert not dist.requires and dist.version == sys.argv[1]
 assert set(semblance.__all__) == {
     "Action",
+    "Adaptation",
     "ActionScore",
     "ActionEvaluation",
     "Character",
@@ -92,4 +93,12 @@ assert learner.predict("Mira", "side").probabilities["blue"] == 2 / 3
 model = semblance.OutcomeLearner(["red", "blue"])
 model.record("red", 1)
 assert model.predict().probabilities["red"] > 0.5
+actor.set_adaptation(True)
+actor.respond(Experience(14, "bell", 0, 0, adaptation_id=1))
+actor.resolve_adaptation(1, 15, False)
+actor.restore_adaptation(actor.save_adaptation())
+cue = actor.adaptation_at("bell", 15)
+assert isinstance(cue, semblance.Adaptation) and cue.contribution < 0
+actor.reset_adaptation("bell")
+assert actor.adaptation_at("bell", 15).observations == 0
 print("Installed Semblance package and resources passed")

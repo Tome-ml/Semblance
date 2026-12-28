@@ -330,7 +330,30 @@ def retained(h, traits):
     return h.mean + math.copysign(9 * amount, displacement)
 
 
-def fit_ols(train, column, bounds):
+def replay_weights(fitted, reference, *, tolerance=1e-12):
+    """Use a published fit only after reproducing it from the training data."""
+    if reference is None:
+        return fitted
+    if isinstance(fitted, dict):
+        if not isinstance(reference, dict) or list(fitted) != list(reference):
+            raise ValueError("Different fitted features or order")
+        for key, value in fitted.items():
+            if reference[key] is None:
+                raise ValueError("Missing archived weight")
+            replay_weights(value, reference[key], tolerance=tolerance)
+    else:
+        import numpy as np
+
+        if (
+            np.shape(fitted) != np.shape(reference)
+            or np.asarray(reference).dtype.kind not in "iuf"
+            or not np.allclose(fitted, reference, rtol=0, atol=tolerance)
+        ):
+            raise ValueError("Development refit differs from archived weights")
+    return reference
+
+
+def fit_ols(train, column, bounds, reference=None):
     import numpy as np
 
     def features(h):
@@ -364,7 +387,7 @@ def fit_ols(train, column, bounds):
         if x is not None:
             return min(bounds[1], max(bounds[0], math.sumprod(x, coefficients)))
 
-    coefficients = coef.tolist()
+    coefficients = replay_weights(coef.tolist(), reference)
     return coefficients, predict
 
 
@@ -456,7 +479,7 @@ def stability(test):
     )
 
 
-def evaluate_esm(study, groups, split):
+def evaluate_esm(study, groups, split, reference=None):
     arms, counts = {}, {}
     for arm, people in split.items():
         reasons = Counter()
@@ -497,17 +520,25 @@ def evaluate_esm(study, groups, split):
 
     params = dict(train_mean=fmean(fmean(y for _, y in pairs) for pairs in train.values()))
     models = {}
+
+    def weights(name):
+        if reference is None:
+            return None
+        if not isinstance(reference.get(name), list):
+            raise ValueError(f"Missing archived coefficients for {study}/{name}")
+        return reference[name]
+
     for name in ("schedule", "level", "AR"):
-        params[name], models[name] = fit_ols(train, name, bounds)
+        params[name], models[name] = fit_ols(train, name, bounds, weights(name))
     for column, name in enumerate(covariates):
-        params[name], models[name] = fit_ols(train, column, bounds)
+        params[name], models[name] = fit_ols(train, column, bounds, weights(name))
         if any(h.deviations[column] is None for rows in train.values() for h, _ in rows):
             matched = {
                 p: [(h, y) for h, y in rows if h.deviations[column] is not None]
                 for p, rows in train.items()
             }
             ref = name + "_matched_AR"
-            params[ref], models[ref] = fit_ols(matched, "AR", bounds)
+            params[ref], models[ref] = fit_ols(matched, "AR", bounds, weights(ref))
     if timed:
         chosen, params["profile"] = select_decay(train)
         params["constant_carry"] = fixed_carry(train)
@@ -586,14 +617,14 @@ def evaluate_esm(study, groups, split):
     )
 
 
-def execute(study, source, root, smoke, again_folder=None):
+def execute(study, source, root, smoke, again_folder=None, reference=None):
     folder = acquire(root, study, source, again_folder)
     if study == "again":
         if __package__:
             from . import again
         else:
             import again
-        return again.run(folder, partition, smoke, contrast)
+        return again.run(folder, partition, smoke, contrast, reference)
 
     if study == "choices":
         if __package__:
@@ -604,7 +635,7 @@ def execute(study, source, root, smoke, again_folder=None):
 
     groups, inventory = read_esm(study, folder / source["files"][0]["name"])
     split = partition(study, groups, smoke)
-    return dict(inventory=inventory, **evaluate_esm(study, groups, split))
+    return dict(inventory=inventory, **evaluate_esm(study, groups, split, reference))
 
 
 def source_hashes(*, learning=False):
@@ -657,11 +688,43 @@ def fit_identity(studies):
     )
 
 
+def archived_fit(path, info, *, studies=None):
+    previous = json.loads(path.read_bytes())
+    keys = ("protocol", "protocol_sha256", "seed", "dataset_sha256")
+    if not isinstance(previous, dict) or any(previous.get(k) != info[k] for k in keys):
+        raise ValueError("Different protocol, seed or dataset")
+    digest = previous.pop("results_sha256", None)
+    expected = previous.get("fit_sha256")
+    if studies is None:
+        fit = previous.get("fit")
+        if not isinstance(fit, dict) or identity(previous) != digest or identity(fit) != expected:
+            raise ValueError("Invalid archived choice fit")
+        return fit, expected
+
+    rows = previous.get("studies")
+    if not isinstance(rows, dict) or set(rows) != set(studies) or identity(rows) != digest:
+        raise ValueError("Invalid archived studies")
+    if any(row.get("status") != "RUN" for row in rows.values()):
+        raise ValueError("Expected complete archived studies")
+    weights = {}
+    for key, row in rows.items():
+        if key != "choices":
+            weights[key] = row.get("coefficients" if key == "again" else "parameters")
+            if not isinstance(weights[key], dict):
+                raise ValueError(f"Missing archived fit for {key}")
+    if fit_identity(rows) != expected:
+        raise ValueError("Invalid archived continuity fit")
+    return weights, expected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("study", nargs="?", default="all", choices=("all", "esm", *STUDIES))
     parser.add_argument(
         "--root", type=Path, default=Path.home() / ".cache" / "semblance" / "continuity"
+    )
+    parser.add_argument(
+        "--replay-fit", type=Path, help="Verify and reuse the published training fit"
     )
     parser.add_argument("--smoke", action="store_true", help="Check a small subset of each study")
     parser.add_argument("--again-folder", help="Authorized Drive folder ID for missing AGAIN CSVs")
@@ -693,9 +756,16 @@ def main():
     manifest = json.loads((EVALUATION / "provenance.json").read_text(encoding="utf8"))
     selected = {"all": STUDIES, "esm": SURVEYS}.get(args.study, (args.study,))
     report["dataset_sha256"] = dataset_hashes(manifest, selected)
+    reference = {}
+    if args.replay_fit:
+        if args.smoke:
+            parser.error("--replay-fit requires a full run")
+        reference, expected = archived_fit(args.replay_fit, report, studies=selected)
     for study in selected:
         try:
-            result = execute(study, manifest[study], root, args.smoke, args.again_folder)
+            result = execute(
+                study, manifest[study], root, args.smoke, args.again_folder, reference.get(study)
+            )
         except (OSError, ValueError, KeyError, csv.Error, numpy.linalg.LinAlgError) as exc:
             print(study, exc, file=sys.stderr)
             return 1
@@ -714,6 +784,8 @@ def main():
             print(study, f"MAE gain over personal level {delta:.5f}")
 
     report["fit_sha256"] = fit_identity(report["studies"])
+    if args.replay_fit and report["fit_sha256"] != expected:
+        raise ValueError("The refitted calibration or parameters differ from the archive")
     report["results_sha256"] = identity(report["studies"])
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = external(out / "results.json")

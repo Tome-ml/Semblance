@@ -1,3 +1,4 @@
+from .adaptation import Adaptation
 from .appraisal import Appraisal
 from .character import Character
 from .decisions import (
@@ -22,6 +23,7 @@ from .social import Interaction, Relationship
 
 __all__ = [
     "Character",
+    "Adaptation",
     "Personality",
     "Experience",
     "Emotion",

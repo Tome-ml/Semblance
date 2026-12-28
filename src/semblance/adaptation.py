@@ -1,0 +1,192 @@
+"""Experimental, label-specific response to confirmed safety and harm."""
+
+import json
+from dataclasses import dataclass
+from sys import float_info
+from typing import NamedTuple
+
+from .memory import _remember
+from .physiology import valid
+from .social import _identifier
+
+_LIMIT = 32
+_MAX_ID = 2**53 - 1
+
+
+@dataclass(frozen=True, slots=True)
+class Adaptation:
+    label: str
+    observations: int
+    pending_id: int | None
+    tendency: float
+    retention: float
+    baseline: float
+    effective: float
+    enabled: bool
+
+    @property
+    def contribution(self):
+        return self.effective - self.baseline
+
+
+def _danger(danger, tendency):
+    # Preserve a cue at full strength and at least half of any weaker cue
+    return danger + 0.5 * (1 - danger) * tendency * (danger if tendency < 0 else 1.0)
+
+
+class _Trace(NamedTuple):
+    event_id: int
+    time: float
+    tendency: float
+    observations: int
+    pending: float
+    learned_at: float | None = None
+
+    def retention(self, now):
+        if not self.observations:
+            return 1.0
+        start = self.time if self.learned_at is None else self.learned_at
+        return 0.5 ** ((now - start) / 3600)
+
+
+class _Adaptation:
+    __slots__ = ("enabled", "last_id", "time", "traces")
+
+    def __init__(self, enabled=True):
+        self.enabled = enabled
+        self.last_id = 0
+        self.time = 0.0
+        self.traces = {}
+
+    def check_time(self, now):
+        if not valid(now, self.time, float_info.max):
+            raise ValueError("Invalid or out-of-order adaptation time")
+
+    def validate(self, event):
+        _identifier(event.label)
+        if (
+            not self.enabled
+            or event.adaptation_id <= self.last_id
+            or event.signal is not None
+            or event.consequence is not None
+        ):
+            raise ValueError("Expected a new adaptation ID and a binary or unknown outcome")
+
+    def apply(self, event):
+        trace = self.traces.get(event.label)
+        if trace is None:
+            return event.danger
+        return _danger(event.danger, trace.tendency * trace.retention(event.time_seconds))
+
+    def inspect(self, label, now, danger):
+        _identifier(label)
+        self.check_time(now)
+        if not valid(danger, 0, 1):
+            raise ValueError("Expected danger in [0, 1]")
+        trace = self.traces.get(label)
+        retention = trace.retention(now) if trace else 1.0
+        value = trace.tendency * retention if trace else 0.0
+        return Adaptation(
+            label,
+            trace.observations if trace else 0,
+            trace.event_id if trace and trace.pending else None,
+            value,
+            retention,
+            danger,
+            _danger(danger, value) if self.enabled else danger,
+            self.enabled,
+        )
+
+    def record(self, label, event_id, now, weight, adverse):
+        trace = self.traces.get(label)
+        count = trace.observations if trace else 0
+        if adverse is None:
+            # A pending cue refreshes eviction order without restarting passive recovery
+            start = None
+            if count:
+                start = trace.time if trace.learned_at is None else trace.learned_at
+            updated = _Trace(event_id, now, trace.tendency if trace else 0.0, count, weight, start)
+        else:
+            value = trace.tendency * trace.retention(now) if trace else 0.0
+            value += (0.25 * weight) * ((1.0 if adverse else -1.0) - value)
+            updated = _Trace(event_id, now, value, count + 1, 0.0)
+        _remember(self.traces, label, updated, _LIMIT)
+        self.time = now
+        self.last_id = max(self.last_id, event_id)
+
+    def resolve(self, event_id, now, adverse):
+        self.check_time(now)
+        if self.enabled and type(event_id) is int and type(adverse) is bool:
+            for label, trace in self.traces.items():
+                if trace.event_id == event_id and trace.pending:
+                    self.record(label, event_id, now, trace.pending, adverse)
+                    return
+        raise ValueError("Expected pending adaptation feedback and a binary outcome")
+
+    def save(self):
+        return json.dumps(
+            ["SA01", self.enabled, self.last_id, self.time, list(self.traces.items())],
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+
+    @classmethod
+    def restore(cls, data):
+        try:
+            magic, enabled, last, clock, rows = json.loads(data)
+            if (
+                magic != "SA01"
+                or type(enabled) is not bool
+                or type(last) is not int
+                or not 0 <= last <= _MAX_ID
+                or not valid(clock, 0, float_info.max)
+                or (not last and clock)
+                or not isinstance(rows, list)
+                or len(rows) > _LIMIT
+            ):
+                raise ValueError
+            state = cls(enabled)
+            state.last_id, state.time = last, clock
+            ids = set()
+            previous = latest = 0
+            for row in rows:
+                if not isinstance(row, list) or not isinstance(row[1], list):
+                    raise ValueError
+                label, fields = row
+                _identifier(label)
+                t = _Trace(*fields)
+                n = t.observations
+                if (
+                    label in state.traces
+                    or type(t.event_id) is not int
+                    or t.event_id in ids
+                    or not 1 <= t.event_id <= last
+                    or not valid(t.time, previous, clock)
+                    or type(n) is not int
+                    or not valid(t.pending, 0, 1)
+                    or not 0 <= n <= t.event_id - bool(t.pending)
+                    or not (n or t.pending)
+                    or (
+                        t.learned_at is not None
+                        and not (n and t.pending and valid(t.learned_at, 0, t.time))
+                    )
+                    or (t.pending and t.event_id <= latest)
+                    or not valid(t.tendency, -1, 1)
+                    or abs(t.tendency) > 1 - 0.75**n + (1e-15 if n else 0)
+                ):
+                    raise ValueError
+                previous = t.time
+                latest = max(latest, t.event_id)
+                ids.add(t.event_id)
+                state.traces[label] = t
+            # Earlier IDs must cover all observations through the last event in each context
+            total = 0
+            for t in sorted(state.traces.values()):
+                total += t.observations + bool(t.pending)
+                if total > t.event_id:
+                    raise ValueError
+            if (len(rows) == _LIMIT or total == last) and (previous != clock or latest != last):
+                raise ValueError
+            return state
+        except (ValueError, TypeError, IndexError, RecursionError, KeyError) as error:
+            raise ValueError("Invalid adaptation snapshot") from error

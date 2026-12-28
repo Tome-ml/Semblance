@@ -21,10 +21,12 @@ from semblance.emotion import EmotionalState
 if __package__:
     from . import controls, events
     from .controls import signs as directions
+    from .validate import replay_weights
 else:
     import controls
     import events
     from controls import signs as directions
+    from validate import replay_weights
 
 
 def records(path, fields, counts, channels=None, signals=None):
@@ -761,7 +763,7 @@ def benchmark(test, coefficients):
     return report
 
 
-def run(folder, partition_people, smoke, contrast):
+def run(folder, partition_people, smoke, contrast, reference=None):
     sessions, inventory, split = load(folder, partition_people, smoke)
     arms, signals = partition(sessions, split)
     del sessions
@@ -773,7 +775,7 @@ def run(folder, partition_people, smoke, contrast):
         )
         for name, arm in arms.items()
     }
-    coefficients = fit(arms["train"])
+    coefficients = replay_weights(fit(arms["train"]), reference)
     thresholds = calibrate(arms["train"], coefficients)
     return dict(
         partition=sizes,

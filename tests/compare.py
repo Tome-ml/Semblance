@@ -259,7 +259,7 @@ def action_rows(inputs, count):
             bias = 0.5 if i == 1 else -0.5
             options = [Action(names[0], bias=bias), Action(names[1], bias=math.nextafter(bias, 1))]
         elif i % 3 == 0:
-            # Cancel the learned term exactly so a one-bit difference can change the order
+            # Cancel the learned term exactly so a difference of one bit can change the order
             prior = model.predict(context).probabilities
             options = [Action(k, bias=-influence * prior[k]) for k in reversed(names)]
 
@@ -445,14 +445,117 @@ def social_rows(count):
         )
 
 
-def compare(program, count=96, goal_count=150, social_count=200):
+def adaptation_rows(steps):
+    rng = random.Random("harbor/adaptation")
+    c = Character("g", learning=True, memory_limit=4, physiology=Profile(), adaptation=True)
+    c.set_goal(Goal("watch"))
+    now = 0
+    for i in range(1, steps + 1):
+        bits = int(rng.random() * 65536)
+        key = str(0 if i <= 1024 else bits % 40)
+        now += 7200 if i % 101 == 0 else 0.125 if i % 3 else 1e-10
+        if i % 97 == 0:
+            c.reset_adaptation(key)
+        if i % 997 == 0:
+            c.reset_adaptation()
+        if i % 11 == 0:
+            c.interact(Interaction(now, str(i), "Ada", reliability=bits % 2))
+        if i % 5 == 0:
+            c.update_goal("watch", progress=(bits % 8) / 8)
+        on = i % 47 != 0
+        c.set_adaptation(on)
+        danger = (bits % 17) / 16
+        prior = c.adaptation_at(key, now, danger)
+        adverse = None
+        if on and (i <= 1024 or bits % 3):
+            adverse = i <= 512 or bool(i % 2 if i <= 1024 else bits % 2)
+        e = Experience(
+            now,
+            key,
+            0,
+            0.02,
+            adverse,
+            danger=danger,
+            weight=(1 + bits % 4) / 4,
+            adaptation_id=i if on else 0,
+        )
+        d = c.respond(e, recall=bool(i % 2))
+        if on and adverse is None and bits % 5:
+            c.resolve_adaptation(i, now, bool(bits % 2))
+        if i % 23 == 0:
+            c.restore_adaptation(c.save_adaptation())
+        rejected = False
+        if i % 17 == 0 and on:
+            try:
+                c.observe(e)
+            except ValueError:
+                rejected = True
+        a = c.adaptation_at(key, now)
+        probe = c.adaptation_at(str((bits // 40) % 40), now)
+        options = [
+            Action("a", self_preservation=1),
+            Action(
+                "b", bias=d.self_preservation if i % 2 else math.nextafter(d.self_preservation, 2.0)
+            ),
+            Action("c", available=bool(i % 7), goals={"watch": 0.5}, other_id="Ada", trust=0.25),
+        ]
+        result = c.evaluate_actions(d, options)
+        yield (
+            a.label,
+            a.enabled,
+            a.observations,
+            a.pending_id or 0,
+            a.tendency,
+            prior.retention,
+            prior.effective,
+            d.appraisal.danger,
+            d.hesitation,
+            d.self_preservation,
+            probe.observations,
+            probe.pending_id or 0,
+            probe.tendency,
+            rejected,
+            result.best,
+            "".join(s.name for s in result.ranked),
+        )
+
+    c.set_adaptation(True)
+    for i in range(256):
+        now += 30
+        event_id = steps + i + 1
+        e = Experience(now, "bell", (i % 3 - 1) * 0.25, 0, danger=0.4, adaptation_id=event_id)
+        d = c.respond(e)
+        c.restore_adaptation(c.save_adaptation())
+        a = c.adaptation_at("bell", now + 15, 0.4)
+        yield (
+            a.pending_id,
+            a.observations,
+            a.retention,
+            a.tendency,
+            a.effective,
+            d.appraisal.remembered_adversity,
+            d.self_preservation,
+        )
+        if i % 5 == 0:
+            c.resolve_adaptation(event_id, now + 15, bool(i % 2))
+
+
+def compare(program, count=96, goal_count=150, social_count=200, adaptive=1200):
     inputs = []
     rows = list(action_rows(inputs, count))
     lines = subprocess.check_output(
-        [program, "compare", str(goal_count), str(social_count)], input="\n".join(inputs), text=True
+        [program, "compare", str(goal_count), str(social_count), str(adaptive)],
+        input="\n".join(inputs),
+        text=True,
     ).splitlines()
     worst = 0
-    references = chain(expected(), goal_rows(goal_count), rows, social_rows(social_count))
+    references = chain(
+        expected(),
+        goal_rows(goal_count),
+        rows,
+        social_rows(social_count),
+        adaptation_rows(adaptive),
+    )
     for i, (reference, line) in enumerate(zip(references, lines, strict=True)):
         for j, (a, token) in enumerate(zip(reference, line.split(), strict=True)):
             if isinstance(a, (str, int)):
@@ -465,6 +568,7 @@ def compare(program, count=96, goal_count=150, social_count=200):
                 raise AssertionError((i, j, a, b))
             worst = max(worst, abs(a - b))
     print(len(lines), "matching rows, maximum absolute difference", worst)
+    print(adaptive, "adaptation lifecycles and rankings, 256 pending continuations")
     print(count, "exact action selections and rankings")
     print(goal_count, "exact goal lifecycles, selections and rankings")
     print(social_count, "exact social selections, rankings, targets and lifecycles")
@@ -472,6 +576,6 @@ def compare(program, count=96, goal_count=150, social_count=200):
 
 if __name__ == "__main__":
     if "--stress" in sys.argv:
-        compare(sys.argv[1], 100_000, 105_000, 101_000)
+        compare(sys.argv[1], 100_000, 105_000, 101_000, 50_000)
     else:
         compare(sys.argv[1])
