@@ -4,81 +4,76 @@
 
 <div align="center">
 
-![version](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FTome-ml%2FSemblance%2Fmain%2Fpyproject.toml&query=%24.project.version&label=version&color=111111&style=flat-square&labelColor=555555) ![python](https://img.shields.io/badge/python-3.12%2B-111111?style=flat-square&labelColor=555555) ![C++](https://img.shields.io/badge/C%2B%2B-20-111111?style=flat-square&labelColor=555555) ![license](https://img.shields.io/badge/license-Apache_2.0-111111?style=flat-square&labelColor=555555)
+![version](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FTome-ml%2FSemblance%2Fmain%2Fpyproject.toml&query=%24.project.version&label=version&color=111111&style=flat-square&labelColor=555555)
+![godot](https://img.shields.io/badge/Godot-4.7-111111?style=flat-square&labelColor=555555)
+![python](https://img.shields.io/badge/Python-3.12%2B-111111?style=flat-square&labelColor=555555)
+![C++](https://img.shields.io/badge/C%2B%2B-20-111111?style=flat-square&labelColor=555555)
+![license](https://img.shields.io/badge/license-Apache_2.0-111111?style=flat-square&labelColor=555555)
+
+[Download](https://github.com/Tome-ml/Semblance/releases/latest) · [Godot](integrations/godot/) · [Python](src/semblance/) · [C++](native/include/semblance/semblance.hpp)
 
 </div>
 
-Semblance is open-source middleware for simulating NPC behavior in video games.
+Semblance is game AI middleware that gives NPCs psychological continuity.
+
+Characters remember past encounters and develop relationships that influence their decisions. Optional machine learning allows them to adapt through experience.
+
+Semblance works alongside your existing AI systems, leaving you in control of gameplay.
 
 ## Features
 
-- **Character simulation** — Individual personalities shape how characters respond emotionally and physically to their experiences.
-- **Memory** — Past experiences influence how characters interpret new situations.
-- **Relationships** — Characters develop individual perceptions of others through social interactions.
-- **Goals** — Personal objectives influence decisions based on their priority and progress.
-- **Decision-making** — Evaluates available actions and explains how each score was calculated.
-- **Machine learning** — Optional online learning allows characters to adjust their expectations based on observed outcomes.
-- **Behavioral adaptation** — Experimental support for changing responses to recurring experiences.
+- **Personality** — Individual traits shape emotional and physiological responses.
+- **Memory** — Past experiences influence how characters perceive familiar situations.
+- **Relationships** — Characters form their own opinions of others.
+- **Goals** — Personal priorities influence which actions characters favor.
+- **Decision-making** — Inspect how characters evaluate each available action.
+- **Machine learning** — Characters learn from the consequences of their actions.
+- **Behavioral adaptation** — Repeated experiences can change how characters respond. Experimental.
 
 ## Getting started
 
-[Download Semblance for Godot, Python or C++](https://github.com/Tome-ml/Semblance/releases/latest).
+### Godot
+
+Extract the [Godot addon](https://github.com/Tome-ml/Semblance/releases/latest) alongside `project.godot` with the editor closed.
+
+Supports Godot 4.7.x on Windows and Linux x86-64.
+
+[Integration guide](integrations/godot/)
 
 ### Python
 
-With Python 3.12 or later, install from the repository root.
+Install from the repository root and run the interactive example.
 
 ```sh
 python -m pip install .
+python examples/harbor.py --play
 ```
 
-For optional native acceleration, install the matching wheel from the SDK `python` directory or run `python -m pip install ./native/python` with a C++20 toolchain. Set `SEMBLANCE_BACKEND` to `auto` (default), `python` or `native`. Check `semblance.backend` to see which one is active.
+[View example](examples/harbor.py)
 
-### C++20
+### C++
 
-Set `CMAKE_PREFIX_PATH` to the SDK directory. Add this to `CMakeLists.txt` with your target name in place of `consumer`.
+Set `CMAKE_PREFIX_PATH` to the extracted SDK directory and link your target.
 
 ```cmake
 find_package(Semblance CONFIG REQUIRED)
 target_link_libraries(consumer PRIVATE Semblance::semblance)
 ```
 
-Include `<semblance/semblance.hpp>` in your code.
+[SDK example](tests/consumer/main.cpp)
 
-Run these commands from the repository root with CMake 3.22 or later and a C++20 compiler.
+## Built with Semblance
 
-```sh
-cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-cmake --build build/native --config Release
-cmake --install build/native --config Release --prefix "$PWD/build/sdk"
-```
+[Human Factor](https://github.com/Tome-ml/Human-Factor) is a single-player AI overhaul for *Ready or Not* that gives NPCs persistent memories and adaptive behavior throughout a mission.
 
-### Godot
-
-Extract the Godot release ZIP beside `project.godot` and open the project. The [Godot guide](integrations/godot/) covers installation and using Semblance from GDScript.
-
-## Machine learning
-
-Set `learning=True` to enable Bayesian learning.
-
-The experimental [`OutcomeLearner`](src/semblance/learning/outcomes.py) predicts the next choice. For delayed feedback, pass the token from `record` to `resolve`.
-
-## Resources
-
-- [Python harbor example](examples/harbor.py)
-- [C++ SDK example](tests/consumer/main.cpp)
-- [Python API](src/semblance/)
-- [C++ API](native/include/semblance/semblance.hpp)
-- [Releases](https://github.com/Tome-ml/Semblance/releases)
-
-## Projects
-
-[Human Factor](https://github.com/Tome-ml/Human-Factor) is a single-player AI overhaul for *Ready or Not* powered by Semblance.
+[Download on Nexus Mods](https://www.nexusmods.com/readyornot/mods/10105)
 
 ## License
 
-Semblance is licensed under [Apache 2.0](LICENSE).
+[Apache License 2.0](LICENSE)
 
 <p align="center">
-  <a href="https://tome.ml"><img src=".github/assets/tome.ml-logos.gif" alt="Tome.ml" width="170"></a>
+  <a href="https://tome.ml">
+    <img src=".github/assets/tome.ml-logos.gif" alt="Tome.ml" width="170">
+  </a>
 </p>
