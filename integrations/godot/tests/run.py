@@ -21,7 +21,7 @@ def run(*args, cwd, standalone=False):
     if standalone:
         for key in ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
             env.pop(key, None)
-        env["PATH"] = str(Path(env["SystemRoot"]) / "System32") if WINDOWS else "/usr/bin:/bin"
+        env["PATH"] = str(Path(env["SYSTEMROOT"]) / "System32") if WINDOWS else "/usr/bin:/bin"
     try:
         result = subprocess.run(
             args,
