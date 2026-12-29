@@ -172,6 +172,7 @@ def publish(head, manifest, out):
         out, head, os.environ["GITHUB_REPOSITORY"], manifest["toolchain"]
     )
     require(expected == manifest, "Tested manifest and downloaded assets disagree")
+    art.read_godot(out / art.GODOT, head)
     assets = manifest["assets"]
     git("merge-base", "--is-ancestor", head, "origin/main")
     pending_release = candidate(head, assets)
@@ -226,7 +227,16 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["check"]:
         eligible = eligible and candidate(sha) is not None
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf8") as output:
-            print(f"publish={str(eligible).lower()}\nsdk={art.SDK}\nwheel={art.WHEEL}", file=output)
+            print(
+                f"publish={str(eligible).lower()}\nsdk={art.SDK}\nwheel={art.WHEEL}\ngodot={art.GODOT}",
+                file=output,
+            )
     else:
         require(sys.argv[1:] == ["publish"] and eligible, "Ineligible release")
-        publish(sha, json.loads(env["MANIFEST"]), art.ROOT / "dist")
+        out = art.ROOT / "dist"
+        manifest = json.loads(env["MANIFEST"])
+        require(set(manifest["assets"]) == set(art.SDK_ASSETS), "Invalid Windows manifest")
+        manifest["assets"][art.GODOT] = dict(
+            size=(out / art.GODOT).stat().st_size, sha256=env["GODOT_SHA256"]
+        )
+        publish(sha, manifest, out)

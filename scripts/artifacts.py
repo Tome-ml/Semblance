@@ -38,7 +38,17 @@ SDK_FILES = {
         CONFIG + "SemblanceConfigVersion.cmake",
     )
 } | {f"{SDK_ROOT}/LICENSE": CONFIG + "LICENSE"}
-ASSETS = (SDK, WHEEL)
+GODOT = f"Semblance-{VERSION}-Godot.zip"
+SDK_ASSETS = (SDK, WHEEL)
+ASSETS = (*SDK_ASSETS, GODOT)
+ADDON = "addons/semblance/"
+DESCRIPTOR = "semblance.gdextension"
+GODOT_CPP_LICENSE = "26a5b210d90760156ce886267ce9df235787dcc6cebfd7ecd95ef5b6fdcc95bf"
+GODOT_FILES = {"LICENSE", "godot-cpp-LICENSE.md", DESCRIPTOR}
+LIBRARIES = {
+    "linux": "bin/semblance.linux.release.x86_64.so",
+    "windows": "bin/semblance.windows.release.x86_64.dll",
+}
 
 
 def require(ok, message):
@@ -261,6 +271,65 @@ def read_archive(path):
     return files
 
 
+def check_godot(files, commit):
+    require(files.keys() == GODOT_FILES | set(LIBRARIES.values()), "Unexpected Godot payload")
+    descriptor = (ROOT / "integrations/godot" / DESCRIPTOR).read_bytes()
+    require(files[DESCRIPTOR] == descriptor, "Invalid Godot descriptor")
+    require(files["LICENSE"] == (ROOT / "LICENSE").read_bytes(), "Godot license mismatch")
+    require(digest(files["godot-cpp-LICENSE.md"]) == GODOT_CPP_LICENSE, "Invalid godot-cpp license")
+    require(re.fullmatch("[a-f0-9]{40}", commit), "Expected a full Git commit")
+    stamp = f"Semblance {VERSION} {commit} Release".encode()
+    for platform, path in LIBRARIES.items():
+        require(f'{platform}.x86_64 = "./{path}"'.encode() in descriptor, "Wrong Godot library")
+        data = files[path]
+        if platform == "linux":
+            valid = data.startswith(b"\x7fELF\x02\x01") and data[16:20] == b"\x03\x00>\x00"
+        else:
+            pe = int.from_bytes(data[60:64], "little")
+            valid = (
+                data.startswith(b"MZ")
+                and data[pe : pe + 6] == b"PE\0\0d\x86"
+                and pe >= 64
+                and len(data) >= pe + 24
+                and data[pe + 23] & 0x20
+            )
+        require(
+            valid and stamp in data and b"semblance_init" in data,
+            f"Incompatible or stale Godot library: {path}",
+        )
+
+
+def read_godot(path, commit):
+    with zipfile.ZipFile(path) as archive:
+        expected = [ADDON + name for name in GODOT_FILES | set(LIBRARIES.values())]
+        require(
+            sorted(archive.namelist()) == sorted(expected)
+            and all(0 < item.file_size <= 128 << 20 for item in archive.infolist()),
+            "Unexpected Godot archive",
+        )
+        check_godot({name.removeprefix(ADDON): archive.read(name) for name in expected}, commit)
+
+
+def package_godot(parts, path, commit):
+    files = {}
+    for platform, binary in LIBRARIES.items():
+        root = parts / f"godot-{platform}" / "addons" / "semblance"
+        names = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+        require(names == GODOT_FILES | {binary}, f"Unexpected {platform} addon files")
+        for name in names:
+            require(not (root / name).is_symlink(), f"Unexpected addon link: {name}")
+            data = (root / name).read_bytes()
+            if name in GODOT_FILES:
+                data = data.replace(b"\r\n", b"\n")
+            require(files.setdefault(name, data) == data, f"Different addon files: {name}")
+    check_godot(files, commit)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in sorted(files.items()):
+            archive.writestr(zipfile.ZipInfo(ADDON + name), data, zipfile.ZIP_DEFLATED)
+    read_godot(path, commit)
+
+
 def source_digest():
     """Hash Semblance sources in a stable order with normalized line endings."""
     result = hashlib.sha256()
@@ -286,7 +355,7 @@ def source_digest():
     return result.hexdigest()
 
 
-def release_manifest(out, commit, repository, tools, *, trusted=None):
+def release_manifest(out, commit, repository, tools, *, trusted=None, sdk_only=False):
     require(
         re.fullmatch(r"MSVC 19\.\d+\.[\d.]+", tools.get("compiler", ""))
         and int(tools["compiler"].split(".")[1]) >= 43
@@ -297,7 +366,7 @@ def release_manifest(out, commit, repository, tools, *, trusted=None):
         "Incompatible SDK toolchain",
     )
     assets = {}
-    for name in ASSETS:
+    for name in SDK_ASSETS if sdk_only else ASSETS:
         path = out / name
         with path.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -308,7 +377,8 @@ def release_manifest(out, commit, repository, tools, *, trusted=None):
 
 
 def describe(out, commit, repository, tools, *, trusted=None):
-    manifest = release_manifest(out, commit, repository, tools, trusted=trusted)
+    # Windows stages the SDK and wheel separately from the combined addon
+    manifest = release_manifest(out, commit, repository, tools, trusted=trusted, sdk_only=True)
     assets = manifest["assets"]
     release = encoded(manifest)
     pins = dict(
@@ -352,7 +422,7 @@ def verify(out, commit, repository, *, pins=None, destination=None):
     )
     expected = describe(out, commit, repository, manifest["toolchain"], trusted=trusted)
     require(
-        {p.name for p in out.iterdir()} == {*ASSETS, SDIST, *expected}
+        {p.name for p in out.iterdir()} == {*SDK_ASSETS, SDIST, *expected}
         and all(p.is_file() and not p.is_symlink() for p in out.iterdir()),
         "Unexpected release files",
     )
@@ -380,11 +450,17 @@ if __name__ == "__main__":
     parser.add_argument(
         "--repository", help="Expected owner/repo (omit for a local build without a remote)"
     )
+    parser.add_argument("--godot", type=Path, help="Assemble the two tested platform installs")
     parser.add_argument("--tag")
     parser.add_argument("--pins", type=Path)
     parser.add_argument("--extract", type=Path)
     args = parser.parse_args()
     check_versions(args.tag)
+    if args.godot:
+        archive = args.directory / GODOT
+        package_godot(args.godot, archive, args.commit)
+        print(digest(archive.read_bytes()))
+        raise SystemExit(0)
     if args.extract and not args.pins:
         parser.error("Use --pins with a trusted file before extraction")
     verify(args.directory, args.commit, args.repository, pins=args.pins, destination=args.extract)

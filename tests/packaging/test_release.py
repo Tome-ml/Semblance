@@ -1,4 +1,4 @@
-"""Exercise the publication path with a local asset pair and an in-memory GitHub API."""
+"""Exercise the publication path with local assets and an in-memory GitHub API."""
 
 import os
 import subprocess
@@ -11,6 +11,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import artifacts as art
 import release
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_artifacts import addon_parts
 
 BASE, HEAD = "a" * 40, "b" * 40
 MAIN = "refs/heads/main"
@@ -78,7 +81,10 @@ class Publication(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, GITHUB_REPOSITORY="fixture/semblance"))
         self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for name in art.ASSETS:
+        parts = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        addon_parts(self, parts, HEAD)
+        art.package_godot(parts, self.out / art.GODOT, HEAD)
+        for name in art.SDK_ASSETS:
             (self.out / name).write_bytes(name.encode())
         tools = dict(
             compiler="MSVC 19.43.1",
@@ -134,16 +140,16 @@ class Publication(unittest.TestCase):
         later = "c" * 40
         self.assertIsNone(release.candidate(later))
         release.git.assert_called_with("merge-base", "--is-ancestor", HEAD, later)
-        self.assertEqual(len(self.writes), 4)
+        self.assertEqual(len(self.writes), 5)
 
     def test_legacy_then_publish_once(self):
         self.assertEqual(release.history()[0], (0, 1, 0))
         self.publish()
         self.publish()
-        self.assertEqual([m for m, _ in self.writes], ["POST", "POST", "POST", "PATCH"])
+        self.assertEqual([m for m, _ in self.writes], ["POST", "POST", "POST", "POST", "PATCH"])
         self.refs[0]["object"]["sha"] = BASE
         self.assertRaises(ValueError, self.publish)
-        self.assertEqual(len(self.writes), 4)
+        self.assertEqual(len(self.writes), 5)
 
     def test_existing_and_newer_releases(self):
         self.releases.append(dict(self.releases[0], tag_name=art.TAG + "-build." + BASE))
@@ -174,6 +180,17 @@ class Publication(unittest.TestCase):
         self.assertRaises(ValueError, self.publish)
         self.assertFalse(self.writes)
 
+    def test_missing_or_unverified_addon(self):
+        path = self.out / art.GODOT
+        with patch.dict(self.manifest["assets"]):
+            del self.manifest["assets"][art.GODOT]
+            self.assertRaises(ValueError, self.publish)
+        with patch.dict(self.manifest["assets"][art.GODOT], sha256="0" * 64):
+            self.assertRaises(ValueError, self.publish)
+        path.unlink()
+        self.assertRaises(ValueError, self.publish)
+        self.assertFalse(self.writes)
+
     def test_draft_retry(self):
         with patch.object(
             release,
@@ -187,7 +204,7 @@ class Publication(unittest.TestCase):
         with patch.dict(self.uploads[0], digest="sha256:" + "0" * 64):
             self.assertRaisesRegex(ValueError, "differs", self.publish)
         self.publish()
-        self.assertEqual(len(self.writes), 4)
+        self.assertEqual(len(self.writes), 5)
 
     def test_newer_release_during_upload(self):
         with patch.object(

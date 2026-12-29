@@ -1,0 +1,10 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://runtime.gd" id="1"]
+
+[sub_resource type="SemblanceProfile" id="profile"]
+caution = 0.7
+
+[node name="Verification" type="Node"]
+script = ExtResource("1")
+metadata/profile = SubResource("profile")

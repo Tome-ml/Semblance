@@ -12,6 +12,8 @@ The host schedules updates and controls gameplay. Preserve public contracts acro
 - Keep engine dependencies optional and confined to `integrations/<engine>/`. Use the public SDK
   without duplicating simulation logic. The native runtime stays engine-independent and Python
   works on its own. Godot resources hold configuration. Each character owns its live state.
+- Install the addon under `addons/semblance/`. Let Godot discover it from a clean checkout.
+  Keep generated project caches out of source control.
 - `evaluation/` holds research studies, frozen protocols and generated reports.
 - `examples/` and `tests/consumer/` demonstrate Python and SDK usage. Performance benchmarks
   live in `benchmarks/` and README images in `.github/assets/`.
@@ -51,5 +53,6 @@ pipelines. Never edit recorded hashes manually.
 Use an imperative subject without a trailing period, such as `Add persistent character goals`.
 Target `main`. Explain the behavior change, link related issues and list the checks you ran.
 Flag snapshot or API compatibility changes. Keep the version in the root `pyproject.toml`.
-For release changes, run
-`python -I tests/packaging/test_release.py` to simulate publication locally.
+Run `python -I tests/packaging/test_release.py` to simulate publication locally. Promote the
+same addon ZIP tested in both debug and release exports on Linux and Windows alongside the
+wheel and Windows SDK.

@@ -5,6 +5,7 @@
 
 int main() {
     using namespace semblance;
+    std::ofstream("neutral.bin", std::ios::binary) << Character("idle").save();
     Personality traits;
     traits.caution = .7;
     Character guard("guard", traits, true, 8, Profile{}, true, 64, true);

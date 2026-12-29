@@ -1,1 +1,5 @@
-{"enabled_classes": ["Resource", "OS"]}
+{
+  "enabled_classes": [
+    "Resource", "OS", "Engine", "EditorInterface", "GDExtensionManager", "GDScript", "ScriptEditor"
+  ]
+}

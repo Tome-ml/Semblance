@@ -22,7 +22,7 @@ Semblance is open-source middleware for simulating NPC behavior in video games.
 
 ## Getting started
 
-[Download the Python wheel or Windows x64 SDK](https://github.com/Tome-ml/Semblance/releases/latest).
+[Download Semblance for Godot, Python or C++](https://github.com/Tome-ml/Semblance/releases/latest).
 
 ### Python
 
@@ -55,7 +55,7 @@ cmake --install build/native --config Release --prefix "$PWD/build/sdk"
 
 ### Godot
 
-The [optional Godot 4 extension](integrations/godot/) lets you configure characters in the inspector and use the C++ runtime from GDScript.
+Extract the Godot release ZIP beside `project.godot` and open the project. The [Godot guide](integrations/godot/) covers installation and using Semblance from GDScript.
 
 ## Machine learning
 

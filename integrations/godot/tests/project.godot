@@ -2,6 +2,7 @@ config_version=5
 
 [application]
 config/name="Semblance integration tests"
+run/main_scene="res://runtime.tscn"
 
 [rendering]
 renderer/rendering_method="gl_compatibility"

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import artifacts as art
@@ -14,6 +15,87 @@ from build import copy_outputs, workspace
 
 COMMIT = "a" * 40
 REPO = "fixture/semblance"
+
+
+def addon_parts(test, folder, commit):
+    notice = b"godot-cpp license fixture"
+    test.enterContext(patch.object(art, "GODOT_CPP_LICENSE", art.digest(notice)))
+    for platform, binary in art.LIBRARIES.items():
+        root = folder / f"godot-{platform}" / art.ADDON
+        (root / "bin").mkdir(parents=True)
+        shutil.copy(art.ROOT / "LICENSE", root)
+        shutil.copy(art.ROOT / "integrations/godot" / art.DESCRIPTOR, root)
+        (root / "godot-cpp-LICENSE.md").write_bytes(notice)
+        if platform == "linux":
+            header = b"\x7fELF\x02\x01".ljust(16, b"\0") + b"\x03\x00>\x00"
+        else:
+            header = (
+                b"MZ".ljust(60, b"\0")
+                + (64).to_bytes(4, "little")
+                + b"PE\0\0d\x86".ljust(23, b"\0")
+                + b" "
+            )
+        (root / binary).write_bytes(
+            header + f"Semblance {art.VERSION} {commit} Release semblance_init".encode()
+        )
+
+
+class Addon(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive = self.root / art.GODOT
+        addon_parts(self, self.root, COMMIT)
+        art.package_godot(self.root, self.archive, COMMIT)
+
+    def test_reproducible_payload(self):
+        data = self.archive.read_bytes()
+        art.package_godot(self.root, self.archive, COMMIT)
+        self.assertEqual(self.archive.read_bytes(), data)
+        with zipfile.ZipFile(self.archive) as z:
+            self.assertEqual(
+                z.namelist(),
+                sorted(
+                    art.ADDON + n
+                    for n in (
+                        "bin/semblance.linux.release.x86_64.so",
+                        "bin/semblance.windows.release.x86_64.dll",
+                        "LICENSE",
+                        "godot-cpp-LICENSE.md",
+                        "semblance.gdextension",
+                    )
+                ),
+            )
+
+    def test_mixed_revisions_and_stale_builds(self):
+        library = self.root / "godot-linux" / art.ADDON / art.LIBRARIES["linux"]
+        data = library.read_bytes()
+        for source, wrong in [(COMMIT, "b" * 40), (art.VERSION, "0.0.0"), ("Release", "Debug")]:
+            library.write_bytes(data.replace(source.encode(), wrong.encode()))
+            self.assertRaisesRegex(
+                ValueError, "stale", art.package_godot, self.root, self.archive, COMMIT
+            )
+        self.assertRaisesRegex(ValueError, "stale", art.read_godot, self.archive, "b" * 40)
+
+    def test_invalid_archive(self):
+        with zipfile.ZipFile(self.archive) as z:
+            files = [(name, z.read(name)) for name in z.namelist()]
+        for i in range(len(files)):
+            with self.subTest(missing=files[i][0]):
+                self.reject(files[:i] + files[i + 1 :])
+        self.reject(files + [("../unrelated", b"extra")])
+        self.reject([("extra/" + name, data) for name, data in files])
+        with self.assertWarnsRegex(UserWarning, "Duplicate name"):
+            self.reject(files + [files[0]])
+        self.reject([(name, data.replace(b"./bin/", b"/tmp/")) for name, data in files])
+        self.reject(
+            [(name, b"missing" if name.endswith("LICENSE.md") else data) for name, data in files]
+        )
+
+    def reject(self, files):
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            for name, data in files:
+                archive.writestr(name, data)
+        self.assertRaises(ValueError, art.read_godot, self.archive, COMMIT)
 
 
 class Distribution(unittest.TestCase):
@@ -66,9 +148,11 @@ class Distribution(unittest.TestCase):
 
     def test_release_contents(self):
         root = f"Semblance-{art.VERSION}-windows-x64"
-        self.assertEqual(art.ASSETS, (root + ".zip", art.WHEEL))
+        self.assertEqual(
+            art.ASSETS, (root + ".zip", art.WHEEL, f"Semblance-{art.VERSION}-Godot.zip")
+        )
         manifest = json.loads((self.out / "release.json").read_bytes())
-        self.assertEqual(set(manifest["assets"]), set(art.ASSETS))
+        self.assertEqual(set(manifest["assets"]), set(art.SDK_ASSETS))
         destination = self.out.parent / "extracted"
         art.verify(self.out, COMMIT, REPO, pins=self.pins, destination=destination)
         self.assertEqual(
@@ -89,7 +173,7 @@ class Distribution(unittest.TestCase):
         )
 
     def test_missing_or_ambiguous_asset(self):
-        for name in art.ASSETS:
+        for name in art.SDK_ASSETS:
             with self.subTest(name=name):
                 path = self.out / name
                 path.unlink()

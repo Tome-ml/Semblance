@@ -1,0 +1,9 @@
+[configuration]
+entry_symbol = "semblance_init"
+compatibility_minimum = "4.7"
+compatibility_maximum = "4.7"
+reloadable = false
+
+[libraries]
+windows.x86_64 = "./bin/semblance.windows.release.x86_64.dll"
+linux.x86_64 = "./bin/semblance.linux.release.x86_64.so"

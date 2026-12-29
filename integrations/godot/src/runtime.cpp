@@ -206,7 +206,7 @@ Dictionary SemblanceCharacter::observe(const Variant &event) {
 
 bool SemblanceCharacter::advance(const Variant &time, const Variant &options) {
     return checked(error, "advance", [&] {
-        auto d = input(options, {"recovery_rate", "demand", "body_demand", "exertion"});
+        const auto d = input(options, {"recovery_rate", "demand", "body_demand", "exertion"});
         character().advance(
             number(time, "time"), number(d.get("recovery_rate", 1), "recovery_rate"),
             number(d.get("demand", 0), "demand"), optional(d.get("body_demand", {}), "body_demand"),
@@ -251,7 +251,7 @@ Dictionary SemblanceCharacter::evaluate_batch(const Variant &requests, const Var
         std::vector<sim::Action> actions;
         const Array items = array(requests, "requests");
         for (const Variant &item : items) {
-            auto request = input(item, {"character", "decision", "actions", "options"});
+            const auto request = input(item, {"character", "decision", "actions", "options"});
             auto &owner = object<SemblanceCharacter>(request.get("character", {}));
             auto list = request.get("actions", {});
             // Shared arrays stay alive for this synchronous call only
@@ -280,7 +280,7 @@ bool SemblanceCharacter::set_goal(const Variant &goal) {
 
 bool SemblanceCharacter::update_goal(const Variant &name, const Variant &changes) {
     return checked(error, "update_goal", [&] {
-        auto d = input(changes, {"priority", "motivation", "progress", "active"});
+        const auto d = input(changes, {"priority", "motivation", "progress", "active"});
         sim::GoalUpdate update;
         if (d.has("priority"))
             update.priority = number(d["priority"], "priority");
@@ -304,8 +304,8 @@ bool SemblanceCharacter::remove_goal(const Variant &name) {
 
 bool SemblanceCharacter::interact(const Variant &event) {
     return checked(error, "interact", [&] {
-        auto d = input(event, {"time", "event_id", "other_id", "benefit", "reliability", "harm",
-                               "recipient_id", "weight"});
+        const auto d = input(event, {"time", "event_id", "other_id", "benefit", "reliability",
+                                     "harm", "recipient_id", "weight"});
         sim::Interaction interaction{number(d.get("time", {}), "time"),
                                      text(d.get("event_id", {}), "event_id"),
                                      text(d.get("other_id", {}), "other_id"),
@@ -322,8 +322,8 @@ bool SemblanceCharacter::interact(const Variant &event) {
 
 Dictionary SemblanceCharacter::receive(const Variant &signal, const Variant &recall) {
     return checked(error, "receive", [&] {
-        auto d = input(signal, {"time", "event", "source", "recipient", "expression", "intensity",
-                                "use_trust"});
+        const auto d = input(signal, {"time", "event", "source", "recipient", "expression",
+                                      "intensity", "use_trust"});
         auto kind = text(d.get("expression", {}), "expression");
         sim::Expression expression;
         if (kind == "alarm")
@@ -367,7 +367,7 @@ Dictionary SemblanceCharacter::expectation(const Variant &label, const Variant &
 Dictionary SemblanceCharacter::learn(const Variant &label, const Variant &adverse,
                                      const Variant &options) {
     return checked(error, "learn", [&] {
-        auto d = input(options, {"witnessed", "retention", "weight"});
+        const auto d = input(options, {"witnessed", "retention", "weight"});
         return binding::expectation(character().learn(
             text(label, "label"), flag(adverse, "adverse"),
             flag(d.get("witnessed", false), "witnessed"),

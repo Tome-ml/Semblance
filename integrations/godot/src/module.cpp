@@ -1,4 +1,10 @@
 #include "bindings.hpp"
+#include <cstdio>
+#include <godot_cpp/classes/editor_interface.hpp>
+#include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/gd_extension_manager.hpp>
+#include <godot_cpp/classes/gd_script.hpp>
+#include <godot_cpp/classes/script_editor.hpp>
 #include <godot_cpp/godot.hpp>
 
 namespace godot {
@@ -61,7 +67,26 @@ void SemblanceOutcomeLearner::_bind_methods() {
     ClassDB::bind_method(D_METHOD("restore", "snapshot"), &SemblanceOutcomeLearner::restore);
 }
 
-static void initialize(ModuleInitializationLevel level) {
+static void sync_import_docs() {
+    if (!Engine::get_singleton()->is_editor_hint() ||
+        !Engine::get_singleton()->has_singleton("EditorInterface"))
+        return;
+    auto *editor = EditorInterface::get_singleton()->get_script_editor();
+    if (!editor)
+        return;
+
+    // Wait for the help worker without touching project docs (godotengine/godot#111645)
+    Ref<GDScript> script;
+    script.instantiate();
+    ERR_FAIL_COND(script->reload() != OK);
+    auto sync = Callable(editor, "clear_docs_from_script").bind(script);
+    auto *extensions = GDExtensionManager::get_singleton();
+    ERR_FAIL_COND(extensions->connect("extensions_reloaded", sync, Object::CONNECT_ONE_SHOT) != OK);
+}
+
+static void initialize(ModuleInitializationLevel level) try {
+    if (level == MODULE_INITIALIZATION_LEVEL_EDITOR)
+        return sync_import_docs();
     if (level != MODULE_INITIALIZATION_LEVEL_SCENE)
         return;
     GDREGISTER_CLASS(SemblanceProfile);
@@ -69,14 +94,19 @@ static void initialize(ModuleInitializationLevel level) {
     GDREGISTER_CLASS(SemblanceGoal);
     GDREGISTER_CLASS(SemblanceOutcomeLearner);
     GDREGISTER_CLASS(SemblanceCharacter);
+} catch (...) {
+    ERR_PRINT("Could not register Semblance classes");
 }
 } // namespace godot
 
-extern "C" GDExtensionBool GDE_EXPORT semblance_init(GDExtensionInterfaceGetProcAddress address,
-                                                     GDExtensionClassLibraryPtr library,
-                                                     GDExtensionInitialization *initialization) {
+extern "C" GDExtensionBool GDE_EXPORT
+semblance_init(GDExtensionInterfaceGetProcAddress address, GDExtensionClassLibraryPtr library,
+               GDExtensionInitialization *initialization) try {
     godot::GDExtensionBinding::InitObject extension(address, library, initialization);
     extension.register_initializer(godot::initialize);
     extension.set_minimum_library_initialization_level(godot::MODULE_INITIALIZATION_LEVEL_SCENE);
     return extension.init();
+} catch (...) {
+    std::fputs("ERROR: " SEMBLANCE_BUILD " initialization failed\n", stderr);
+    return false;
 }

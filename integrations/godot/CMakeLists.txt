@@ -24,7 +24,7 @@ endif()
 
 set(GODOT_CPP_DIR "" CACHE PATH "Local godot-cpp 10.0.1 source directory")
 set(GODOT_EXECUTABLE "" CACHE FILEPATH "Godot 4.7.2 executable for headless tests")
-if(CMAKE_BUILD_TYPE STREQUAL "Release")
+if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
   set(GODOTCPP_TARGET template_release CACHE STRING "Godot build target")
 endif()
 set(GODOTCPP_API_VERSION "4.7" CACHE STRING "Godot API version" FORCE)
@@ -52,7 +52,11 @@ set_target_properties(godot-cpp PROPERTIES PDB_OUTPUT_DIRECTORY "${CMAKE_CURRENT
 
 add_library(semblance_godot SHARED src/module.cpp src/resources.cpp src/runtime.cpp src/records.cpp)
 target_link_libraries(semblance_godot PRIVATE Semblance::semblance godot::cpp)
+set(SEMBLANCE_REVISION "local" CACHE STRING "Source commit for release builds")
+target_compile_definitions(semblance_godot PRIVATE
+  SEMBLANCE_BUILD="Semblance ${Semblance_VERSION} ${SEMBLANCE_REVISION} $<CONFIG>")
 set_target_properties(semblance_godot PROPERTIES
+  SKIP_BUILD_RPATH ON
   PREFIX "" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN TRUE
   OUTPUT_NAME "semblance.${platform}.$<IF:$<CONFIG:Debug>,debug,release>.x86_64"
 )
@@ -60,20 +64,17 @@ if(MSVC)
   target_compile_options(semblance_godot PRIVATE /EHsc /fp:precise)
 else()
   target_compile_options(semblance_godot PRIVATE -ffp-contract=off)
-  target_link_options(semblance_godot PRIVATE -Wl,--exclude-libs,ALL)
+  if(NOT WIN32)
+    target_link_options(semblance_godot PRIVATE -Wl,--exclude-libs,ALL)
+  endif()
 endif()
 
 set(addon addons/semblance)
 set(descriptor "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/semblance.gdextension")
-file(GENERATE OUTPUT "${descriptor}" CONTENT
-"[configuration]
-entry_symbol = \"semblance_init\"
-compatibility_minimum = \"4.7\"
-compatibility_maximum = \"4.7.2\"
-
-[libraries]
-${platform}.x86_64 = \"./bin/$<TARGET_FILE_NAME:semblance_godot>\"
-")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS semblance.gdextension)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/semblance.gdextension" libraries)
+string(REPLACE ".release." ".$<IF:$<CONFIG:Debug>,debug,release>." libraries "${libraries}")
+file(GENERATE OUTPUT "${descriptor}" CONTENT "${libraries}")
 install(TARGETS semblance_godot
   RUNTIME DESTINATION ${addon}/bin COMPONENT godot
   LIBRARY DESTINATION ${addon}/bin COMPONENT godot)
@@ -81,30 +82,12 @@ install(FILES "${descriptor}" "${runtime_license}" DESTINATION ${addon} COMPONEN
 install(FILES "${cpp_source}/LICENSE.md" DESTINATION ${addon} COMPONENT godot
         RENAME godot-cpp-LICENSE.md)
 
-# Register at startup to avoid a crash during first-time editor discovery
-install(CODE [[
-  set(project "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
-  if(EXISTS "${project}/project.godot")
-    set(cache "${project}/.godot/extension_list.cfg")
-    set(extension "res://addons/semblance/semblance.gdextension")
-    set(extensions "")
-    if(EXISTS "${cache}")
-      file(STRINGS "${cache}" extensions)
-    endif()
-    list(FIND extensions "${extension}" index)
-    if(index EQUAL -1)
-      file(MAKE_DIRECTORY "${project}/.godot")
-      file(APPEND "${cache}" "\n${extension}\n")
-    endif()
-  endif()
-]] COMPONENT godot)
-
 if(GODOT_EXECUTABLE)
   enable_testing()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_executable(semblance_reference tests/reference.cpp)
   target_link_libraries(semblance_reference PRIVATE Semblance::semblance)
   add_test(NAME godot COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.py"
-           "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "$<CONFIG>" "${GODOT_EXECUTABLE}"
-           "$<TARGET_FILE:semblance_reference>")
+           "${GODOT_EXECUTABLE}" "$<TARGET_FILE:semblance_reference>"
+           --install "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "$<CONFIG>")
 endif()
