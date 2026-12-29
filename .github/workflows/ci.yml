@@ -125,9 +125,39 @@ jobs:
             dist/${{ needs.check.outputs.wheel }}
           if-no-files-found: error
 
+  godot:
+    name: Godot 4.7.2 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            archive: linux.x86_64
+            executable: linux.x86_64
+            sha: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
+          - os: windows-2022
+            archive: win64.exe
+            executable: win64_console.exe
+            sha: 83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993
+    steps:
+      - *checkout
+      - *python
+      - name: Install Godot and test the installed addon
+        shell: bash
+        run: |
+          url=https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable
+          name=Godot_v4.7.2-stable
+          curl -fsSL --retry 3 "$url/${name}_${{ matrix.archive }}.zip" -o "$RUNNER_TEMP/godot.zip"
+          echo "${{ matrix.sha }}  $RUNNER_TEMP/godot.zip" | sha512sum -c -
+          (cd "$RUNNER_TEMP" && cmake -E tar xf godot.zip)
+          cmake -S . -B build/godot -DSEMBLANCE_BUILD_GODOT=ON -DCMAKE_BUILD_TYPE=Release \
+            "-DGODOT_EXECUTABLE=$RUNNER_TEMP/${name}_${{ matrix.executable }}"
+          cmake --build build/godot --config Release --parallel 4
+          ctest --test-dir build/godot -C Release -R '^godot$' --no-tests=error --output-on-failure
+
   release:
     name: Release
-    needs: [check, linux, windows, research]
+    needs: [check, linux, windows, research, godot]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.check.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:

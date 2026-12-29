@@ -2,13 +2,16 @@
 
 ## Project Structure
 
-Semblance simulates game characters in Python and C++20. Keep `Character` as the main API.
-The game chooses which action to execute and when to supply feedback.
+Semblance is engine-independent character simulation middleware. Keep `Character` as the main API.
+The host schedules updates and controls gameplay. Preserve public contracts across backends.
 
 - `src/semblance/` contains the dependency-free Python runtime, snapshot codecs and online
   learners in `learning/`.
 - `native/include/semblance/semblance.hpp` is the public SDK header. Implement behavior in
   `native/src/` and keep Python conversions and ownership handling in `native/python/`.
+- Keep engine dependencies optional and confined to `integrations/<engine>/`. Use the public SDK
+  without duplicating simulation logic. The native runtime stays engine-independent and Python
+  works on its own. Godot resources hold configuration. Each character owns its live state.
 - `evaluation/` holds research studies, frozen protocols and generated reports.
 - `examples/` and `tests/consumer/` demonstrate Python and SDK usage. Performance benchmarks
   live in `benchmarks/` and README images in `.github/assets/`.
@@ -28,6 +31,8 @@ for dependency groups. Native builds require CMake 3.22+ on your PATH and a C++2
 Use four spaces for Python and C++, two for YAML and CMake. Keep lines within 100 columns.
 Use `PascalCase` for types and `snake_case` for functions and variables. Run `ruff format` and
 `ruff check` on Python files. Format C++ sources and headers with `clang-format -i`.
+Keep implementation comments short. Explain non-obvious constraints without trailing periods.
+Extend existing modules where practical and keep generated binaries and build output untracked.
 
 ## Testing and Research
 

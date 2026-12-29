@@ -2,7 +2,7 @@
   "protocol": "continuity-1",
   "protocol_sha256": "e726c16cf32ee4e49645020ddbb3ed9d7276a2a9d7804cdc0a5de7bb6707351a",
   "source_sha256": {
-    "CMakeLists.txt": "74cd6f1c69e280be0d5b0a78110566dc4a51fd8d25c69378d7636e692fdbe722",
+    "CMakeLists.txt": "8c827acbb7f079741b2bdaadfa3b9b096422c13390b0184e897f036e8b4ca167",
     "evaluation/datasets.py": "4dc11f274284450cce9671cba7493ec8c4dcdd96c7678eb90c03288ddc2c5b19",
     "evaluation/metrics.py": "970f2b1fc980ce50dc260e408af8b277f3ccd9788bb4e9f632c091b8a8fda43a",
     "evaluation/provenance.json": "e98151113357b06a0e583b57feab51d9f62f19b0c7043f8b299510094428ad24",
@@ -2524,161 +2524,161 @@
       "resources": {
         "time": {
           "us_per_window": {
-            "min": 0.11609873223203995,
-            "median": 0.3031945831732616,
-            "max": 2.4013917274939174
+            "min": 0.07221174286080163,
+            "median": 0.14548245614035088,
+            "max": 1.5043734793187349
           },
           "peak_python_bytes": 752
         },
         "activity": {
           "us_per_window": {
-            "min": 0.0901772954283519,
-            "median": 0.15612504802151364,
-            "max": 3.737181329235497
+            "min": 0.10050806761429121,
+            "median": 0.10853841721091048,
+            "max": 0.18522486874119604
           },
           "peak_python_bytes": 6712
         },
         "demand": {
           "us_per_window": {
-            "min": 4.62708131642976,
-            "median": 10.590997310795235,
-            "max": 35.70772871046229
+            "min": 6.13055135100525,
+            "median": 17.17423652196184,
+            "max": 31.513874951978487
           },
           "peak_python_bytes": 4768
         },
         "onset": {
           "us_per_window": {
-            "min": 5.782364067102062,
-            "median": 25.76146606479703,
-            "max": 63.14512331924703
+            "min": 7.60671885004482,
+            "median": 12.296825073632988,
+            "max": 14.30755346395185
           },
           "peak_python_bytes": 5808
         },
         "onset_no_recall": {
           "us_per_window": {
-            "min": 8.12404936611602,
-            "median": 21.56169375080036,
-            "max": 135.2485968113715
+            "min": 10.652595402740427,
+            "median": 21.52597086694839,
+            "max": 54.76138314765014
           },
           "peak_python_bytes": 6928
         },
         "onset_familiarity": {
           "us_per_window": {
-            "min": 7.745651555897043,
-            "median": 14.432460686387502,
-            "max": 53.14616352926111
+            "min": 13.543258355743374,
+            "median": 23.46506908695095,
+            "max": 49.83589236778077
           },
           "peak_python_bytes": 7000
         },
         "no_recall": {
           "us_per_window": {
-            "min": 18.43766288897426,
-            "median": 26.920843834037647,
-            "max": 64.4868782814701
+            "min": 25.865867524651044,
+            "median": 34.274420092201304,
+            "max": 107.62483928800103
           },
           "peak_python_bytes": 8480
         },
         "familiarity": {
           "us_per_window": {
-            "min": 12.867327122550904,
-            "median": 28.69936816493789,
-            "max": 71.42099865539763
+            "min": 43.55130279165066,
+            "median": 68.53341477782047,
+            "max": 132.39615757459342
           },
           "peak_python_bytes": 8552
         },
         "outcomes": {
           "us_per_window": {
-            "min": 13.387486553976181,
-            "median": 24.21207677039314,
-            "max": 168.5934015879114
+            "min": 29.285246318350623,
+            "median": 67.73174068382636,
+            "max": 115.06506434882829
           },
           "peak_python_bytes": 8480
         },
         "uniform": {
           "us_per_window": {
-            "min": 14.447042579075426,
-            "median": 24.88161986169804,
-            "max": 144.7376813292355
+            "min": 40.31904200281726,
+            "median": 65.95778915354079,
+            "max": 86.06730765783071
           },
           "peak_python_bytes": 8816
         },
         "shuffled": {
           "us_per_window": {
-            "min": 135.11398917915227,
-            "median": 418.2611247278781,
-            "max": 862.962038801383
+            "min": 197.34503726469458,
+            "median": 498.3328134204124,
+            "max": 611.7068621462415
           },
           "peak_python_bytes": 30960
         },
         "time_activity": {
           "us_per_window": {
-            "min": 0.4920781790242028,
-            "median": 1.4895928415930337,
-            "max": 2.1780078755282366
+            "min": 0.5677945319503137,
+            "median": 2.474833653476758,
+            "max": 12.760238698937124
           },
           "peak_python_bytes": 30640
         },
         "telemetry": {
           "us_per_window": {
-            "min": 5.606230695351517,
-            "median": 6.83722518888462,
-            "max": 28.583521577666794
+            "min": 4.7622270457164815,
+            "median": 11.7711969522346,
+            "max": 52.010406326034065
           },
           "peak_python_bytes": 98774
         },
         "combined_onset_no_recall": {
           "us_per_window": {
-            "min": 10.320794724036368,
-            "median": 14.914717057241644,
-            "max": 75.30706658983225
+            "min": 14.425947048277628,
+            "median": 26.510168715584584,
+            "max": 84.73963324369316
           },
           "peak_python_bytes": 38152
         },
         "combined_onset_familiarity": {
           "us_per_window": {
-            "min": 9.12263913433218,
-            "median": 13.416425470610832,
-            "max": 56.638679344346265
+            "min": 11.38186656422077,
+            "median": 12.906226981687796,
+            "max": 90.88014521705725
           },
           "peak_python_bytes": 38224
         },
         "combined_no_recall": {
           "us_per_window": {
-            "min": 26.723110385452685,
-            "median": 43.957109296965044,
-            "max": 69.28500441797927
+            "min": 39.24069912920988,
+            "median": 66.0881048149571,
+            "max": 96.53635209373799
           },
           "peak_python_bytes": 38912
         },
         "combined_familiarity": {
           "us_per_window": {
-            "min": 20.104695991804327,
-            "median": 52.901546164681776,
-            "max": 81.68954834165706
+            "min": 23.01478390318863,
+            "median": 68.38301018056089,
+            "max": 79.10390888718146
           },
           "peak_python_bytes": 38984
         },
         "combined_outcomes": {
           "us_per_window": {
-            "min": 14.040786016135229,
-            "median": 59.2307616212063,
-            "max": 72.01364188756563
+            "min": 19.35202100140863,
+            "median": 64.41586278652836,
+            "max": 258.7612454859777
           },
           "peak_python_bytes": 38912
         },
         "combined_uniform": {
           "us_per_window": {
-            "min": 51.73796523242412,
-            "median": 85.71101018056089,
-            "max": 125.100510564733
+            "min": 21.411127993341015,
+            "median": 87.3228132283263,
+            "max": 140.7590468689973
           },
           "peak_python_bytes": 39200
         },
         "combined_shuffled": {
           "us_per_window": {
-            "min": 154.85511960558333,
-            "median": 424.19179222691764,
-            "max": 703.4837903700858
+            "min": 267.19006537328727,
+            "median": 322.37045217057243,
+            "max": 719.2078218721987
           },
           "peak_python_bytes": 60488
         }
@@ -4081,5 +4081,5 @@
     "Readme_sep19.pdf": "6a1c2cae293c6481b177e585429a08e88a43fd139007c2e15863bd3516fb0495"
   },
   "fit_sha256": "66f744a58a9c52810a9c93ad05f8b34cc813905b76a8d618ac3c68f8b9b55635",
-  "results_sha256": "18e1be86f210940edd2a2d3b00976e1424b08650852802c583a3f3a092aa0d3a"
+  "results_sha256": "0cbbd1b14b1519f2c165f0ca3d575446ee5c9aa691d39492c3ccbb3f0acc0c77"
 }

@@ -8,11 +8,7 @@
 
 </div>
 
-Semblance is a game AI library that combines character simulation with online machine learning.
-
-It models the internal state of individual NPCs and how that state evolves through experience. Characters form relationships and make decisions influenced by their personalities and memories.
-
-Semblance integrates with existing game AI systems and runs entirely locally without third-party runtime dependencies.
+Semblance is open-source middleware for simulating NPC behavior in video games.
 
 ## Features
 
@@ -56,6 +52,10 @@ cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build/native --config Release
 cmake --install build/native --config Release --prefix "$PWD/build/sdk"
 ```
+
+### Godot
+
+The [optional Godot 4 extension](integrations/godot/) lets you configure characters in the inspector and use the C++ runtime from GDScript.
 
 ## Machine learning
 

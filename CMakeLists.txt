@@ -103,3 +103,8 @@ if(SEMBLANCE_PYTHON)
   endif()
   install(TARGETS _semblance_native LIBRARY DESTINATION . COMPONENT python)
 endif()
+
+option(SEMBLANCE_BUILD_GODOT "Build the optional Godot GDExtension" OFF)
+if(SEMBLANCE_BUILD_GODOT)
+  add_subdirectory(integrations/godot)
+endif()
