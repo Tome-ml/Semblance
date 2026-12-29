@@ -97,6 +97,12 @@ def pip(python, *args, cwd=ROOT):
     )
 
 
+def check_wheel(python, outside):
+    run(python, "-I", "consumer/check.py", art.VERSION, cwd=outside)
+    run(python, "-I", "-m", "unittest", "discover", "-s", ROOT / "tests/python", cwd=outside)
+    run(python, "-I", ROOT / "tests/packaging/test_tools.py", cwd=outside)
+
+
 def python_build(work, stage, outside):
     builder = environment(work / "builder")
     pip(
@@ -114,10 +120,24 @@ def python_build(work, stage, outside):
     installed = environment(outside / "wheel only")
     pip(installed, "install", "--no-index", "--no-deps", stage / art.WHEEL, cwd=outside)
     pip(installed, "check", cwd=outside)
-    run(installed, "-I", "consumer/check.py", art.VERSION, cwd=outside)
-    run(installed, "-I", "-m", "unittest", "discover", "-s", ROOT / "tests", cwd=outside)
-    run(installed, "-I", ROOT / "tests/artifacts.py", cwd=outside)
+    check_wheel(installed, outside)
+    run(installed, "-I", ROOT / "tests/packaging/test_artifacts.py", cwd=outside)
     return installed
+
+
+def build_binding(python, outside, generator):
+    folder = outside / "native wheel"
+    if WINDOWS:
+        os.environ["CMAKE_GENERATOR"] = generator or "Visual Studio 17 2022"
+        os.environ["CMAKE_GENERATOR_PLATFORM"] = "x64"
+    elif "CXX" not in os.environ:
+        os.environ["CXX"] = "c++"
+    pip(python, "wheel", "--no-deps", "--wheel-dir", folder, ROOT / "native/python", cwd=outside)
+    (wheel,) = folder.glob("*.whl")
+    pip(python, "install", "--no-index", "--no-deps", wheel, cwd=outside)
+    run(python, "-I", "-c", "import semblance; assert semblance.backend == 'native'", cwd=outside)
+    check_wheel(python, outside)
+    return wheel
 
 
 def test_project(ctest, build, expected):
@@ -208,6 +228,9 @@ def main():
     mode.add_argument("--python-only", action="store_true")
     parser.add_argument("--clean", action="store_true")
     parser.add_argument(
+        "--bindings", action="store_true", help="Also build and test the optional CPython wheel"
+    )
+    parser.add_argument(
         "--test", action="store_true", help="Run both CTest tests (default with both interfaces)"
     )
     parser.add_argument(
@@ -222,6 +245,8 @@ def main():
     parser.add_argument("--cmake")
     parser.add_argument("--generator")
     args = parser.parse_args()
+    if args.bindings and (args.native_only or args.python_only):
+        parser.error("--bindings requires both interfaces")
     if args.native_only and (args.test or args.package):
         parser.error(
             "The tested SDK needs the wheel. Omit --native-only to test or package both interfaces"
@@ -231,6 +256,7 @@ def main():
     if sys.version_info < (3, 12):
         parser.error("Use Python 3.12 or later")
     for key in (
+        "SEMBLANCE_BACKEND",
         "PYTHONPATH",
         "PYTHONHOME",
         "Semblance_DIR",
@@ -264,8 +290,14 @@ def main():
             sdk = outside / "original sdk"
             files = native_build(args, build, sdk, python)
             moved = outside / "relocated sdk"
+            if args.bindings or (WINDOWS and commit):
+                binding = build_binding(python, outside, args.generator)
+                test_project(args.ctest, build, {"state", "reference"})
             if WINDOWS and commit:
-                art.package_sdk(stage / art.SDK, files)
+                art.require(
+                    binding.name == art.NATIVE_WHEEL, "Windows releases require CPython 3.12 x64"
+                )
+                art.package_sdk(stage / art.SDK, files, binding.read_bytes())
                 repository = os.environ.get("GITHUB_REPOSITORY")
                 art.write_release(stage, commit, repository, art.toolchain(build))
                 art.verify(stage, commit, repository, destination=moved)
@@ -282,6 +314,8 @@ def main():
         if python:
             default = ROOT / "dist" if args.package else work / "python"
             copy_outputs(stage.iterdir(), (args.dist_dir or default).resolve())
+            if args.bindings and not args.package:
+                copy_outputs([binding], work / "bindings")
 
 
 if __name__ == "__main__":

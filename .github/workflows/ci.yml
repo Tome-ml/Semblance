@@ -35,9 +35,9 @@ jobs:
           cache: pip
           cache-dependency-path: |
             ${{ (github.job == 'check' || github.job == 'research') && 'pyproject.toml' || 'scripts/build.py' }}
-            ${{ github.job == 'research' && 'evaluation/learning_protocol.json' || '' }}
+            ${{ github.job == 'research' && 'evaluation/protocols/learning.json' || '' }}
       - name: Simulate releases
-        run: python -I tests/release.py
+        run: python -I tests/packaging/test_release.py
       - name: Verify versions and release policy
         id: version
         env:
@@ -78,7 +78,7 @@ jobs:
           python -m pip install --group research
           python - <<'PY'
           import unittest
-          suite = unittest.defaultTestLoader.discover("tests", "test_validation.py")
+          suite = unittest.defaultTestLoader.discover("tests/research")
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           if not result.testsRun or result.skipped or not result.wasSuccessful():
               raise SystemExit(1)
@@ -93,7 +93,7 @@ jobs:
       - name: Test Linux distributions and SDK
         env:
           CXX: g++-14
-        run: python -I scripts/build.py --test --generator Ninja
+        run: python -I scripts/build.py --test --bindings --generator Ninja
 
   windows:
     name: Build (Windows)

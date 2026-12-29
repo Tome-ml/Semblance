@@ -1,6 +1,6 @@
 from dataclasses import dataclass
-from math import isfinite
 
+from .emotion import _finite
 from .physiology import valid
 
 
@@ -16,10 +16,10 @@ class Personality:
 
     def __post_init__(self):
         for value in (self.valence_sensitivity, self.arousal_sensitivity):
-            if type(value) not in (float, int) or not isfinite(value) or value < 0:
+            if not _finite(value) or value < 0:
                 raise ValueError("Sensitivities must be finite and nonnegative")
         half_life = self.recovery_half_life_seconds
-        if type(half_life) not in (float, int) or not isfinite(half_life) or half_life <= 0:
+        if not _finite(half_life) or half_life <= 0:
             raise ValueError("Recovery half-life must be finite and positive")
         if not all(
             valid(x, 0, 1)

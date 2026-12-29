@@ -1,7 +1,9 @@
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import cache
 from math import exp, log, log1p
+from sys import maxsize
 
 from ..memory import _remember
 from .preferences import _choices
@@ -18,7 +20,7 @@ class Forecast:
 
     @property
     def entropy(self) -> float:
-        """Predictive uncertainty in nats"""
+        """Predictive entropy in nats."""
         return -sum(p * log(p) for p in self.probabilities.values() if p)
 
 
@@ -53,7 +55,7 @@ class _Trace:
 
 @cache
 def _discounted_support():
-    # Replay the same rounding until another update cannot increase support
+    # Reproduce the update rounding to find the largest reachable support
     trace = _Trace()
     bounds = [0.0]
     while True:
@@ -86,7 +88,7 @@ class _Context:
             return (0.0,) * 13
         repeat = choice == self.previous
         value = (self.feedback or 0.0) if repeat else 0.0
-        # The common denominator of the smoothed transition rate cancels in softmax
+        # Softmax cancels the shared denominator of the smoothed transition rates
         return (
             log1p(trace.count),
             float(repeat),
@@ -102,7 +104,7 @@ class _Context:
     def record(self, choice, value, token, retention):
         if self.previous is not None:
             prior = self.traces[self.previous]
-            # Promote feedback only after it leaves the immediate channel
+            # Keep immediate feedback out of the trace until the next choice in this context
             if self.feedback is not None:
                 prior.update(self.feedback, retention)
             row = prior.transitions
@@ -131,12 +133,24 @@ class _Context:
             or sum(t.transitions.get(k, 0) for k, t in self.traces.items()) != self.repeats
         ):
             raise ValueError("Invalid choice history")
+        last_other = max((t.when for k, t in self.traces.items() if k != self.previous), default=0)
+        if self.run != self.n - last_other:
+            raise ValueError("Invalid final run")
         incoming = {key: t.count for key, t in self.traces.items()}
         for key, t in self.traces.items():
             if t.latest is not None:
                 _check(t.latest)
                 if not -t.harm <= t.latest <= t.gain:
                     raise ValueError("Invalid latest consequence")
+                # The latest outcome keeps unit weight even when older evidence decays
+                slack = 1e-12 if decay else 0
+                loss = int(t.latest < 0)
+                if (
+                    t.losses < loss
+                    or t.harm > (t.losses - loss) + max(-t.latest, 0) + slack
+                    or t.gain > (t.support - 1) - (t.losses - loss) + max(t.latest, 0) + slack
+                ):
+                    raise ValueError("Inconsistent outcome evidence")
             outgoing = t.count - (key == self.previous)
             if (
                 key not in choices
@@ -174,10 +188,17 @@ def _check(value):
 
 
 class OutcomeLearner:
-    """One actor. The limit caps distinct contexts and unresolved choices separately."""
+    """Experimental choice prediction for one actor.
 
-    def __init__(self, choices, *, memory_limit=32, decay=False):
-        if type(memory_limit) is not int or memory_limit < 1 or type(decay) is not bool:
+    The memory limit applies separately to contexts and pending feedback tokens.
+    """
+
+    def __init__(self, choices: Iterable[str], *, memory_limit: int = 32, decay: bool = False):
+        if (
+            type(memory_limit) is not int
+            or not 1 <= memory_limit <= maxsize
+            or type(decay) is not bool
+        ):
             raise ValueError("Invalid memory limit or decay flag")
         self.choices = _choices(choices)
         self.memory_limit = memory_limit
@@ -188,7 +209,7 @@ class OutcomeLearner:
 
     def _distribution(self, context, keys):
         state = self._contexts.get(context)
-        # Recording and restore both validate trace names against the configured choices
+        # Only validated choices can have traces
         if keys is not self.choices:
             unique = set(keys)
             known = state and unique <= state.traces.keys()
@@ -198,7 +219,7 @@ class OutcomeLearner:
             return dict.fromkeys(keys, 1 / len(keys)), state
         weights = _PARAMETERS[self.decay][1]
         mass = {}
-        # Match the native inner product and ordered map one binary64 addition at a time
+        # Match C++ summation order to preserve ties
         for key in keys:
             score = 0.0
             if key in state.traces:
@@ -246,7 +267,7 @@ class OutcomeLearner:
         )
 
     def record(self, choice: str, consequence: float | None = None, context: str = "") -> int:
-        """Return a token for later resolution if the consequence is unknown."""
+        """Record a choice and return its token. Omit the consequence for delayed feedback."""
         self._validate_record(choice, consequence, context)
         self._commit(choice, consequence, context)
         if consequence is None:
@@ -272,10 +293,15 @@ class OutcomeLearner:
         state.record(choice, consequence, self._token, _PARAMETERS[self.decay][0])
         self._contexts[context] = state
 
+    def pending_feedback(self) -> tuple[tuple[int, str, str], ...]:
+        """Return pending (token, context, choice) triples in recording order."""
+        return tuple((token, context, choice) for token, (context, choice) in self._pending.items())
+
     def resolve(self, token: int, consequence: float) -> None:
+        """Apply a consequence in [-1, 1] once, before the token or its context expires."""
         _check(consequence)
         if type(token) is not int or token not in self._pending:
-            raise ValueError("Unknown, expired or completed observation")
+            raise ValueError("Unknown, expired or already resolved feedback token")
         context, choice = self._pending.pop(token)
         state = self._contexts[context]
         if token == state.token:
@@ -300,7 +326,7 @@ class OutcomeLearner:
         )
 
     @classmethod
-    def restore(cls, data: str):
+    def restore(cls, data: str) -> "OutcomeLearner":
         try:
             version, choices, limit, decay, token, contexts, pending = json.loads(data)
             if (
@@ -341,7 +367,7 @@ class OutcomeLearner:
                 model._contexts[key] = state
                 clocks.add(state.token)
                 prior = state.token
-            if prior != token:
+            if prior != token or (len(contexts) < limit and observations != token):
                 raise ValueError("Invalid clock")
             prior = 0
             unresolved = {}

@@ -1,0 +1,250 @@
+import json
+import math
+import unittest
+from dataclasses import replace
+from decimal import Decimal
+
+from semblance import (
+    Character,
+    Experience,
+    OutcomeLearner,
+    Personality,
+    Profile,
+)
+
+
+class OutcomeLearning(unittest.TestCase):
+    def test_invalid_influence_is_safe_to_retry(self):
+        event = Experience(1, "inspect", 0, 0.1, adverse_outcome=True, location="port")
+        actor = Character("guard", learning=True, physiology=Profile())
+        actor.advance(-1)
+        actor.advance(0, demand=0.5)
+        model = OutcomeLearner(["inspect", "pass"])
+        pending = model.record("pass", context="gate")
+
+        def state():
+            return (
+                actor.memory,
+                actor.emotion_at(0),
+                actor.physiology.time,
+                actor.physiology.snapshot(),
+                actor.expectation("inspect"),
+                model.save(),
+            )
+
+        before = state()
+        for value in (Decimal("0.2"), True, "0.2", None, math.nan, math.inf, -0.1, 1.1):
+            self.assertRaises(ValueError, actor.respond_choice, event, model, influence=value)
+            self.assertEqual(state(), before)
+        actor.respond_choice(event, model, influence=0.2)
+        self.assertEqual(actor.experience_count, 1)
+        self.assertEqual(actor.expectation("inspect").observations, 1)
+        self.assertEqual(model.predict("port").observations, 1)
+        model.resolve(pending, 0)
+
+    def test_choice_inputs_must_support_float_arithmetic(self):
+        value = Decimal("0.2")
+        event = Experience(1, "a", 0, 0)
+        for field in ("time_seconds", "arousal_delta", "weight", "control", "stimulus"):
+            self.assertRaises(ValueError, replace, event, **{field: value})
+        self.assertRaises(ValueError, Personality, affiliation=value)
+        self.assertRaises(ValueError, Personality, valence_sensitivity=value)
+
+    def test_commit_uses_full_prior_without_displacing_pending_feedback(self):
+        m = OutcomeLearner("abc", memory_limit=2)
+        first = m.record("a", context="gate")
+        second = m.record("b", context="port")
+        guard = Character("guard", learning=True)
+        event = Experience(0, "a", 0, 0, location="gate")
+        snapshot = m.save()
+        prior = m.predict("gate")
+        for _ in range(3):
+            self.assertEqual(m.predict("new", "ab").probabilities, {"a": 0.5, "b": 0.5})
+            m.predict("gate", "bc")
+        self.assertEqual(m.save(), snapshot)
+        self.assertEqual(
+            guard.respond_choice(event, m, influence=1).initiative, prior.probabilities["a"]
+        )
+        guard.respond_choice(replace(event, adverse_outcome=True), m, influence=1)
+        self.assertEqual(guard.expectation("a").observations, 1)
+        self.assertEqual(m.predict("gate").observations, 3)
+        self.assertIsNone(m.predict("gate").feedback)
+        self.assertEqual([t for t, _ in json.loads(m.save())[-1]], [first, second])
+        m = OutcomeLearner.restore(m.save())
+        m.resolve(second, 0)
+        m.resolve(first, -1)
+        self.assertEqual(m.predict("port").feedback, 0)
+        self.assertEqual(m.predict("gate").evidence["a"], 1)
+
+    def test_rejected_operations_preserve_both_states(self):
+        m = OutcomeLearner("ab", memory_limit=1)
+        expired = m.record("a")
+        token = m.record("b")
+        before = m.save()
+        m = OutcomeLearner.restore(before)
+        for t, value in ((expired, 1), (token, float("nan")), (token, 1.1), (True, 0)):
+            self.assertRaises(ValueError, m.resolve, t, value)
+            self.assertEqual(m.save(), before)
+        m.resolve(token, 0)
+        actor = Character("guard", learning=True, physiology=Profile())
+        actor.advance(1)
+        event = Experience(0, "a", 0, 0.1, consequence=1)
+        before = m.save()
+        self.assertRaises(ValueError, actor.respond_choice, event, m, influence=1)
+        self.assertEqual(m.save(), before)
+        data = json.loads(before)
+        data[4] = data[5][0][1]["token"] = 2**53 - 1
+        full = OutcomeLearner.restore(json.dumps(data))
+        before = full.save()
+        self.assertRaises(
+            ValueError, actor.respond_choice, replace(event, time_seconds=2), full, influence=1
+        )
+        self.assertEqual(full.save(), before)
+        self.assertEqual((actor.experience_count, actor.physiology.time), (0, 1))
+
+    def test_invalid_snapshot_cannot_reopen_completed_feedback(self):
+        for decay in (False, True):
+            m = OutcomeLearner("ab", decay=decay)
+            first = m.record("a")
+            m.resolve(first, 1)
+            for _ in range(7):
+                m.record("a", 1)
+            last = m.record("b")
+            saved = m.save()
+            data = json.loads(saved)
+            data[-1].insert(0, [first, ["", "a"]])
+            self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+            restored = OutcomeLearner.restore(saved)
+            self.assertEqual(restored.predict(), m.predict())
+            self.assertRaises(ValueError, restored.resolve, first, -1)
+            restored.resolve(last, 0)
+
+        for bad in (saved[:-1], saved.replace("SO01", "SO02")):
+            self.assertRaises(ValueError, OutcomeLearner.restore, bad)
+        data = json.loads(saved)
+        del data[5][0][1]["traces"]["a"]["gain"]
+        self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+
+    def test_unreachable_choice_histories(self):
+        for decay in (False, True):
+            model = OutcomeLearner("ab", decay=decay)
+            model.record("a", 1)
+            model.record("a", 0.5)
+            saved = model.save()
+            for change in ("run", "losses", "latest", "clock"):
+                data = json.loads(saved)
+                state = data[5][0][1]
+                if change == "run":
+                    state["run"] = 1
+                elif change == "clock":
+                    data[4] = state["token"] = 4
+                else:
+                    state["traces"]["a"][change] = int(change == "losses")
+                with self.subTest(decay=decay, change=change):
+                    self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+            self.assertEqual(OutcomeLearner.restore(saved).predict(), model.predict())
+
+    def test_discounted_support_at_saturation_and_count_limit(self):
+        m = OutcomeLearner("ab", decay=True)
+        for _ in range(1000):
+            m.record("a", 1)
+        data = json.loads(m.save())
+        context = data[5][0][1]
+        trace = context["traces"]["a"]
+        limit = 2**53 - 1
+        data[4] = context["n"] = context["run"] = context["token"] = limit
+        trace["count"] = trace["when"] = limit
+        trace["transitions"]["a"] = context["repeats"] = limit - 1
+        restored = OutcomeLearner.restore(json.dumps(data))
+        self.assertEqual(restored.predict().evidence, m.predict().evidence)
+        trace["support"] = math.nextafter(trace["support"], math.inf)
+        self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+
+    def test_outstanding_feedback_shares_the_history_bound(self):
+        for decay in (False, True):
+            m = OutcomeLearner("ab", memory_limit=2, decay=decay)
+            first, second = m.record("a"), m.record("a")
+            for _ in range(9):
+                m.record("a", 1)
+            data = json.loads(m.save())
+            trace = data[5][0][1]["traces"]["a"]
+            trace["support"] = math.nextafter(trace["support"], math.inf)
+            self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+            for token in (second, first):
+                restored = OutcomeLearner.restore(m.save())
+                m.resolve(token, -1)
+                restored.resolve(token, -1)
+                self.assertEqual(restored.save(), m.save())
+
+    def test_independent_evidence_and_delayed_feedback(self):
+        m = OutcomeLearner("abc")
+        first = m.predict()
+        self.assertAlmostEqual(first.entropy, math.log(3))
+        token = m.record("b")
+        self.assertIsNone(m.predict().feedback)
+        before = m.predict()
+        m.record("b", 0)
+        m = OutcomeLearner.restore(m.save())
+        m.resolve(token, -1)
+        self.assertEqual(m.predict().feedback, 0)
+        self.assertEqual(m.predict().evidence["b"], 1)
+        self.assertEqual(m.predict().expected["b"], -0.5)
+        self.assertIsNone(before.expected["b"])
+        self.assertRaises(ValueError, m.resolve, token, 1)
+        m.record("a", 1)
+        self.assertEqual(m.predict().evidence["b"], 2)
+        self.assertEqual(m.predict().evidence["a"], 0)
+        self.assertIsNone(m.predict().expected["a"])
+        self.assertEqual(m.predict("new"), first)
+        self.assertEqual(m.predict(available="c").probabilities, {"c": 1})
+
+    def test_replay_reversal_and_bounds(self):
+        for decay in (True, False):
+            m = OutcomeLearner("abcde", memory_limit=2, decay=decay)
+            old = m.record("a", context="old")
+            m.record("b", context="other")
+            for _ in range(50):
+                m.record("d", 1)
+            self.assertRaises(ValueError, m.resolve, old, 0)
+            self.assertEqual(m.predict("old").observations, 0)
+            self.assertGreater(m.predict().probabilities["d"], 0.9)
+            copy = OutcomeLearner.restore(m.save())
+            self.assertRaises(ValueError, copy.resolve, old, 0)
+            for _ in range(50):
+                for learner in (m, copy):
+                    learner.record("e", 1)
+                self.assertEqual(m.predict(), copy.predict())
+                self.assertAlmostEqual(sum(m.predict().probabilities.values()), 1)
+            self.assertGreater(m.predict().probabilities["e"], 0.9)
+            self.assertEqual(m.save(), copy.save())
+            data = json.loads(m.save())
+            self.assertLessEqual(len(data[5]), 2)
+            data[5][0][1]["n"] = -1
+            self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(data))
+            self.assertRaises(ValueError, m.record, "a", float("nan"))
+            self.assertRaises(ValueError, m.predict, "", ["b", "b"])
+            self.assertRaises(ValueError, m.predict, "", [])
+
+    def test_character_uses_only_prior_choices(self):
+        m = OutcomeLearner(["fight", "run"])
+        event = Experience(0, "fight", 0, 0, consequence=-1, location="port")
+        actor = Character("off")
+        self.assertRaises(ValueError, actor.respond_choice, event, m, influence=Decimal("0.2"))
+        self.assertEqual(actor.experience_count, 0)
+        disabled = actor.respond_choice(event, m, influence=0)
+        self.assertEqual(disabled, Character("off").respond(event))
+        guard = Character("guard", learning=True)
+        prior = guard.respond_choice(event, m, influence=1)
+        self.assertEqual(prior.initiative, 0.5)
+        prediction = m.predict("port")
+        self.assertLess(prediction.probabilities["fight"], 0.5)
+        self.assertEqual(prediction.observations, 1)
+        self.assertEqual(guard.experience_count, 1)
+        next_event = replace(event, time_seconds=1, consequence=1)
+        later = guard.respond_choice(next_event, m, influence=1)
+        self.assertEqual(later.initiative, prediction.probabilities["fight"])
+        self.assertLess(later.appraisal.expected_consequence, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

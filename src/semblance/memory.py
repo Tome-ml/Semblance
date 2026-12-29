@@ -1,15 +1,17 @@
 from collections import deque
 from dataclasses import dataclass
-from math import isfinite
 from sys import float_info
 
+from .emotion import _finite
 from .learning.expectations import Expectation
 from .physiology import valid
+
+_SOCIAL_STIMULUS = {"alarm": 0.55, "ambiguity": 0.1, "reassurance": -0.25}
 
 
 @dataclass(frozen=True)
 class SocialSignal:
-    """Use a stable event ID to prevent duplicate reactions"""
+    """Reuse the event ID on retries to prevent duplicate reactions."""
 
     time_seconds: float
     event_id: str
@@ -24,7 +26,7 @@ class SocialSignal:
             raise ValueError("Expected a boolean trust flag")
         if not all(isinstance(x, str) and x for x in (self.event_id, self.source, self.recipient)):
             raise ValueError("Missing social observation identity")
-        if self.expression not in ("alarm", "reassurance", "ambiguity"):
+        if not isinstance(self.expression, str) or self.expression not in _SOCIAL_STIMULUS:
             raise ValueError("Unknown expression")
         if not valid(self.time_seconds, -float_info.max, float_info.max) or not valid(
             self.intensity, 0, 1
@@ -34,6 +36,15 @@ class SocialSignal:
 
 @dataclass(frozen=True)
 class Experience:
+    """An event timestamped in simulation seconds.
+
+    Supply a binary adverse_outcome or a signed consequence in [-1, 1]. Omit both
+    for an unknown outcome. Experimental adaptation requires a printable ASCII
+    label of 1 to 64 characters and increasing IDs from 1 through 2**53 - 1.
+    Tagged events accept only binary or unknown outcomes. A new tagged event
+    replaces pending feedback for the same label.
+    """
+
     time_seconds: float
     label: str
     valence_delta: float
@@ -51,6 +62,12 @@ class Experience:
     other_id: str = ""
     adaptation_id: int = 0
 
+    def _cue(self):
+        # Early Python saves kept the signal but omitted its signed stimulus
+        if self.signal is not None:
+            return _SOCIAL_STIMULUS[self.signal.expression] * self.weight
+        return self.danger if self.stimulus is None else self.stimulus
+
     @property
     def memory_key(self):
         return self.label, self.location, self.other_id
@@ -60,9 +77,10 @@ class Experience:
             raise ValueError("Invalid adaptation ID")
         if not isinstance(self.label, str) or not self.label:
             raise ValueError("Missing experience label")
-        if not all(
-            type(x) in (float, int) and isfinite(x)
-            for x in (self.time_seconds, self.valence_delta, self.arousal_delta)
+        if not (
+            _finite(self.time_seconds)
+            and _finite(self.valence_delta)
+            and _finite(self.arousal_delta)
         ):
             raise ValueError("Experience time and effects must be finite")
         if self.external_prior is not None and not isinstance(self.external_prior, Expectation):
@@ -95,8 +113,8 @@ def _remember(entries, key, value, limit):
 
 class Memory:
     def __init__(self, memory_limit):
-        if memory_limit is not None and memory_limit < 1:
-            raise ValueError("memory_limit must be positive")
+        if memory_limit is not None and (type(memory_limit) is not int or memory_limit < 1):
+            raise ValueError("memory_limit must be a positive integer or None")
         self.events = deque(maxlen=memory_limit)
         self.experience_count = 0
         self._traces: dict[tuple[str, str, str], tuple[float, float, float, float, float]] = {}
@@ -107,8 +125,8 @@ class Memory:
         if (
             not isinstance(key, str)
             or not 0 < len(key) <= 64
-            or not isfinite(now)
-            or not 0 <= demand <= 1
+            or not _finite(now)
+            or not valid(demand, 0, 1)
         ):
             raise ValueError("Invalid context observation")
         latest = next(reversed(self._contexts), None)
@@ -140,7 +158,7 @@ class Memory:
         count, impact, evidence, feeling = self.recall(experience) if trace is None else trace
         weight = experience.weight
         value = experience.consequence
-        # Tagged feedback must leave the same emotional trace whether immediate or delayed
+        # Immediate and delayed feedback must leave the same trace for tagged cues
         if experience.adverse_outcome is not None and not experience.adaptation_id:
             value = None if learning else -float(experience.adverse_outcome)
         elif value is None and experience.valence_delta:

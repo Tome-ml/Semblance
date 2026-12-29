@@ -5,7 +5,7 @@ from sys import float_info
 from typing import NamedTuple
 
 from .emotion import _unit
-from .memory import Experience, _remember
+from .memory import _SOCIAL_STIMULUS, Experience, _remember
 from .physiology import valid
 
 _LIMIT = 64
@@ -26,7 +26,7 @@ def _identifier(name, owner=None):
 
 @dataclass(frozen=True, slots=True)
 class Interaction:
-    """Omit recipient_id for direct evidence. Otherwise name the person affected."""
+    """Omit recipient_id for direct interactions. For witnessed events, name the recipient."""
 
     time_seconds: float
     event_id: str
@@ -99,7 +99,7 @@ class _Evidence(NamedTuple):
         for w in (e.reliability_weight, e.benefit_weight, e.harm_weight):
             if w == 0 or w == e.exposure:
                 continue
-            # At least ceil(w) observations reported this outcome, and at least one omitted it
+            # Partial reporting requires at least ceil(w) reports and one omission
             maximum = w + (e.count - ceil(w))
             rounding = e.count * e.exposure * float_info.epsilon if e.count > 2 else 0
             if w > e.count - 1 or e.exposure > maximum + rounding:
@@ -220,7 +220,9 @@ class SocialMemory:
 
     def restore(self, data, owner):
         _identifier(owner)
-        snapshot = json.loads(data)
+        self.restore_rows(json.loads(data), owner)
+
+    def restore_rows(self, snapshot, owner):
         if type(snapshot) is not list or len(snapshot) != 6:
             raise ValueError("Invalid relationship snapshot")
         version, who, cap, last, ids, rows = snapshot
@@ -235,6 +237,8 @@ class SocialMemory:
             or len(rows) > len(ids)
         ):
             raise ValueError("Invalid relationship snapshot")
+        if ids:
+            _identifier(owner)
         events = {}
         for key in ids:
             _identifier(key)
@@ -315,6 +319,7 @@ class SocialMemory:
             danger=danger * weight,
             weight=weight,
             signal=signal,
+            stimulus=_SOCIAL_STIMULUS[signal.expression] * weight,
             external_prior=expectation,
             other_id=signal.source,
         )
@@ -324,7 +329,7 @@ class SocialMemory:
         return event, trace, load + weight
 
     def record(self, signal, trace, load):
-        # Even a signal below the reaction threshold consumes its ID
+        # Even a signal too weak to trigger a response consumes its ID
         _remember(self._received, signal.event_id, None, self.limit)
         if trace is not None:
             _remember(self._cues, signal.source, trace, min(64, self.limit or 64))

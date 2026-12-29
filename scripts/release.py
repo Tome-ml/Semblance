@@ -29,7 +29,7 @@ def is_main_push(event, ref, payload, head):
     previous = tomllib.loads(git("show", f"{base}:pyproject.toml"))["project"]["version"]
     old, new = version_tuple(previous), version_tuple(art.VERSION)
     require(new >= old, f"Version regression from {previous} to {art.VERSION}")
-    # A failed build can leave an unchanged version waiting for publication
+    # An unchanged version may still need a release after a failed build
     return event == "push"
 
 
@@ -192,7 +192,7 @@ def publish(head, manifest, out):
     uploads = path + "/assets"
     for name in sorted(verify_uploads(uploads, assets, partial=True)):
         api(uploads, method="POST", file=out / name)
-    # A manual publication or a changed draft during upload must leave this draft private
+    # Recheck the draft before publishing in case it changed during upload
     newest, _, pending = history()
     require(
         newest == latest

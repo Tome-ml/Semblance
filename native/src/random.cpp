@@ -6,7 +6,7 @@
 
 namespace semblance {
 namespace {
-// Python appends the SHA512 digest of the UTF8 seed
+// Python appends the SHA-512 digest to the UTF-8 seed
 using Block = std::array<uint64_t, 8>;
 constexpr Block initial{
     0x6a09e667f3bcc908ULL, 0xbb67ae8584caa73bULL, 0x3c6ef372fe94f82bULL, 0xa54ff53a5f1d36f1ULL,
@@ -41,7 +41,7 @@ Block digest(std::string_view key) {
     padded.push_back(128);
     while (padded.size() % 128 != 112)
         padded.push_back(0);
-    padded.resize(padded.size() + 8); // The length field reserves 128 bits
+    padded.resize(padded.size() + 8); // High half of the 128-bit length
     uint64_t bits = key.size() * 8;
     for (int i = 7; i >= 0; --i)
         padded.push_back(uint8_t(bits >> (8 * i)));

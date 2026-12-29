@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from semblance import Action, Character, Experience, Goal, Interaction, OutcomeLearner
+from semblance import Action, Character, Experience, Goal, Interaction, OutcomeLearner, Personality
 
 OPTIONS = (
     Action("inspect", avoidance=1, goals={"warehouse": 0.05}),
@@ -11,6 +11,54 @@ OPTIONS = (
     Action("backup", self_preservation=1, available=False),
 )
 REPLAY = ("smuggle", "smuggle", "switch", "honest", "switch", "honest", "honest", "honest", "alarm")
+
+
+def checkpoint():
+    """Record the harbor master's choice even when it overrides the guard's recommendation."""
+    guard = Character(
+        "guard", Personality(caution=0.7), learning=True, memory_limit=32, adaptation=True
+    )
+    guard.set_goal(Goal("watch"))
+    guard.interact(Interaction(0, "delivery", "Ada", reliability=1))
+    choices = OutcomeLearner(["inspect", "pass"])
+    actions = (
+        Action("inspect", self_preservation=0.8, goals={"watch": 0.25}),
+        Action("pass", trust=1),
+    )
+
+    def bell(now, event_id=0):
+        cue = guard.adaptation_at("bell", now, 0.5)
+        decision = guard.respond(Experience(now, "bell", 0, 0, danger=0.5, adaptation_id=event_id))
+        result = guard.evaluate_actions(
+            decision,
+            actions,
+            learner=choices,
+            context="quay",
+            influence=0.2,
+            explain=True,
+            other_id="Ada",
+        )
+        print(f"Bell at {now}s, cue {cue.effective:.4f}, guard recommends {result.best}")
+        for s in result.ranked:
+            print(
+                f"  {s.name} {s.score:.3f} (behavior {s.behavioral:.3f}, goals {s.goal_utility:.3f}, "
+                f"relationship {s.social_utility:.3f}, learned {s.learned:.3f})"
+            )
+
+    bell(1, 1)
+    executed = "pass"
+    token = choices.record(executed, context="quay")
+    print("Emergency medicine, game chose", executed)
+
+    guard = Character.restore(guard.save())
+    choices = OutcomeLearner.restore(choices.save())
+    state = guard.inspect()
+    print(f"Restored {state.latest.label}, trust in Ada {guard.relationship('Ada').trust:.3f}")
+    # The medicine arrived in time and the alarm proved harmless
+    choices.resolve(token, 0.75)
+    guard.resolve_adaptation(1, 5, False)
+    guard.update_goal("watch", progress=0.5)
+    bell(6)
 
 
 def merchants(guard, time, shipment):
@@ -95,18 +143,18 @@ def warnings():
     tick = 0
 
     def compare(stage, label="bell", danger=0.5):
-        # Start both probes at rest to isolate the effect of the saved evidence
+        # Fresh guards isolate saved adaptation from ordinary memory and emotion
         probe = Character("guard", guard.personality)
         probe.restore_adaptation(guard.save_adaptation())
         control = Character("guard", guard.personality)
         cue = probe.adaptation_at(label, tick, danger)
         event = Experience(tick, label, 0, 0, danger=danger)
-        decision = probe.respond(event, recall=False)
-        plain = control.respond(event, recall=False)
+        guards = (probe, control)
+        decisions = [npc.respond(event, recall=False) for npc in guards]
+        best = [npc.evaluate_actions(d, options).best for npc, d in zip(guards, decisions)]
         print(
-            f"{stage:<18} {cue.effective:.3f}  {decision.self_preservation:.3f} vs "
-            f"{plain.self_preservation:.3f}     {probe.evaluate_actions(decision, options).best:<9} "
-            f"{control.evaluate_actions(plain, options).best}"
+            f"{stage:<18} {cue.effective:.3f}  {decisions[0].self_preservation:.3f} vs "
+            f"{decisions[1].self_preservation:.3f}     {best[0]:<9} {best[1]}"
         )
 
     def bells(count, harm):
@@ -161,7 +209,7 @@ def play(commands):
             print("Choose honest or smuggle. You can also switch couriers, wait, alarm or quit.")
             continue
 
-        # The consequence enters memory only after this decision
+        # Only later decisions can use this shipment's outcome
         event = Experience(
             time,
             "delivery",
@@ -199,3 +247,4 @@ if __name__ == "__main__":
     play(sys.stdin if args.play else REPLAY)
     if not args.play:
         warnings()
+        checkpoint()

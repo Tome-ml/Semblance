@@ -1,9 +1,21 @@
 from dataclasses import dataclass
 from math import isfinite
+from sys import float_info
+
+
+def _finite(value):
+    # Committed values must fit the binary64 snapshot format
+    if type(value) is float:
+        return isfinite(value)
+    return type(value) is int and (
+        -(2**53) <= value <= 2**53 or (abs(value) <= float_info.max and float(value) == value)
+    )
 
 
 def _unit(value: float) -> float:
-    return max(0.0, min(1.0, value))
+    if value <= 0.0:
+        return 0.0
+    return value if value < 1.0 else 1.0
 
 
 @dataclass(frozen=True)
@@ -26,7 +38,11 @@ class EmotionalState:
         self._emotion_time = None
 
     def emotion_at(self, time_seconds: float, *, recovery_rate: float = 1.0) -> Emotion:
-        if not isfinite(time_seconds) or not 0 <= recovery_rate <= 1:
+        if (
+            not _finite(time_seconds)
+            or type(recovery_rate) not in (int, float)
+            or not 0 <= recovery_rate <= 1
+        ):
             raise ValueError("Expected finite time and a recovery rate between zero and one")
         if self._emotion_time is None:
             return self._emotion

@@ -9,12 +9,12 @@ class Preference:
     evidence: float
 
     def majority_lower_bound(self, choice: str) -> float:
-        """Cantelli lower bound on majority probability under the weighting model"""
+        """Cantelli's lower bound on the probability that the choice share exceeds 0.5."""
         squared = max(0.0, self.probabilities[choice] - 0.5) ** 2
         return squared / (squared + self.uncertainty(choice) ** 2) if squared else 0.0
 
     def uncertainty(self, choice: str) -> float:
-        """Posterior standard deviation of the choice probability"""
+        """Posterior standard deviation of the choice probability."""
         p = self.probabilities[choice]
         return (p * (1 - p) / (self.evidence + (len(self.probabilities) + 1))) ** 0.5
 
@@ -31,7 +31,7 @@ def _choices(choices):
 
 
 class PreferenceLearner:
-    """Each context starts with one permanent Dirichlet count per choice"""
+    """Each agent starts with one permanent Dirichlet count per choice in each context."""
 
     def __init__(self, choices: Iterable[str], *, retention: float = 1.0):
         self.choices = _choices(choices)
@@ -55,7 +55,7 @@ class PreferenceLearner:
         return Preference(probabilities, n, evidence)
 
     def observe(self, agent: str, context: str, choice: str) -> Preference:
-        """Return the prediction before counting this choice"""
+        """Count the choice and return the prediction made before the update."""
         if choice not in self.choices:
             raise ValueError("Unknown choice")
         prediction = self.predict(agent, context)

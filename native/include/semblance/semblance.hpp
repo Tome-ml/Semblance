@@ -102,6 +102,8 @@ struct Action {
     double trust = 0, affinity = 0, familiarity = 0, threat = 0;
 };
 
+// Behavior includes bias, and the learned term is probability times influence
+// Goal and social totals are each clamped to [-1, 1]
 struct ActionScore {
     std::string name;
     double score, bias, self_preservation, cooperation, hesitation, avoidance, withdrawal,
@@ -140,6 +142,8 @@ struct Expectation {
     Expectation updated(bool outcome, double retention = 1, double weight = 1) const;
 };
 
+struct ExperienceSource;
+
 struct Experience {
     double time;
     std::string label;
@@ -150,6 +154,7 @@ struct Experience {
     std::optional<double> consequence = {};
     std::string location = {}, other_id = {};
     uint64_t adaptation_id = 0;
+    std::shared_ptr<const ExperienceSource> source = {};
 };
 
 struct Adaptation {
@@ -169,6 +174,13 @@ struct SocialSignal {
     Expression expression;
     double intensity;
     bool use_trust = false;
+};
+
+// Replay needs the original signal and prior, even after appraisal
+struct ExperienceSource {
+    std::optional<SocialSignal> signal;
+    std::optional<Expectation> prior;
+    bool implicit_support = false;
 };
 
 struct Profile {
@@ -201,7 +213,7 @@ Performance performance(const Personality &, const Appraisal &, const Emotion &,
                         double resilience, double pressure, double expectation = 0,
                         const std::optional<Physiology> &body = {});
 
-// String seeds reproduce Python random sequences
+// String seeds match Python's random.Random sequence
 class Random {
     std::array<uint32_t, 624> words;
     size_t cursor = words.size();
@@ -225,6 +237,7 @@ struct Forecast {
 };
 
 class OutcomeLearner {
+    friend struct StateAccess;
     struct Trace {
         uint64_t count = 0, when = 0;
         std::map<std::string, uint64_t> transitions;
@@ -256,19 +269,60 @@ public:
                             bool decay = false);
     Forecast predict(const std::string &context = {}) const { return predict(context, choices); }
     Forecast predict(const std::string &context, const std::vector<std::string> &available) const;
+    // Omit the consequence for delayed feedback, then resolve the returned token once
+    // Feedback in [-1, 1] must arrive before the token or its context expires
     uint64_t record(const std::string &choice, std::optional<double> consequence = {},
                     const std::string &context = {});
     void resolve(uint64_t observation, double consequence);
+    // Pending tokens map to (context, choice) in recording order
+    std::map<uint64_t, std::pair<std::string, std::string>> pending_feedback() const {
+        return pending;
+    }
     std::string save() const;
     static OutcomeLearner restore(std::string_view data);
 };
 
+// Detached state with times in simulation seconds
+// See Decision for tendencies
+struct CharacterState {
+    std::string character_id;
+    Personality personality;
+    std::optional<double> time;
+    Emotion emotion;
+    std::optional<Physiology> physiology;
+    std::string body_context;
+    std::optional<double> last_sample;
+    std::optional<Measurement> pending;
+    bool learning, recall_outcomes;
+    uint64_t experience_count;
+    size_t retained, memory_limit;
+    std::optional<Experience> latest;
+    std::vector<std::string> contexts;
+    std::vector<Goal> goals;
+    std::vector<Relationship> relationships;
+    size_t relationship_limit;
+    std::optional<double> last_interaction, last_signal;
+    std::map<std::pair<std::string, bool>, Expectation> expectations;
+    bool adaptation_enabled;
+    double adaptation_time;
+    uint64_t last_adaptation_id;
+    std::vector<Adaptation> adaptations;
+};
+
 class Character {
+    friend struct StateAccess;
+
 public:
+    // A memory limit of zero retains all experiences
+    // Experimental adaptation is independent of learning
     Character(std::string id, Personality traits = {}, bool learning = false,
               size_t memory_limit = 0, std::optional<Profile> body = {},
               bool recall_outcomes = true, size_t relationship_limit = 64, bool adaptation = false);
+    // Inspection leaves simulation time unchanged
+    // Adaptations use danger 0.5 at the later of the emotion and adaptation clocks
+    CharacterState inspect() const;
     void set_adaptation(bool enabled) { adapting = enabled; }
+    // Call before respond to inspect the cue with only prior evidence
     Adaptation adaptation_at(std::string_view label, double time, double danger = .5) const;
     void resolve_adaptation(uint64_t event_id, double time, bool adverse);
     void reset_adaptation(std::optional<std::string_view> label = {});
@@ -295,8 +349,12 @@ public:
                       double retention = 1, double weight = 1);
     std::pair<double, double> context(const std::string &key, double now, double demand);
     Decision tendencies(const Appraisal &, const Emotion &) const;
+    // Submit experiences in time order with strictly increasing IDs for tagged cues
+    // For tagged cues, false means confirmed safety and an omitted outcome awaits feedback
     Decision respond(const Experience &, bool recall = true, std::optional<Expectation> prior = {});
     Decision respond_choice(const Experience &, OutcomeLearner &, double influence);
+    // Scores follow input order and the first tied action wins
+    // Set explain for individual goal and relationship contributions
     ActionEvaluation evaluate_actions(const Decision &, const std::vector<Action> &,
                                       const OutcomeLearner *learner = nullptr,
                                       const std::string &context = {}, double influence = 0,
@@ -306,6 +364,7 @@ public:
     std::optional<Decision> receive(const SocialSignal &, bool recall = true,
                                     std::optional<Expectation> prior = {});
     std::string save() const;
+    // Python and C++ snapshots include pending adaptation but exclude external learners
     static Character restore(std::string_view data);
 
 private:
@@ -340,7 +399,6 @@ private:
     std::optional<double> last_interaction;
     std::vector<Relationship> people;
     std::vector<std::string> interactions;
-    static bool identifier(std::string_view);
     const Relationship *find_person(std::string_view) const;
     std::array<std::map<std::string, Expectation>, 2> beliefs;
     static constexpr size_t goal_limit = 64;
@@ -355,12 +413,16 @@ private:
     };
     static constexpr size_t adaptation_limit = 32;
     static constexpr uint64_t max_id = (1ULL << 53) - 1;
+    // An SA01 import can restart adaptation IDs within an existing history
+    uint64_t import_count = 0, import_id = 0;
     uint64_t last_id = 0;
     double adaptation_time = 0;
     std::vector<ResponseTrace> responses;
     const ResponseTrace *response(std::string_view label) const;
     void adapt(std::string label, uint64_t event_id, double now, double weight,
                std::optional<bool> adverse);
+    std::optional<Expectation> measure_sample(const Measurement &, Expectation *, bool *);
+    void advance_profile(double, double, std::optional<double>, std::optional<double>);
     void cue(double, double familiarity, double influence);
     static bool valid_context(std::string_view);
     static void validate(const Profile &);

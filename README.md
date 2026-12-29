@@ -36,6 +36,8 @@ With Python 3.12 or later, install from the repository root.
 python -m pip install .
 ```
 
+For optional native acceleration, install the matching wheel from the SDK `python` directory or run `python -m pip install ./native/python` with a C++20 toolchain. Set `SEMBLANCE_BACKEND` to `auto` (default), `python` or `native`. Check `semblance.backend` to see which one is active.
+
 ### C++20
 
 Set `CMAKE_PREFIX_PATH` to the SDK directory. Add this to `CMakeLists.txt` with your target name in place of `consumer`.
@@ -63,7 +65,8 @@ The experimental [`OutcomeLearner`](src/semblance/learning/outcomes.py) predicts
 
 ## Resources
 
-- [Examples](examples/)
+- [Python harbor example](examples/harbor.py)
+- [C++ SDK example](tests/consumer/main.cpp)
 - [Python API](src/semblance/)
 - [C++ API](native/include/semblance/semblance.hpp)
 - [Releases](https://github.com/Tome-ml/Semblance/releases)

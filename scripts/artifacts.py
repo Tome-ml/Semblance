@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import io
 import json
 import re
 import tarfile
@@ -20,6 +21,9 @@ WHEEL = BASE + "-py3-none-any.whl"
 SDIST = BASE + ".tar.gz"
 SDK_ROOT = f"Semblance-{VERSION}-windows-x64"
 SDK = SDK_ROOT + ".zip"
+NATIVE_TAG = "cp312-cp312-win_amd64"
+NATIVE_WHEEL = f"{DIST_NAME}_native-{VERSION}-{NATIVE_TAG}.whl"
+BUNDLED = f"{SDK_ROOT}/python/{NATIVE_WHEEL}"
 PINS = "semblance-pins.json"
 CONFIG = "lib/cmake/Semblance/"
 HEADER = "include/semblance/semblance.hpp"
@@ -97,6 +101,7 @@ def validate_python(out):
             b"Root-Is-Purelib: true" in wheel.read(info + "WHEEL"), "Expected a pure Python wheel"
         )
         wheel_files = {"src/" + name: name for name in sources}
+        wheel_files["src/semblance/py.typed"] = "semblance/py.typed"
         wheel_files["LICENSE"] = info + "licenses/LICENSE"
         metadata = ("METADATA", "WHEEL", "RECORD", "top_level.txt")
         expected = [*wheel_files.values(), *(info + name for name in metadata)]
@@ -106,9 +111,10 @@ def validate_python(out):
             *wheel_files,
             "README.md",
             "pyproject.toml",
-            "tests/test_character.py",
-            "tests/test_performance.py",
-            "tests/test_validation.py",
+            "MANIFEST.in",
+            "tests/__init__.py",
+            "tests/python/__init__.py",
+            *(p.relative_to(ROOT).as_posix() for p in (ROOT / "tests/python").glob("test_*.py")),
         }
         generated = ("PKG-INFO", "SOURCES.txt", "dependency_links.txt", "top_level.txt")
         sdist = inputs | {"PKG-INFO", "setup.cfg"}
@@ -197,9 +203,43 @@ def identity(commit):
     )
 
 
-def package_sdk(path, files):
+def check_binding(data):
+    info = f"{DIST_NAME}_native-{VERSION}.dist-info/"
+    binary = "_semblance_native.cp312-win_amd64.pyd"
+    with zipfile.ZipFile(io.BytesIO(data)) as wheel:
+        require(
+            sorted(wheel.namelist())
+            == sorted(
+                [
+                    binary,
+                    info + "WHEEL",
+                    info + "METADATA",
+                    info + "RECORD",
+                    info + "licenses/NOTICE",
+                ]
+            )
+            and all(0 < i.file_size <= 128 << 20 for i in wheel.infolist()),
+            "Unexpected native wheel payload",
+        )
+        meta = message_from_bytes(wheel.read(info + "METADATA"))
+        tags = message_from_bytes(wheel.read(info + "WHEEL"))
+        require(
+            meta["Version"] == VERSION
+            and meta["Name"] == "tome-ml-semblance-native"
+            and tags["Root-Is-Purelib"] == "false"
+            and tags.get_all("Tag") == [NATIVE_TAG]
+            and wheel.read(binary).startswith(b"MZ")
+            and wheel.read(info + "licenses/NOTICE")
+            == (ROOT / "native/python/NOTICE").read_bytes(),
+            "Incompatible native wheel",
+        )
+
+
+def package_sdk(path, files, binding):
+    check_binding(binding)
     check_sdk(files, True)
     with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(zipfile.ZipInfo(BUNDLED), binding)
         for name, installed in sorted(SDK_FILES.items()):
             archive.writestr(
                 zipfile.ZipInfo(name), files[installed], compress_type=zipfile.ZIP_DEFLATED
@@ -209,12 +249,15 @@ def package_sdk(path, files):
 def read_archive(path):
     with zipfile.ZipFile(path) as archive:
         require(
-            sorted(archive.namelist()) == sorted(SDK_FILES)
+            sorted(archive.namelist()) == sorted([*SDK_FILES, BUNDLED])
             and all(0 < i.file_size <= 128 << 20 for i in archive.infolist()),
             "Unexpected SDK archive",
         )
+        binding = archive.read(BUNDLED)
+        check_binding(binding)
         files = {name: archive.read(name) for name in SDK_FILES}
     check_sdk({installed: files[name] for name, installed in SDK_FILES.items()}, True)
+    files[BUNDLED] = binding
     return files
 
 

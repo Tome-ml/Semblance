@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tome-ml-semblance"
-version = "0.7.0"
+version = "0.8.0"
 description = "Character simulation with individual relationships, goals and online learning"
 readme = "README.md"
 license = "Apache-2.0"
@@ -19,6 +19,9 @@ research = ["numpy==2.3.5", "scipy==1.18.1"]
 packages = ["semblance", "semblance.learning"]
 package-dir = {"" = "src"}
 include-package-data = false
+
+[tool.setuptools.package-data]
+semblance = ["py.typed"]
 
 [tool.ruff]
 target-version = "py312"

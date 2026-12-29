@@ -20,13 +20,19 @@ assert find_spec("numpy") is None
 root = files("semblance")
 assert Path(root).resolve().is_relative_to(Path(sys.prefix).resolve())
 dist = distribution("tome-ml-semblance")
+assert (root / "py.typed").is_file()
 assert not dist.requires and dist.version == sys.argv[1]
 assert set(semblance.__all__) == {
+    "backend",
+    "ActionRequest",
+    "evaluate_batch",
     "Action",
     "Adaptation",
     "ActionScore",
     "ActionEvaluation",
     "Character",
+    "BodyState",
+    "CharacterState",
     "Personality",
     "Experience",
     "Emotion",
@@ -101,4 +107,18 @@ cue = actor.adaptation_at("bell", 15)
 assert isinstance(cue, semblance.Adaptation) and cue.contribution < 0
 actor.reset_adaptation("bell")
 assert actor.adaptation_at("bell", 15).observations == 0
+actor.respond(Experience(16, "bell", 0, 0.2, adaptation_id=2))
+token = model.record("blue")
+actor = Character.restore(actor.save())
+model = semblance.OutcomeLearner.restore(model.save())
+assert isinstance(actor.inspect(), semblance.CharacterState)
+assert actor.inspect().adaptations[0].pending_id == 2
+assert model.pending_feedback() == ((token, "", "blue"),)
+actor.resolve_adaptation(2, 17, True)
+model.resolve(token, -0.5)
+decision = actor.respond(Experience(18, "bell", 0, 0, danger=0.5))
+assert actor.evaluate_actions(decision, [semblance.Action("wait")]).as_dict()["best"] == "wait"
 print("Installed Semblance package and resources passed")
+job = semblance.ActionRequest(actor, decision, (semblance.Action("wait"),))
+assert semblance.evaluate_batch([job], best_only=True) == ("wait",)
+print(f"Installed backend {semblance.backend}")

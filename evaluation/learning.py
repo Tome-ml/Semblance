@@ -14,7 +14,9 @@ from semblance.appraisal import appraise
 from semblance.learning.outcomes import _PARAMETERS, _Context, _Trace
 from semblance.memory import Memory
 
-from . import choices, transfer, validate
+from . import datasets, validate
+from .metrics import replay_weights
+from .studies import choices, transfer
 
 SEED = 41703
 RATES = (0.0, 0.5, 0.8, 0.95, 0.99)
@@ -53,10 +55,10 @@ METRICS = ("accuracy", "log_loss", "brier", "ece")
 
 
 def development(root):
-    source = json.loads((validate.EVALUATION / "provenance.json").read_text(encoding="utf8"))[
+    source = json.loads((datasets.EVALUATION / "provenance.json").read_text(encoding="utf8"))[
         "choices"
     ]
-    path = validate.acquire(root, "choices", source) / source["files"][0]["name"]
+    path = datasets.acquire(root, "choices", source) / source["files"][0]["name"]
     for study, person, trials in choices.participants(path):
         yield study, person, [(i, v / (100 + abs(v)), v, 0) for i, v in trials]
 
@@ -349,7 +351,7 @@ def train(data, reference=None):
         ):
             raise ValueError("Runtime coefficients differ from development fit")
     if reference is not None:
-        full = validate.replay_weights(full, reference, tolerance=1e-8)
+        full = replay_weights(full, reference, tolerance=1e-8)
     folds = {}
     results = {}
     held = {}
@@ -382,7 +384,7 @@ def pooled(tasks, folds):
             selected = multiplicity[:, j] == copies
             weights = rng.multinomial(n * copies, np.full(n, 1 / n), size=selected.sum())
             samples[selected] += weights @ delta / (n * k)
-    # Resample centered jackknife pseudovalues to propagate development study sensitivity
+    # Resample centered jackknife pseudovalues to include variation across development studies
     loo = np.mean(folds, axis=0)
     m = len(loo)
     variation = (m - 1) * (loo.mean(axis=0) - loo)
@@ -469,23 +471,24 @@ def main():
     args = parser.parse_args()
     if args.replay_fit and args.step != "fit":
         parser.error("--replay-fit applies to the development fit only")
-    root = validate.external(args.root.expanduser().resolve())
-    folder = validate.external(root / "output" / "learning")
+    root = datasets.external(args.root.expanduser().resolve())
+    folder = datasets.external(root / "output" / "learning")
     folder.mkdir(parents=True, exist_ok=True)
-    path = validate.external(folder / "freeze.json")
-    spec = validate.EVALUATION / "learning_protocol.json"
+    path = datasets.external(folder / "freeze.json")
+    spec = datasets.EVALUATION / "protocols/learning.json"
     protocol = json.loads(spec.read_text(encoding="utf8"))
-    manifest = json.loads((validate.EVALUATION / "provenance.json").read_text(encoding="utf8"))
+    manifest = json.loads((datasets.EVALUATION / "provenance.json").read_text(encoding="utf8"))
     if protocol["seed"] != SEED or set(protocol["sources"]) != set(transfer.READERS):
         raise ValueError("Protocol mismatch")
     info = dict(
         protocol=protocol["version"],
-        protocol_sha256=validate.digest(spec),
+        protocol_sha256=datasets.digest(spec),
         seed=SEED,
         source_sha256=validate.source_hashes(learning=True),
-        dataset_sha256=validate.dataset_hashes(manifest, ["choices"])
-        | validate.dataset_hashes(protocol["sources"], transfer.READERS),
+        dataset_sha256=datasets.dataset_hashes(manifest, ["choices"])
+        | datasets.dataset_hashes(protocol["sources"], transfer.READERS),
         environment=dict(
+            **validate.runtime_identity(),
             python=platform.python_version(),
             system=platform.platform(),
             machine=platform.machine(),
@@ -525,7 +528,7 @@ def main():
         del frozen["folds"]
         result = dict(**frozen, freeze_sha256=signature, transfer=transfer_report)
         result["results_sha256"] = validate.identity(result)
-        path = validate.external(folder / "learning_results.json")
+        path = datasets.external(folder / "learning_results.json")
     path.write_text(
         json.dumps(result, allow_nan=False, indent=2) + "\n", encoding="utf8", newline="\n"
     )

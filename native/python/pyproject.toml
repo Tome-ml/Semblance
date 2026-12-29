@@ -1,0 +1,22 @@
+[build-system]
+requires = ["scikit-build-core==0.11.6", "nanobind==2.13.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "tome-ml-semblance-native"
+dynamic = ["version"]
+requires-python = ">=3.12"
+license = "Apache-2.0"
+
+[tool.scikit-build]
+cmake.source-dir = "../.."
+cmake.args = ["-DSEMBLANCE_PYTHON=ON", "-DBUILD_TESTING=OFF"]
+build.targets = ["_semblance_native"]
+install.components = ["python"]
+wheel.packages = []
+wheel.license-files = ["NOTICE"]
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "../../pyproject.toml"
+regex = '^version = "(?P<value>[^"]+)"'

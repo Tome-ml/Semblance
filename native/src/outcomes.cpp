@@ -57,7 +57,7 @@ void OutcomeLearner::Trace::update(double value, double retention) {
 double OutcomeLearner::max_support(uint64_t count) const {
     if (!decay)
         return double(count);
-    // Replay the same rounding until another update cannot increase support
+    // Match update rounding to bound reachable support
     static const auto bounds = [] {
         Trace trace;
         std::vector<double> values{0};
@@ -131,7 +131,7 @@ Forecast OutcomeLearner::forecast(const std::string &context,
         }
         peak = std::max(peak, score);
     }
-    // A trace already proves membership even after restoring a snapshot
+    // Restored traces also guarantee membership in the choice set
     if (unseen && &available != &choices) {
         size_t matched = 0;
         for (const auto &key : choices)
@@ -196,7 +196,10 @@ void OutcomeLearner::commit(const std::string &choice, std::optional<double> val
 
 void OutcomeLearner::resolve(uint64_t observation, double value) {
     auto it = pending.find(observation);
-    require(it != pending.end() && std::abs(value) <= 1);
+    if (it == pending.end())
+        throw std::invalid_argument("Unknown, expired or already resolved feedback token");
+    if (!(std::abs(value) <= 1))
+        throw std::invalid_argument("Consequence must be in [-1, 1]");
     auto &s = contexts.at(it->second.first);
     if (s.token == observation)
         s.feedback = value;
@@ -215,7 +218,7 @@ Decision Character::respond_choice(const Experience &event, OutcomeLearner &lear
     learner.validate_record(event.label, event.consequence);
     const double prior = learner.predict(event.location).probabilities.at(event.label);
     auto decision = respond(event);
-    // Respond may have evicted the referenced event
+    // The response may have evicted the original event
     const auto &recorded = history.back();
     learner.commit(recorded.label, recorded.consequence, recorded.location);
     decision.initiative = (1 - influence) * decision.initiative + influence * prior;

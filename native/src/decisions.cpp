@@ -1,0 +1,234 @@
+#include "internal.hpp"
+#include <functional>
+#include <unordered_set>
+namespace semblance {
+using namespace detail;
+
+namespace {
+bool social_weights(const Action &a) {
+    return a.trust || a.affinity || a.familiarity || a.threat;
+}
+} // namespace
+
+void Character::set_goal(Goal goal) {
+    require(objectives.size() < goal_limit && identifier(goal.name) && valid(goal.priority) &&
+            valid(goal.motivation) && valid(goal.progress) && goal.progress < 1);
+    auto it = std::ranges::lower_bound(objectives, goal.name, {}, &Goal::name);
+    require(it == objectives.end() || it->name != goal.name, "Duplicate goal name");
+    objectives.insert(it, std::move(goal));
+}
+
+std::vector<Goal>::iterator Character::find_goal(std::string_view name) {
+    auto it = std::ranges::lower_bound(objectives, name, {}, &Goal::name);
+    require(it != objectives.end() && it->name == name, "Unknown goal name");
+    return it;
+}
+
+void Character::update_goal(std::string_view name, GoalUpdate change) {
+    auto it = find_goal(name);
+    require(change.priority || change.motivation || change.progress || change.active);
+    const double priority = change.priority.value_or(it->priority);
+    const double motivation = change.motivation.value_or(it->motivation);
+    const double progress = change.progress.value_or(it->progress);
+    require(valid(priority) && valid(motivation) && valid(progress));
+    if (progress == 1) {
+        objectives.erase(it);
+        return;
+    }
+    it->priority = priority;
+    it->motivation = motivation;
+    it->progress = progress;
+    it->active = change.active.value_or(it->active);
+}
+
+void Character::remove_goal(std::string_view name) {
+    objectives.erase(find_goal(name));
+}
+
+void Character::score_goals(const Action &action, ActionScore *score, bool explain) const {
+    require(action.goals.size() <= goal_limit);
+    std::array<const std::pair<std::string, double> *, goal_limit> links;
+    auto end = links.begin();
+    bool ordered = true;
+    for (const auto &link : action.goals) {
+        require(identifier(link.first) && std::abs(link.second) <= 1,
+                "Goal links require a valid name and alignment in [-1, 1]");
+        if (end != links.begin() && end[-1]->first > link.first)
+            ordered = false;
+        *end++ = &link;
+    }
+    if (!ordered)
+        std::sort(links.begin(), end, [](auto a, auto b) { return a->first < b->first; });
+    std::string_view previous;
+    double total = 0;
+    for (auto it = links.begin(); it != end; ++it) {
+        const auto &[name, alignment] = **it;
+        require(name != previous, "Duplicate goal association");
+        previous = name;
+        if (!score || !alignment)
+            continue;
+        auto goal = std::ranges::lower_bound(objectives, name, {}, &Goal::name);
+        if (goal == objectives.end() || goal->name != name)
+            continue;
+        const double priority = goal->effective_priority();
+        if (priority) {
+            const double value = priority * alignment;
+            total += value;
+            if (explain)
+                score->goals.push_back({name, priority, alignment, value});
+        }
+    }
+    if (score)
+        score->goal_utility = std::clamp(total, -1., 1.);
+}
+
+std::vector<ActionScore> ActionEvaluation::ranked() const {
+    auto ordered = scores;
+    std::ranges::stable_sort(ordered, std::greater{}, &ActionScore::score);
+    return ordered;
+}
+
+ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vector<Action> &actions,
+                                             const OutcomeLearner *learner,
+                                             const std::string &context, double influence,
+                                             bool explain,
+                                             std::optional<std::string_view> other_id) const {
+    require(!other_id || (identifier(*other_id) && *other_id != identity));
+    require(
+        valid(influence) && (!influence || (learning && learner)),
+        "Influence must be in [0, 1] and requires learning and an OutcomeLearner when positive");
+    for (double x : {d.self_preservation, d.cooperation, d.hesitation, d.avoidance, d.withdrawal,
+                     d.initiative})
+        require(valid(x));
+
+    ActionEvaluation result;
+    std::unordered_set<std::string_view> seen;
+    std::vector<std::string> available;
+    const bool small = actions.size() <= 16;
+    if (!small)
+        seen.reserve(actions.size());
+    if (learner)
+        available.reserve(actions.size());
+    for (auto it = actions.begin(); it != actions.end(); ++it) {
+        const auto &a = *it;
+        const bool unique =
+            small ? std::ranges::find(actions.begin(), it, a.name, &Action::name) == it
+                  : seen.insert(a.name).second;
+        bool named = false;
+        for (unsigned char c : a.name) {
+            require(c != 0);
+            named |= c != ' ' && (c < '\t' || c > '\r');
+        }
+        require(named, "Expected a nonblank action name");
+        require(unique, "Duplicate action name");
+        require(std::abs(a.bias) <= 1 && std::abs(a.self_preservation) <= 1 &&
+                    std::abs(a.cooperation) <= 1 && std::abs(a.hesitation) <= 1 &&
+                    std::abs(a.avoidance) <= 1 && std::abs(a.withdrawal) <= 1 &&
+                    std::abs(a.initiative) <= 1 && std::abs(a.trust) <= 1 &&
+                    std::abs(a.affinity) <= 1 && std::abs(a.familiarity) <= 1 &&
+                    std::abs(a.threat) <= 1,
+                "Action bias and weights must be in [-1, 1]");
+        if (a.other_id)
+            require(identifier(*a.other_id) && *a.other_id != identity);
+        else
+            require(other_id || !social_weights(a), "Social weights require a target");
+        if (!a.available) {
+            if (!a.goals.empty())
+                score_goals(a, nullptr, false);
+            result.excluded.push_back(a.name);
+        } else if (learner)
+            available.push_back(a.name);
+    }
+    std::optional<Forecast> forecast;
+    if (!available.empty())
+        forecast = learner->forecast(context, available, false);
+    result.scores.reserve(actions.size() - result.excluded.size());
+    std::string_view previous;
+    const Relationship *target = nullptr;
+    double trust_value = 0, affinity_value = 0, familiarity_value = 0, threat_value = 0;
+    for (const auto &a : actions) {
+        if (!a.available)
+            continue;
+        auto &s = result.scores.emplace_back();
+        s.name = a.name;
+        s.bias = a.bias;
+        s.self_preservation = a.self_preservation * d.self_preservation;
+        s.cooperation = a.cooperation * d.cooperation;
+        s.hesitation = a.hesitation * d.hesitation;
+        s.avoidance = a.avoidance * d.avoidance;
+        s.withdrawal = a.withdrawal * d.withdrawal;
+        s.initiative = a.initiative * d.initiative;
+        if (forecast)
+            s.probability = forecast->probabilities.at(a.name);
+        s.learned = influence * s.probability.value_or(0);
+        s.score = s.behavioral() + s.learned;
+        if (!a.goals.empty()) {
+            score_goals(a, &s, explain);
+            s.score += s.goal_utility;
+        }
+        if ((a.other_id || other_id) && (explain || social_weights(a))) {
+            const std::string_view key = a.other_id ? std::string_view(*a.other_id) : *other_id;
+            if (key != previous) {
+                previous = key;
+                target = find_person(key);
+                if (target) {
+                    trust_value = target->trust();
+                    affinity_value = target->affinity();
+                    familiarity_value = target->familiarity();
+                    threat_value = target->threat();
+                }
+            }
+            if (!target && !explain)
+                continue;
+            const double trust = target ? a.trust * trust_value : 0;
+            const double affinity = target ? a.affinity * affinity_value : 0;
+            const double familiarity = target ? a.familiarity * familiarity_value : 0;
+            const double threat = target ? a.threat * threat_value : 0;
+            s.social_utility = std::clamp(trust + affinity + familiarity + threat, -1., 1.);
+            s.score += s.social_utility;
+            if (explain)
+                s.social = std::make_shared<SocialContribution>(
+                    target ? *target : relationship(key), trust, affinity, familiarity, threat);
+        }
+    }
+    if (!result.scores.empty())
+        result.best = std::ranges::max_element(result.scores, {}, &ActionScore::score)->name;
+    return result;
+}
+
+Performance performance(const Personality &traits, const Appraisal &a, const Emotion &e,
+                        double proficiency, double resilience, double pressure, double expectation,
+                        const std::optional<Physiology> &body) {
+    double strain = body ? body->strain : 0, exertion = body ? body->exertion.value_or(0) : 0;
+    for (double v : {proficiency, resilience, pressure, strain, exertion, a.control, a.uncertainty,
+                     a.familiarity, a.danger, e.fear, e.distress, e.anger, e.arousal, traits.agency,
+                     traits.caution})
+        require(valid(v));
+    require(std::abs(expectation) <= 1 && std::isfinite(a.remembered_adversity));
+    double control = .7 * a.control + .3 * traits.agency;
+    double threat = unit(a.danger + .15 * expectation);
+    double demand = .32 * pressure + .28 * e.distress + .20 * e.fear + .20 * threat;
+    double load = unit(demand * (1 + .25 * e.arousal * (1 - control)) + .18 * strain);
+    double cost =
+        load * (1 - .35 * resilience) * (1 - .30 * proficiency) * (1 - .18 * a.familiarity);
+    double motor = cost * (.55 + .25 * (1 - e.composure()) + .20 * (1 - control)) + .2 * exertion;
+    double attention = cost * (.45 + .35 * a.uncertainty + .20 * (1 - control));
+    return {load, 1 - unit(motor), 1 - attention,
+            attention * (.45 + .35 * traits.caution + .20 * a.uncertainty)};
+}
+
+Decision Character::tendencies(const Appraisal &a, const Emotion &e) const {
+    const auto &p = personality;
+    const double composure = e.composure();
+    const double preserve = unit(.5 * a.danger + .3 * e.fear + .2 * p.caution);
+    return {
+        a,
+        e,
+        preserve,
+        unit(.55 * p.affiliation + .3 * composure + .15 * std::max(e.valence, 0.) - .3 * e.anger),
+        unit(.4 * a.uncertainty + .3 * e.fear + .3 * (1 - a.control)),
+        unit(.6 * preserve + .25 * e.fear + .15 * a.uncertainty),
+        unit(.4 * preserve + .4 * e.distress + .2 * (1 - a.control)),
+        unit(.4 * p.agency + .3 * a.control + .3 * composure - .3 * preserve - .2 * a.uncertainty)};
+}
+} // namespace semblance

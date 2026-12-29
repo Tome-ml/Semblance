@@ -1,0 +1,49 @@
+def _select():
+    import os
+    from importlib.util import find_spec
+
+    requested = os.environ.get("SEMBLANCE_BACKEND", "auto")
+    if requested == "python":
+        return requested
+    if requested not in ("auto", "native"):
+        raise ValueError("Set SEMBLANCE_BACKEND to auto, python or native")
+    if find_spec("_semblance_native") is None:
+        if requested == "native":
+            raise ImportError(
+                "Native Semblance is unavailable. Install the matching native wheel or select SEMBLANCE_BACKEND=python"
+            )
+        return "python"
+    from importlib.metadata import version
+    from pathlib import Path
+
+    import _semblance_native as extension
+
+    # A checkout can shadow an older installed wheel
+    root = Path(__file__).resolve().parent.parent
+    if root.name == "src" and (root.parent / "pyproject.toml").is_file():
+        import tomllib
+
+        with (root.parent / "pyproject.toml").open("rb") as project:
+            expected = tomllib.load(project)["project"]["version"]
+    else:
+        expected = version("tome-ml-semblance")
+    if getattr(extension, "version", None) != expected:
+        raise ImportError(
+            f"Incompatible Semblance extension. Install version {expected} or select SEMBLANCE_BACKEND=python"
+        )
+    return "native"
+
+
+# Resolve the owner at load time so native pickles also work without the extension
+def _restore_owner(data):
+    from . import Character, OutcomeLearner
+
+    return Character.restore(data) if isinstance(data, bytes) else OutcomeLearner.restore(data)
+
+
+def _restore_action(state):
+    from . import Action
+
+    action = object.__new__(Action)
+    action.__setstate__(state)
+    return action

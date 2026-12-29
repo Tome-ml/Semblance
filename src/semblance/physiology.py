@@ -1,16 +1,17 @@
-"""All time values use seconds"""
+"""All times are in seconds."""
 
 from dataclasses import dataclass
 from math import exp, isfinite, log
 from random import Random
 
+from .emotion import _finite
 from .emotion import _unit as unit
 
 LN2 = log(2)
 
 
 def valid(x, lo, hi):
-    return type(x) in (float, int) and lo <= x <= hi
+    return (type(x) is float or _finite(x)) and lo <= x <= hi
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ class Profile:
 
     @classmethod
     def individual(cls, identity):
-        # Separate seeds keep personality draws independent of physiology
+        # Keep physiology draws independent of personality draws
         rng = Random("physiology/" + identity)
         return cls(
             rng.uniform(0.04, 0.12),
@@ -46,14 +47,14 @@ class Profile:
 
 
 class Physiology:
-    """Exertion is independent of demand and None means unobserved"""
+    """Demand and exertion are independent. None means exertion was unobserved."""
 
     def __init__(self, profile=Profile()):
         self.profile = profile
         self.reset()
 
     def reset(self, now=None):
-        if now is not None and not isfinite(now):
+        if now is not None and not _finite(now):
             raise ValueError("Invalid time")
         self.time = now
         self.acute = self.strain = self.peak = self.demand = 0.0
@@ -64,7 +65,7 @@ class Physiology:
         self.last_sample = None
 
     def measure(self, sample, character):
-        """Recovery estimates need a minute of independently observed uninterrupted rest"""
+        """Estimate recovery from independent samples taken 59 to 61 seconds apart at rest."""
         if not isinstance(sample, Measurement):
             raise TypeError("Expected an external measurement")
         t, key = sample.time, sample.context
@@ -72,32 +73,34 @@ class Physiology:
             self.time is not None and t < self.time
         ):
             return
-        pending = self.pending
         independent = sample.independent and not sample.contaminated
+        label = None
         if independent:
+            if sample.followup:
+                pending = self.pending
+                if pending and pending.context == key and 59 <= t - pending.time <= 61:
+                    label = "physiology/recovery/" + key
+                    adverse = sample.excess > pending.excess / 2
+            elif sample.excess >= 0.05:
+                prior = self.previous.get(key)
+                if prior and t - prior.time > 61 and abs(sample.excess - prior.excess) >= 0.05:
+                    label = "physiology/response/" + key
+                    adverse = sample.excess > prior.excess
+            # Reject overflow before consuming the sample or advancing either clock
+            if label:
+                prediction = character.expectation(label)
+                if prediction.observations == 2**53 - 1:
+                    raise ValueError("Measurement observation count limit reached")
             character.advance(t)
-        self.pending = None
         self.last_sample = t
-        if not independent:
-            return
-        if sample.followup:
-            if pending is None or pending.context != key or not 59 <= t - pending.time <= 61:
-                return
-            label = "physiology/recovery/" + key
-            adverse = sample.excess > pending.excess / 2
-        else:
-            if sample.excess < 0.05:
-                return
+        self.pending = None
+        if independent and not sample.followup and sample.excess >= 0.05:
             self.pending = sample
-            prior = self.previous.get(key)
-            if prior is None and len(self.previous) >= 64:
+            if key not in self.previous and len(self.previous) >= 64:
                 del self.previous[next(iter(self.previous))]
             self.previous[key] = sample
-            if prior is None or t - prior.time <= 61 or abs(sample.excess - prior.excess) < 0.05:
-                return
-            label = "physiology/response/" + key
-            adverse = sample.excess > prior.excess
-        prediction = character.expectation(label)
+        if label is None:
+            return
         posterior = character.learn(label, adverse, retention=0.95)
         return prediction, adverse, posterior
 
@@ -111,9 +114,9 @@ class Physiology:
         return 1 - self.acute / self.peak if self.peak else 1.0
 
     def advance(self, now, demand=0.0, exertion=None, *, adjustment=0.0):
-        """Inputs describe the interval ending now"""
+        """Apply demand and exertion over the elapsed interval. An earlier time resets the body."""
         if (
-            not isfinite(now)
+            not _finite(now)
             or not valid(demand, 0, 1)
             or not valid(adjustment, -1, 1)
             or exertion is not None
@@ -137,7 +140,7 @@ class Physiology:
         half = p.onset if rising else p.recovery * (1 + 0.2 * adjustment)
         k, j = LN2 / half, LN2 / p.strain
         a, b = exp(-k * dt), exp(-j * dt)
-        # Equal rates require the limiting form of the convolution
+        # Use the convolution limit to avoid cancellation when rates nearly coincide
         cross = j * dt * b if abs(k - j) < 1e-10 else j * (a - b) / (j - k)
         self.strain = unit(target + (self.strain - target) * b + (self.acute - target) * cross)
         self.acute = unit(target + (self.acute - target) * a)
@@ -178,7 +181,7 @@ class Physiology:
 
 @dataclass(frozen=True)
 class Measurement:
-    """Measure excess above baseline as a fraction of instrument range"""
+    """Excess above baseline as a fraction of the instrument range, from 0 to 1."""
 
     time: float
     context: str
@@ -189,7 +192,7 @@ class Measurement:
 
     def __post_init__(self):
         if (
-            not isfinite(self.time)
+            not _finite(self.time)
             or not valid(self.excess, 0, 1)
             or not isinstance(self.context, str)
             or not 0 < len(self.context) <= 64

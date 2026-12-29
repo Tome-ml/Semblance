@@ -30,7 +30,7 @@ class Adaptation:
 
 
 def _danger(danger, tendency):
-    # Preserve a cue at full strength and at least half of any weaker cue
+    # Preserve a full-strength cue and at least half of any weaker cue
     return danger + 0.5 * (1 - danger) * tendency * (danger if tendency < 0 else 1.0)
 
 
@@ -50,9 +50,10 @@ class _Trace(NamedTuple):
 
 
 class _Adaptation:
-    __slots__ = ("enabled", "last_id", "time", "traces")
+    __slots__ = ("enabled", "last_id", "time", "traces", "origin")
 
     def __init__(self, enabled=True):
+        self.origin: tuple[int, int] | None = None
         self.enabled = enabled
         self.last_id = 0
         self.time = 0.0
@@ -70,7 +71,9 @@ class _Adaptation:
             or event.signal is not None
             or event.consequence is not None
         ):
-            raise ValueError("Expected a new adaptation ID and a binary or unknown outcome")
+            raise ValueError(
+                "Adaptation requires an enabled character, an increasing ID and a binary or unknown outcome without a social signal"
+            )
 
     def apply(self, event):
         trace = self.traces.get(event.label)
@@ -101,7 +104,7 @@ class _Adaptation:
         trace = self.traces.get(label)
         count = trace.observations if trace else 0
         if adverse is None:
-            # A pending cue refreshes eviction order without restarting passive recovery
+            # Pending cues refresh eviction order without restarting recovery
             start = None
             if count:
                 start = trace.time if trace.learned_at is None else trace.learned_at
@@ -121,7 +124,9 @@ class _Adaptation:
                 if trace.event_id == event_id and trace.pending:
                     self.record(label, event_id, now, trace.pending, adverse)
                     return
-        raise ValueError("Expected pending adaptation feedback and a binary outcome")
+        raise ValueError(
+            "Expected a pending adaptation ID and a boolean outcome on an enabled character"
+        )
 
     def save(self):
         return json.dumps(
@@ -145,14 +150,23 @@ class _Adaptation:
                 or len(rows) > _LIMIT
             ):
                 raise ValueError
+            for row in rows:
+                if not isinstance(row, list) or not isinstance(row[1], list):
+                    raise ValueError
+            return cls.from_rows(enabled, last, clock, rows)
+        except (ValueError, TypeError, IndexError, KeyError) as error:
+            raise ValueError("Invalid adaptation snapshot") from error
+
+    @classmethod
+    def from_rows(cls, enabled, last, clock, rows):
+        try:
             state = cls(enabled)
             state.last_id, state.time = last, clock
             ids = set()
             previous = latest = 0
-            for row in rows:
-                if not isinstance(row, list) or not isinstance(row[1], list):
-                    raise ValueError
-                label, fields = row
+            if clock < 0 or (not last and clock):
+                raise ValueError
+            for label, fields in rows:
                 _identifier(label)
                 t = _Trace(*fields)
                 n = t.observations
@@ -179,7 +193,7 @@ class _Adaptation:
                 latest = max(latest, t.event_id)
                 ids.add(t.event_id)
                 state.traces[label] = t
-            # Earlier IDs must cover all observations through the last event in each context
+            # Each ID must cover all observations and pending cues up to that point
             total = 0
             for t in sorted(state.traces.values()):
                 total += t.observations + bool(t.pending)

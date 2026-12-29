@@ -1,7 +1,40 @@
 #include <semblance/semblance.hpp>
 #include <cmath>
 
+static bool checkpoint() {
+    using namespace semblance;
+    Character guard("guard", {.caution = .7}, true, 32);
+    guard.set_adaptation(true);
+    guard.set_goal({"watch"});
+    guard.interact({.time = 0, .event_id = "delivery", .other_id = "Ada", .reliability = 1});
+    OutcomeLearner choices({"inspect", "pass"});
+    const std::vector<Action> actions{
+        {.name = "inspect", .self_preservation = .8, .goals = {{"watch", .25}}},
+        {.name = "pass", .trust = 1}};
+    auto decision = guard.respond({.time = 1, .label = "bell", .danger = .5, .adaptation_id = 1});
+    auto result = guard.evaluate_actions(decision, actions, &choices, "quay", .2, true, "Ada");
+    if (!result.best || !result.scores.at(1).social)
+        return false;
+
+    // The game chooses pass and receives feedback after the checkpoint
+    auto token = choices.record("pass", {}, "quay");
+    guard = Character::restore(guard.save());
+    choices = OutcomeLearner::restore(choices.save());
+    if (guard.inspect().adaptations.at(0).pending_id != 1 ||
+        choices.pending_feedback().at(token).second != "pass")
+        return false;
+    choices.resolve(token, .75);
+    guard.resolve_adaptation(1, 5, false);
+    guard.update_goal("watch", {.progress = .5});
+    auto next = guard.respond({.time = 6, .label = "bell", .danger = .5});
+    return guard.evaluate_actions(next, actions, &choices, "quay", .2, true, "Ada")
+               .best.has_value() &&
+           guard.adaptation_at("bell", 6).contribution() < 0;
+}
+
 int main() {
+    if (!checkpoint())
+        return 1;
     semblance::Character actor("Mira", {}, true);
     const auto decision = actor.respond({10, "river", -0.1, 0.2});
     actor.learn("river", true);

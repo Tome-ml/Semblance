@@ -1,0 +1,114 @@
+import math
+import os
+import pickle
+import subprocess
+import sys
+import unittest
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import semblance
+from semblance import (
+    Character,
+    Expectation,
+    Experience,
+    Goal,
+    Measurement,
+    OutcomeLearner,
+    Profile,
+    SocialSignal,
+)
+
+
+class Backend(unittest.TestCase):
+    def test_backend_selection_in_fresh_process(self):
+        root = Path(semblance.__file__).resolve().parent.parent
+        with TemporaryDirectory() as folder:
+            script = (
+                f"import sys; sys.path[:0] = [{folder!r}, {str(root)!r}]; "
+                "import semblance; print(semblance.backend)"
+            )
+
+            def check(mode, error=None):
+                result = subprocess.run(
+                    [sys.executable, "-I", "-c", script],
+                    env=dict(os.environ, SEMBLANCE_BACKEND=mode),
+                    capture_output=True,
+                    text=True,
+                )
+                if error:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), "python")
+
+            missing = "import sys; sys.modules['_semblance_native'] = None; "
+            original = script
+            script = missing + original
+            check("auto")
+            check("native", "Native Semblance is unavailable")
+            check("unknown", "SEMBLANCE_BACKEND")
+            script = original
+            extension = Path(folder, "_semblance_native.py")
+            extension.write_text('version = "0.0"')
+            check("native", "Incompatible Semblance")
+            check("auto", "Incompatible Semblance")
+            extension.write_text('raise RuntimeError("initialization failed")')
+            check("python")
+            check("auto", "initialization failed")
+
+    def test_empty_import_and_corrected_flags(self):
+        actor = Character("guard", learning=2)
+        actor.learning = True
+        actor.respond(Experience(1, "gate", 0, 0))
+        before = actor.save()
+        actor.restore_adaptation(Character("other").save_adaptation())
+        self.assertEqual(actor.save(), before)
+        self.assertRaises(ValueError, actor.update_goal, "unknown", invalid=1)
+        actor.set_goal(Goal("known"))
+        self.assertRaises(TypeError, actor.update_goal, "known", invalid=1)
+
+    def test_physiology_copy_is_detached(self):
+        actor = Character("guard", physiology=Profile())
+        sample = Measurement(1, "gate", 0.3, True)
+        actor.measure(sample)
+        body = deepcopy(actor.physiology)
+        self.assertEqual(body.previous, {"gate": sample})
+        body.reset()
+        self.assertEqual(actor.physiology.previous, {"gate": sample})
+        self.assertEqual(actor.physiology.pending, sample)
+        if semblance.backend == "native":
+            for owner, name, value in (
+                (actor, "character_id", "other"),
+                (actor.physiology, "acute", 0.4),
+                (OutcomeLearner("ab"), "decay", True),
+            ):
+                self.assertRaises(AttributeError, setattr, owner, name, value)
+
+    def test_owner_copy_and_independent_feedback(self):
+        c = Character("owner", learning=True, physiology=Profile(), adaptation=True)
+        c.receive(
+            SocialSignal(1, "alert", "Ada", "owner", "alarm", 0.8), expectation=Expectation(1, 2)
+        )
+        self.assertEqual(c.latest.external_prior, Expectation(1, 2))
+        c.observe(Experience(2, "bell", 0, 0.1, adaptation_id=1))
+        m = OutcomeLearner(["wait", "pass"])
+        token = m.record("pass")
+        before = c.save(), m.save()
+        for duplicate in (deepcopy, lambda x: pickle.loads(pickle.dumps(x))):
+            other, learner = duplicate(c), duplicate(m)
+            self.assertEqual((other.save(), learner.save()), before)
+            other.resolve_adaptation(1, 3, True)
+            learner.resolve(token, -0.75)
+            self.assertEqual((c.save(), m.save()), before)
+        view = c.physiology
+        c.advance(4, demand=0.7)
+        del c
+        self.assertEqual(view.time, 4)
+        self.assertTrue(math.isfinite(view.activation))
+
+
+if __name__ == "__main__":
+    unittest.main()

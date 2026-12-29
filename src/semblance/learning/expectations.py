@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Expectation:
-    """Support measures retained evidence under a uniform beta prior"""
+    """Support is the retained weight of observations under a uniform beta prior."""
 
     adverse: float = 0
     observations: int = 0
@@ -29,12 +29,12 @@ class Expectation:
     def probability(self) -> float:
         total = self.support + 2
         p = (self.adverse + 1) / total
-        # Rounding can erase the opposing prior at the count limit
+        # At the count limit the prior for the other outcome can round away
         return 1 - 1 / total if p == 1 else p
 
     @property
     def uncertainty(self) -> float:
-        """Posterior standard deviation of the adverse outcome rate"""
+        """Posterior standard deviation of the adverse outcome probability."""
         p = self.probability
         return (p * (1 - p) / (self.support + 3)) ** 0.5
 

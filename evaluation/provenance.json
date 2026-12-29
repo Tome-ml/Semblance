@@ -46,7 +46,7 @@
       "raw_data [control]time_stamp, epoch": "Seconds on the game clock minus first sample at recorded precision, cross-checked by Unix epoch in ms. Use (t-3,t] windows. No filling empty windows.",
       "raw_annotation [control]time_stamp, epoch, validity, arousal_value": "Video position in ms, recording timestamp in ms, completion flag and relative first-person arousal. Hold validity 1 through t+1 s until the next adjustment, never the terminal reset.",
       "visible_bot_count": "Average visible bots per engine sample. Any positive sample in the window defines the visible context. No threat interpretation.",
-      "event channels": "Presence of any genre-specific activity channel listed in protocol.json. The full event count formula is unavailable.",
+      "event channels": "Presence of any genre-specific activity channel listed in protocols/continuity.json. The full event count formula is unavailable.",
       "clean_data [general]event_intensity": "Publisher session-normalized event count. Audit its positive flag at shared raw epochs only. Ignore cleaned arousal and time_passed."
     },
     "documentation": [
@@ -166,7 +166,7 @@
     "publication": "https://doi.org/10.5334/jopd.ak",
     "landing": "https://osf.io/8t7rm/",
     "license": "The data paper specifies CC BY-SA 4.0 for the dataset (https://creativecommons.org/licenses/by-sa/4.0/). Credit the authors and identify changes. No trial records are redistributed.",
-    "variables": "Read the choice, wi, lo and index matrices for 95, 100 and 150 trials from the original ZIP. Match row identifiers within matrix length and combine rewards with negative losses. Use the study name only for subgroup summaries. See protocol.json for normalization.",
+    "variables": "Read the choice, wi, lo and index matrices for 95, 100 and 150 trials from the original ZIP. Match row identifiers within matrix length and combine rewards with negative losses. Use the study name only for subgroup summaries. See protocols/continuity.json for normalization.",
     "files": [
       {
         "name": "IGTdataSteingroever2014.zip",
