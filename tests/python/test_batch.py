@@ -104,15 +104,21 @@ class Batch(unittest.TestCase):
         choices = (Action("wait"), Action("search", goals={"guard": 1}))
         learner = OutcomeLearner(["wait", "search"])
         jobs = [
-            (b, b.respond(Experience(9, "bell", 0, 0.1)), choices, None),
-            (a, a.respond(Experience(2, "door", 0, 0.2)), choices, learner),
-            (a, a.respond(Experience(3, "bell", 0, 0)), choices[:1], learner),
+            ActionRequest(b, b.respond(Experience(9, "bell", 0, 0.1)), choices),
+            ActionRequest(a, a.respond(Experience(2, "door", 0, 0.2)), choices, learner),
+            ActionRequest(a, a.respond(Experience(3, "bell", 0, 0)), choices[:1], learner),
         ]
         before = a.save(), b.save(), learner.save()
-        scores = [c.evaluate_actions(d, actions, learner=m) for c, d, actions, m in jobs]
+        scores = evaluate_batch(jobs)
         self.assertEqual([s.best for s in scores], ["wait", "search", "wait"])
-        self.assertEqual(scores[1], a.evaluate_actions(jobs[1][1], choices, learner=learner))
-        self.assertRaisesRegex(ValueError, "Duplicate", b.evaluate_actions, jobs[0][1], choices * 2)
+        for job, score in zip(jobs, scores, strict=True):
+            self.assertEqual(
+                score,
+                job.character.evaluate_actions(job.decision, job.actions, learner=job.learner),
+            )
+        self.assertRaisesRegex(
+            ValueError, "Duplicate", b.evaluate_actions, jobs[0].decision, choices * 2
+        )
         self.assertEqual((a.save(), b.save(), learner.save()), before)
 
 

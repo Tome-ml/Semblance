@@ -14,6 +14,10 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   check:
     name: Check
@@ -30,13 +34,14 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ (github.job == 'check' || github.job == 'release') && '0' || '1' }}
       - &python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: &setup-python actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: |
-            ${{ (github.job == 'check' || github.job == 'research') && 'pyproject.toml' || 'scripts/build.py' }}
-            ${{ github.job == 'research' && 'evaluation/protocols/learning.json' || '' }}
+            pyproject.toml
+            scripts/build.py
+            evaluation/protocols/learning.json
       - name: Simulate releases
         run: python -I tests/packaging/test_release.py
       - name: Verify versions and release policy
@@ -44,16 +49,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: python -I scripts/release.py check
-      - name: Check formatting and lint Python
-        shell: bash
+      - name: Install check dependencies
         run: |
           python -m pip install "pip>=25.1"
-          python -m pip install --group dev
+          python -m pip install --group dev --group research
+      - name: Check formatting and lint Python
+        run: |
           git ls-files -z -- '*.py' | xargs -0 -r ruff format --check --no-cache --
           git ls-files -z -- '*.py' | xargs -0 -r ruff check --no-cache --
           git ls-files -z -- '*.cpp' '*.hpp' | xargs -0 -r clang-format --dry-run --Werror --
       - name: Validate CI with actionlint
-        shell: bash
         run: |
           url=https://github.com/rhysd/actionlint/releases/download/v1.7.12
           sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
@@ -63,20 +68,11 @@ jobs:
           # This version of actionlint cannot validate release queues
           grep -Fxq '      queue: max' .github/workflows/ci.yml
           "$RUNNER_TEMP/actionlint" -ignore '^unexpected key "queue" for "concurrency" section\.'
-
-  research:
-    name: Verify research
-    runs-on: ubuntu-24.04
-    env:
-      PYTHONPATH: src
-      OPENBLAS_NUM_THREADS: "1"
-    steps:
-      - *checkout
-      - *python
       - name: Check full reports and run every research test
+        env:
+          PYTHONPATH: src
+          OPENBLAS_NUM_THREADS: "1"
         run: |
-          python -m pip install "pip>=25.1"
-          python -m pip install --group research
           python - <<'PY'
           import unittest
           suite = unittest.defaultTestLoader.discover("tests/research")
@@ -88,6 +84,8 @@ jobs:
   linux:
     name: Build (Ubuntu)
     runs-on: ubuntu-24.04
+    outputs:
+      godot: ${{ steps.godot.outputs.artifact-id }}
     steps:
       - *checkout
       - *python
@@ -95,12 +93,68 @@ jobs:
         env:
           CXX: g++-14
         run: python -I scripts/build.py --test --bindings --generator Ninja
+      - &godot-tools
+        name: Install Godot
+        working-directory: ${{ runner.temp }}
+        run: |
+          url=https://github.com/godotengine/godot-builds/releases/download
+          download() {
+            local file="Godot_v$1-stable_$2"
+            curl -fsSL --retry 3 "$url/$1-stable/$file" -o "$file"
+            echo "$3  $file" | sha512sum -c -
+            if [[ $file == *.zip ]]; then cmake -E tar xf "$file"; fi
+          }
+
+          version=4.7.2
+          if [[ $RUNNER_OS == Linux ]]; then
+            download "$version" linux.x86_64.zip \
+              9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
+            editor=linux.x86_64
+          else
+            download "$version" win64.exe.zip \
+              83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993
+            editor=win64_console.exe
+          fi
+          echo "GODOT=$RUNNER_TEMP/Godot_v$version-stable_$editor" >> "$GITHUB_ENV"
+          echo "GODOT_PLATFORM=${RUNNER_OS,,}" >> "$GITHUB_ENV"
+          if [[ $GITHUB_JOB != exports ]]; then exit 0; fi
+
+          download "$version" export_templates.tpz \
+            ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079
+          echo "TEMPLATES=$RUNNER_TEMP/Godot_v$version-stable_export_templates.tpz" >> "$GITHUB_ENV"
+          if [[ $RUNNER_OS == Linux ]]; then
+            download 4.7 linux.x86_64.zip \
+              b639ca9c1ddea39bb3df89bd5283a51ca6047467abe6b25e9436566f2b2082ede633025073989ecf39c7d5d3c2493d80ea13e3af6dd5e261bbf89e462d6d2214
+          fi
+      - &test-godot
+        name: Test the Godot source installation
+        run: |
+          cmake -S . -B build/godot -DSEMBLANCE_BUILD_GODOT=ON -DCMAKE_BUILD_TYPE=Release \
+            "-DGODOT_EXECUTABLE=$GODOT" "-DSEMBLANCE_REVISION=$GITHUB_SHA"
+          cmake --build build/godot --config Release --parallel 4 \
+            --target semblance_godot semblance_reference
+          ctest --test-dir build/godot -C Release -R '^godot$' --no-tests=error --output-on-failure
+      - name: Inspect Linux dependencies
+        run: |
+          lib=build/godot/stage/addons/semblance/bin/semblance.linux.release.x86_64.so
+          readelf -d "$lib" | tee "$RUNNER_TEMP/links"
+          if grep -Eq 'RUNPATH|RPATH|libstdc\+\+|libgcc_s' "$RUNNER_TEMP/links"; then exit 1; fi
+          readelf --version-info "$lib"
+      - &stage-godot
+        uses: &upload actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: godot
+        with:
+          name: godot-${{ env.GODOT_PLATFORM }}
+          path: build/godot/stage/
+          if-no-files-found: error
+          overwrite: true
 
   windows:
     name: Build (Windows)
     needs: check
     runs-on: windows-2022
     outputs:
+      godot: ${{ steps.godot.outputs.artifact-id }}
       manifest: ${{ steps.windows.outputs.manifest }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
@@ -116,62 +170,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $release = Get-Content "$env:GITHUB_WORKSPACE/dist/release.json" -Raw | ConvertFrom-Json
           "manifest=$($release | ConvertTo-Json -Depth 5 -Compress)" >> $env:GITHUB_OUTPUT
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        id: upload
-        if: needs.check.outputs.publish == 'true'
-        with:
-          name: semblance-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            dist/${{ needs.check.outputs.sdk }}
-            dist/${{ needs.check.outputs.wheel }}
-          if-no-files-found: error
-
-  godot:
-    name: Build Godot addon (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix: &godot-platforms
-        include:
-          - os: ubuntu-24.04
-            platform: linux
-            archive: linux.x86_64
-            executable: linux.x86_64
-            sha: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
-          - os: windows-2022
-            platform: windows
-            archive: win64.exe
-            executable: win64_console.exe
-            sha: 83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993
-    steps:
-      - *checkout
-      - *python
-      - &editor
-        name: Install Godot 4.7.2
-        shell: bash
-        run: |
-          url=https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable
-          name=Godot_v4.7.2-stable
-          curl -fsSL --retry 3 "$url/${name}_${{ matrix.archive }}.zip" -o "$RUNNER_TEMP/godot.zip"
-          echo "${{ matrix.sha }}  $RUNNER_TEMP/godot.zip" | sha512sum -c -
-          (cd "$RUNNER_TEMP" && cmake -E tar xf godot.zip)
-          echo "GODOT=$RUNNER_TEMP/${name}_${{ matrix.executable }}" >> "$GITHUB_ENV"
-      - name: Test the source installation
-        shell: bash
-        run: |
-          cmake -S . -B build/godot -DSEMBLANCE_BUILD_GODOT=ON -DCMAKE_BUILD_TYPE=Release \
-            "-DGODOT_EXECUTABLE=$GODOT" "-DSEMBLANCE_REVISION=$GITHUB_SHA"
-          cmake --build build/godot --config Release --parallel 4
-          ctest --test-dir build/godot -C Release -R '^godot$' --no-tests=error --output-on-failure
-      - name: Inspect Linux dependencies
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          lib=build/godot/stage/addons/semblance/bin/semblance.linux.release.x86_64.so
-          readelf -d "$lib" | tee "$RUNNER_TEMP/links"
-          if grep -Eq 'RUNPATH|RPATH|libstdc\+\+|libgcc_s' "$RUNNER_TEMP/links"; then exit 1; fi
-          readelf --version-info "$lib"
+      - *godot-tools
+      - *test-godot
       - name: Inspect Windows dependencies
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $vs = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -184,37 +185,46 @@ jobs:
           if ($imports -match '(MSVCP|VCRUNTIME|ucrtbase)\w*d\.dll|python\d+\.dll') {
             throw 'Unexpected runtime dependency'
           }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - *stage-godot
+      - uses: *upload
+        id: upload
+        if: needs.check.outputs.publish == 'true'
         with:
-          name: godot-${{ matrix.platform }}
-          path: build/godot/stage/
+          name: semblance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/${{ needs.check.outputs.sdk }}
+            dist/${{ needs.check.outputs.wheel }}
           if-no-files-found: error
-          overwrite: true
 
   addon:
     name: Package Godot addon
-    needs: [check, godot]
+    needs: [check, linux, windows]
     runs-on: ubuntu-24.04
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       digest: ${{ steps.package.outputs.digest }}
     steps:
       - *checkout
-      - *python
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - &godot-python
+        uses: *setup-python
         with:
-          pattern: godot-*
+          python-version: "3.12"
+      - uses: &download actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.linux.outputs.godot }},${{ needs.windows.outputs.godot }}
           path: build/parts
       - name: Combine the tested libraries
         id: package
         run: |
-          digest=$(python -I scripts/artifacts.py dist --commit "$GITHUB_SHA" --godot build/parts)
+          digest=$(python -I scripts/artifacts.py build/parts/dist --godot build/parts --commit "$GITHUB_SHA")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: *upload
         id: upload
         with:
           name: semblance-addon-${{ github.run_attempt }}
-          path: dist/${{ needs.check.outputs.godot }}
+          path: |
+            build/parts/dist/${{ needs.check.outputs.godot }}
+            build/parts/godot-*/fixtures/*
           if-no-files-found: error
 
   exports:
@@ -222,46 +232,34 @@ jobs:
     needs: [check, addon]
     runs-on: ${{ matrix.os }}
     strategy:
-      matrix: *godot-platforms
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
     steps:
       - *checkout
-      - *python
-      - *editor
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - *godot-python
+      - *godot-tools
+      - &tested-addon
+        uses: *download
         with:
           artifact-ids: ${{ needs.addon.outputs.artifact }}
           merge-multiple: true
-          path: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: godot-${{ matrix.platform }}
-          path: build/reference
+          path: build/verified
       - name: Install the ZIP and run both exported applications
-        shell: bash
         env:
-          ADDON: dist/${{ needs.check.outputs.godot }}
+          ADDON: build/verified/dist/${{ needs.check.outputs.godot }}
           DIGEST: ${{ needs.addon.outputs.digest }}
+          FIXTURES: build/verified/godot-${{ env.GODOT_PLATFORM }}/fixtures
         run: |
-          url=https://github.com/godotengine/godot-builds/releases/download
-          sha=ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079
-          templates="$RUNNER_TEMP/templates.tpz"
-          curl -fsSL --retry 3 "$url/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz" -o "$templates"
-          echo "$sha  $templates" | sha512sum -c -
-          python -I integrations/godot/tests/run.py "$GODOT" build/reference/fixtures \
-            --archive "$ADDON" --digest "$DIGEST" --templates "$templates"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            name=Godot_v4.7-stable_linux.x86_64
-            sha=b639ca9c1ddea39bb3df89bd5283a51ca6047467abe6b25e9436566f2b2082ede633025073989ecf39c7d5d3c2493d80ea13e3af6dd5e261bbf89e462d6d2214
-            curl -fsSL --retry 3 "$url/4.7-stable/$name.zip" -o "$RUNNER_TEMP/min.zip"
-            echo "$sha  $RUNNER_TEMP/min.zip" | sha512sum -c -
-            (cd "$RUNNER_TEMP" && cmake -E tar xf min.zip)
-            python -I integrations/godot/tests/run.py "$RUNNER_TEMP/$name" build/reference/fixtures \
-              --archive "$ADDON" --digest "$DIGEST"
+          args=("$FIXTURES" --archive "$ADDON" --digest "$DIGEST")
+          python -I integrations/godot/tests/run.py "$GODOT" "${args[@]}" --templates "$TEMPLATES"
+          if [[ $RUNNER_OS == Linux ]]; then
+            python -I integrations/godot/tests/run.py "$RUNNER_TEMP/Godot_v4.7-stable_linux.x86_64" "${args[@]}"
           fi
 
   release:
     name: Release
-    needs: [check, linux, windows, research, addon, exports]
+    needs: [check, linux, windows, addon, exports]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.check.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -272,14 +270,17 @@ jobs:
       queue: max
     steps:
       - *checkout
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - *tested-addon
+      - uses: *download
         with:
-          artifact-ids: ${{ needs.windows.outputs.artifact }},${{ needs.addon.outputs.artifact }}
+          artifact-ids: ${{ needs.windows.outputs.artifact }}
           merge-multiple: true
-          path: dist
+          path: build/verified/dist
       - name: Verify and publish the tested commit
         env:
           MANIFEST: ${{ needs.windows.outputs.manifest }}
           GODOT_SHA256: ${{ needs.addon.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/release.py publish
+        run: |
+          mv build/verified/dist dist
+          python3 -I scripts/release.py publish

@@ -130,6 +130,7 @@ class Publication(unittest.TestCase):
         release.publish(HEAD, self.manifest, self.out)
 
     def test_retry_unchanged_version_until_published(self):
+        self.assertEqual(release.history()[0], (0, 1, 0))
         previous = f'[project]\nversion="{art.VERSION}"'
         with patch.object(release, "git", side_effect=[HEAD, "", previous]):
             self.assertTrue(release.is_main_push("push", MAIN, PUSH, HEAD))
@@ -142,9 +143,6 @@ class Publication(unittest.TestCase):
         release.git.assert_called_with("merge-base", "--is-ancestor", HEAD, later)
         self.assertEqual(len(self.writes), 5)
 
-    def test_legacy_then_publish_once(self):
-        self.assertEqual(release.history()[0], (0, 1, 0))
-        self.publish()
         self.publish()
         self.assertEqual([m for m, _ in self.writes], ["POST", "POST", "POST", "POST", "PATCH"])
         self.refs[0]["object"]["sha"] = BASE
@@ -166,29 +164,33 @@ class Publication(unittest.TestCase):
         self.assertRaisesRegex(ValueError, "Conflicting draft", self.publish)
         self.assertFalse(self.writes)
 
-    def test_missing_extra_and_changed_files(self):
+    def test_invalid_manifest(self):
         for field in ("repository", "version", "commit"):
-            with patch.dict(self.manifest, {field: "other"}):
+            with self.subTest(field=field), patch.dict(self.manifest, {field: "other"}):
                 self.assertRaises(ValueError, self.publish)
-        wheel = self.out / art.WHEEL
-        wheel.write_bytes(b"changed")
-        self.assertRaises(ValueError, self.publish)
+        assets = self.manifest["assets"]
+        for name in art.ASSETS:
+            with self.subTest(missing=name), patch.dict(assets):
+                del assets[name]
+                self.assertRaises(ValueError, self.publish)
+            with self.subTest(digest=name), patch.dict(assets[name], sha256="0" * 64):
+                self.assertRaises(ValueError, self.publish)
+        self.assertFalse(self.writes)
+
+    def test_missing_extra_and_changed_files(self):
         (self.out / "unexpected").touch()
         self.assertRaisesRegex(ValueError, "Unexpected release files", self.publish)
         (self.out / "unexpected").unlink()
-        wheel.unlink()
-        self.assertRaises(ValueError, self.publish)
-        self.assertFalse(self.writes)
-
-    def test_missing_or_unverified_addon(self):
-        path = self.out / art.GODOT
-        with patch.dict(self.manifest["assets"]):
-            del self.manifest["assets"][art.GODOT]
-            self.assertRaises(ValueError, self.publish)
-        with patch.dict(self.manifest["assets"][art.GODOT], sha256="0" * 64):
-            self.assertRaises(ValueError, self.publish)
-        path.unlink()
-        self.assertRaises(ValueError, self.publish)
+        for name in art.ASSETS:
+            path = self.out / name
+            original = path.read_bytes()
+            with self.subTest(changed=name):
+                path.write_bytes(b"changed")
+                self.assertRaisesRegex(ValueError, "assets disagree", self.publish)
+            with self.subTest(missing=name):
+                path.unlink()
+                self.assertRaisesRegex(ValueError, "Unexpected release files", self.publish)
+            path.write_bytes(original)
         self.assertFalse(self.writes)
 
     def test_draft_retry(self):

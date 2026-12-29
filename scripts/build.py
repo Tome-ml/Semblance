@@ -97,8 +97,8 @@ def pip(python, *args, cwd=ROOT):
     )
 
 
-def check_wheel(python, outside):
-    run(python, "-I", "consumer/check.py", art.VERSION, cwd=outside)
+def check_wheel(python, outside, backend):
+    run(python, "-I", "consumer/check.py", art.VERSION, backend, cwd=outside)
     run(python, "-I", "-m", "unittest", "discover", "-s", ROOT / "tests/python", cwd=outside)
     run(python, "-I", ROOT / "tests/packaging/test_tools.py", cwd=outside)
 
@@ -120,7 +120,7 @@ def python_build(work, stage, outside):
     installed = environment(outside / "wheel only")
     pip(installed, "install", "--no-index", "--no-deps", stage / art.WHEEL, cwd=outside)
     pip(installed, "check", cwd=outside)
-    check_wheel(installed, outside)
+    check_wheel(installed, outside, "python")
     run(installed, "-I", ROOT / "tests/packaging/test_artifacts.py", cwd=outside)
     return installed
 
@@ -135,12 +135,11 @@ def build_binding(python, outside, generator):
     pip(python, "wheel", "--no-deps", "--wheel-dir", folder, ROOT / "native/python", cwd=outside)
     (wheel,) = folder.glob("*.whl")
     pip(python, "install", "--no-index", "--no-deps", wheel, cwd=outside)
-    run(python, "-I", "-c", "import semblance; assert semblance.backend == 'native'", cwd=outside)
-    check_wheel(python, outside)
+    check_wheel(python, outside, "native")
     return wheel
 
 
-def test_project(ctest, build, expected):
+def test_project(ctest, build, expected, *, only=None):
     args = [ctest, "--test-dir", build, "-C", "Release"]
     listing = json.loads(run(*args, "--show-only=json-v1", capture=True))
     enabled = [
@@ -150,6 +149,8 @@ def test_project(ctest, build, expected):
     ]
     if sorted(enabled) != sorted(expected):
         raise ValueError(f"Expected CTest tests: {sorted(expected)}")
+    if only:
+        args.extend(["-R", f"^{only}$"])
     run(*args, "--no-tests=error", "--output-on-failure", "--verbose")
 
 
@@ -292,7 +293,7 @@ def main():
             moved = outside / "relocated sdk"
             if args.bindings or (WINDOWS and commit):
                 binding = build_binding(python, outside, args.generator)
-                test_project(args.ctest, build, {"state", "reference"})
+                test_project(args.ctest, build, {"state", "reference"}, only="reference")
             if WINDOWS and commit:
                 art.require(
                     binding.name == art.NATIVE_WHEEL, "Windows releases require CPython 3.12 x64"

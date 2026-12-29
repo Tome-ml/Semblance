@@ -16,12 +16,14 @@ from semblance import (
     performance,
 )
 
+version, backend = sys.argv[1:]
+assert semblance.backend == backend, f"Expected {backend}, got {semblance.backend}"
 assert find_spec("numpy") is None
 root = files("semblance")
 assert Path(root).resolve().is_relative_to(Path(sys.prefix).resolve())
 dist = distribution("tome-ml-semblance")
 assert (root / "py.typed").is_file()
-assert not dist.requires and dist.version == sys.argv[1]
+assert not dist.requires and dist.version == version
 assert set(semblance.__all__) == {
     "backend",
     "ActionRequest",

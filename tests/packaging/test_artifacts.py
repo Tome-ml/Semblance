@@ -138,14 +138,6 @@ class Distribution(unittest.TestCase):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.out = shutil.copytree(self.release, folder / "release")
 
-    def change_sdk(self, change):
-        with zipfile.ZipFile(self.release / art.SDK) as archive:
-            files = {name: archive.read(name) for name in archive.namelist()}
-        change(files)
-        with zipfile.ZipFile(self.out / art.SDK, "w") as archive:
-            for name, data in files.items():
-                archive.writestr(name, data)
-
     def test_release_contents(self):
         root = f"Semblance-{art.VERSION}-windows-x64"
         self.assertEqual(
@@ -203,8 +195,7 @@ class Distribution(unittest.TestCase):
                 target.addfile(member, source.extractfile(member) if member.isfile() else None)
         self.assertRaisesRegex(ValueError, "Source mismatch", art.validate_python, self.out)
 
-    def test_pair_and_trusted_digests(self):
-        art.verify(self.out, COMMIT, REPO, pins=self.pins)
+    def test_untrusted_wheel(self):
         with (self.out / art.WHEEL).open("ab") as stream:
             stream.write(b"changed")
         with self.assertRaisesRegex(ValueError, "Untrusted asset"):
@@ -213,25 +204,28 @@ class Distribution(unittest.TestCase):
     def test_wrong_commit(self):
         self.assertRaisesRegex(ValueError, "identity", art.verify, self.out, "b" * 40, REPO)
 
-    def test_reject_universal_wheel_in_native_slot(self):
-        self.change_sdk(
-            lambda files: files.update({art.BUNDLED: (self.out / art.WHEEL).read_bytes()})
-        )
-        self.assertRaises(ValueError, art.verify, self.out, COMMIT, REPO)
-
-    def test_missing_license(self):
-        self.change_sdk(lambda files: files.pop(art.SDK_ROOT + "/LICENSE"))
-        self.assertRaisesRegex(
-            ValueError, "Unexpected SDK archive", art.verify, self.out, COMMIT, REPO
-        )
-
-    def test_modified_file(self):
-        self.change_sdk(
-            lambda files: files.update({f"{art.SDK_ROOT}/{art.LIB}": b"!<arch>\nchanged"})
-        )
-        self.assertRaisesRegex(
-            ValueError, "Invalid release.json", art.verify, self.out, COMMIT, REPO
-        )
+    def test_invalid_sdk_prevents_extraction(self):
+        with zipfile.ZipFile(self.release / art.SDK) as archive:
+            original = {name: archive.read(name) for name in archive.namelist()}
+        for name, data, error in (
+            (art.BUNDLED, (self.out / art.WHEEL).read_bytes(), "Unexpected native wheel payload"),
+            (art.SDK_ROOT + "/LICENSE", None, "Unexpected SDK archive"),
+            (f"{art.SDK_ROOT}/{art.LIB}", b"!<arch>\nchanged", "Invalid release.json"),
+            ("../unexpected", b"private", "Unexpected SDK archive"),
+        ):
+            with self.subTest(member=name):
+                files = original.copy()
+                if data is None:
+                    del files[name]
+                else:
+                    files[name] = data
+                with zipfile.ZipFile(self.out / art.SDK, "w") as archive:
+                    for member, content in files.items():
+                        archive.writestr(member, content)
+                destination = self.out / "new"
+                with self.assertRaisesRegex(ValueError, error):
+                    art.verify(self.out, COMMIT, REPO, destination=destination)
+                self.assertFalse(destination.exists())
 
     def test_incompatible_sdk(self):
         for key, value in (
@@ -249,29 +243,13 @@ class Distribution(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "identity|toolchain"):
                     art.verify(self.out, COMMIT, REPO)
 
-    def test_extra_file_prevents_extraction(self):
-        self.change_sdk(lambda files: files.update({"../unexpected": b"private"}))
-        destination = self.out / "new"
-        self.assertRaisesRegex(
-            ValueError,
-            "Unexpected SDK archive",
-            art.verify,
-            self.out,
-            COMMIT,
-            REPO,
-            destination=destination,
-        )
-        self.assertFalse(destination.exists())
-
     def test_release_metadata(self):
         (self.out / "release.json").write_text("{}")
         self.assertRaisesRegex(
             ValueError, "Invalid release.json", art.verify, self.out, COMMIT, REPO
         )
-        self.assertRaisesRegex(ValueError, "Tag", art.check_versions, "v0.0.1")
-
-    def test_release_tag(self):
         art.check_versions(f"v{art.VERSION}")
+        self.assertRaisesRegex(ValueError, "Tag", art.check_versions, "v0.0.1")
         self.assertRaises(ValueError, art.check_versions, f"v{art.VERSION}-build.{COMMIT}")
         self.assertRaises(ValueError, art.identity, COMMIT[:7])
 
