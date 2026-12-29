@@ -9,20 +9,26 @@ import _semblance_native as _core
 
 from ._snapshot import _check_revision
 from .actions import Action as _Action
-from .actions import ActionEvaluation, Goal
+from .actions import ActionEvaluation, Goal, _restore_goals
 from .adaptation import Adaptation, _Adaptation
 from .character import Character as _Character
 from .character import CharacterState
 from .decisions import Decision
 from .emotion import Emotion
 from .learning.expectations import Expectation
-from .learning.outcomes import Forecast, _check
+from .learning.outcomes import Forecast, _check, _outcome_choices
 from .learning.outcomes import OutcomeLearner as _Outcomes
-from .learning.preferences import _choices
 from .memory import Experience, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile, valid
-from .social import Interaction, Relationship, SocialMemory, _capacity, _identifier
+from .social import (
+    Interaction,
+    Relationship,
+    SocialMemory,
+    _capacity,
+    _identifier,
+    _save_relationships,
+)
 
 
 class Action(_Action):
@@ -59,13 +65,7 @@ class OutcomeLearner(_Owner, _Outcomes):
     decay = property(lambda self: self._decay)
 
     def __init__(self, choices: Iterable[str], *, memory_limit: int = 32, decay: bool = False):
-        if (
-            type(memory_limit) is not int
-            or not 1 <= memory_limit <= maxsize
-            or type(decay) is not bool
-        ):
-            raise ValueError("Invalid memory limit or decay flag")
-        self._choices = _choices(choices)
+        self._choices = _outcome_choices(choices, memory_limit, decay)
         self._limit = memory_limit
         self._decay = decay
         self._core = _core.Outcomes(self.choices, memory_limit, decay)
@@ -97,19 +97,7 @@ class OutcomeLearner(_Owner, _Outcomes):
     def save(self) -> str:
         token, contexts, pending = self._core.state()
         ordered = sorted(contexts.items(), key=lambda item: item[1]["token"])
-        return json.dumps(
-            [
-                "SO01",
-                self.choices,
-                self.memory_limit,
-                self.decay,
-                token,
-                ordered,
-                list(pending.items()),
-            ],
-            allow_nan=False,
-            separators=(",", ":"),
-        )
+        return self._encode(token, ordered, pending)
 
     @classmethod
     def restore(cls, data: str) -> "OutcomeLearner":
@@ -237,7 +225,7 @@ class Character(_Owner, _Character):
         _check_revision(data)
         actor = cls.__new__(cls)
         actor._core = _core.State.restore(data)
-        actor._character_id, actor._personality, profile, *_ = actor._core.configuration()
+        actor._character_id, actor._personality, profile = actor._core.configuration()
         actor._physiology = _Body(actor._core, profile) if profile else None
         return actor
 
@@ -270,17 +258,17 @@ class Character(_Owner, _Character):
         if not changes:
             raise ValueError("Expected changes to an existing goal")
         try:
-            update = Goal(name, **changes)
+            Goal(name, **changes)
         except TypeError:
             if not any(goal.name == name for goal in self.goals):
                 raise ValueError("Expected changes to an existing goal") from None
             raise
         self._core.update_goal(
             name,
-            *(
-                getattr(update, k) if k in changes else None
-                for k in ("priority", "motivation", "progress", "active")
-            ),
+            changes.get("priority"),
+            changes.get("motivation"),
+            changes.get("progress"),
+            changes.get("active"),
         )
 
     def remove_goal(self, name: str) -> None:
@@ -288,9 +276,8 @@ class Character(_Owner, _Character):
         self._core.remove_goal(name)
 
     def restore_goals(self, data: str) -> None:
-        state = _Character(self.character_id)
-        state.restore_goals(data)
-        self._core.replace_goals(state.goals)
+        goals = _restore_goals(data)
+        self._core.replace_goals(tuple(goals[name] for name in sorted(goals)))
 
     def interact(self, event: Interaction) -> bool:
         if type(event) is not Interaction:
@@ -307,11 +294,7 @@ class Character(_Owner, _Character):
 
     def save_relationships(self) -> str:
         capacity, last, ids, people = self._core.social()
-        state = SocialMemory(None, capacity)
-        state._last = last
-        state._events = dict.fromkeys(ids)
-        state.people = {r.other_id: r for r in people}
-        return state.save(self.character_id)
+        return _save_relationships(self.character_id, capacity, last, ids, people)
 
     def restore_relationships(self, data: str) -> None:
         state = SocialMemory(None, 64)
@@ -349,12 +332,7 @@ class Character(_Owner, _Character):
 
     def restore_adaptation(self, data: str) -> None:
         state = _Adaptation.restore(data)
-        if self._core.adaptation()[1:] != (
-            state.enabled,
-            state.last_id,
-            state.time,
-            tuple(state.traces.items()),
-        ):
+        if self._core.adaptation() != state.snapshot():
             self._core.import_adaptation(state)
 
     def expectation(self, label: str, *, witnessed: bool = False) -> Expectation:
@@ -380,10 +358,11 @@ class Character(_Owner, _Character):
         return self._core.learn(label, adverse, witnessed, retention, weight)
 
     def measure(self, sample: Measurement) -> tuple[Expectation, bool, Expectation] | None:
-        if self.physiology is not None:
-            if not isinstance(sample, Measurement):
-                raise TypeError("Expected an external measurement")
-            return self._core.measure(sample)
+        if self.physiology is None:
+            return None
+        if not isinstance(sample, Measurement):
+            raise TypeError("Expected an external measurement")
+        return self._core.measure(sample)
 
     def advance_physiology(
         self, now: float, demand: float = 0.0, exertion: float | None = None
@@ -473,7 +452,7 @@ class Character(_Owner, _Character):
         return self._core.evaluate(
             decision,
             actions,
-            learner._core if learner else None,
+            learner._core if learner is not None else None,
             context,
             influence,
             explain,
@@ -481,8 +460,7 @@ class Character(_Owner, _Character):
         )
 
     def _replay_options(self):
-        *_, limit, capacity, enabled = self._core.configuration()
-        return limit, capacity, enabled
+        return self._core.replay_options()
 
 
 def _validate_body(demand, exertion):

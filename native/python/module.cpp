@@ -18,15 +18,16 @@ NB_MODULE(_semblance_native, m) {
         .def("predict",
              [r](const OutcomeLearner &o, const std::string &context,
                  const std::vector<std::string> &keys) {
-                 auto f = o.predict(context, keys);
-                 nb::dict p, e, v;
-                 for (auto &key : keys) {
+                 auto forecast = o.predict(context, keys);
+                 nb::dict probabilities, evidence, expected;
+                 for (const auto &key : keys) {
                      auto name = nb::cast(key);
-                     p[name] = f.probabilities.at(key);
-                     e[name] = f.evidence.at(key);
-                     v[name] = f.expected.at(key);
+                     probabilities[name] = forecast.probabilities.at(key);
+                     evidence[name] = forecast.evidence.at(key);
+                     expected[name] = forecast.expected.at(key);
                  }
-                 return r.api.attr("Forecast")(p, f.observations, e, v, f.previous, f.feedback);
+                 return r.api.attr("Forecast")(probabilities, forecast.observations, evidence,
+                                               expected, forecast.previous, forecast.feedback);
              })
         .def("state", &StateAccess::outcomes)
         .def_static("restore", &StateAccess::learner);
@@ -147,9 +148,9 @@ NB_MODULE(_semblance_native, m) {
         std::vector<Action> options;
         return records(jobs, [&](nb::handle job) {
             nb::object owner = job.attr("character").attr("_core");
-            nb::object learner = job.attr("learner");
-            nb::object model =
-                learner.is_none() ? nb::none() : nb::borrow<nb::object>(learner.attr("_core"));
+            nb::object model = job.attr("learner");
+            if (!model.is_none())
+                model = model.attr("_core");
             nb::object d = job.attr("decision"), items = job.attr("actions");
             if (!items.is(previous)) {
                 options = actions(items, r.action);

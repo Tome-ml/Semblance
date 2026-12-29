@@ -1,4 +1,5 @@
-from collections.abc import Mapping
+import json
+from collections.abc import Mapping, Set
 from dataclasses import KW_ONLY, MISSING, asdict, dataclass, field
 from typing import NamedTuple
 
@@ -27,6 +28,24 @@ class Goal:
     @property
     def effective_priority(self) -> float:
         return self.priority * self.motivation * (1.0 - self.progress) if self.active else 0.0
+
+
+def _restore_goals(data: str) -> dict[str, Goal]:
+    snapshot = json.loads(data)
+    if type(snapshot) is not list or len(snapshot) != 2:
+        raise ValueError("Invalid goal snapshot")
+    version, rows = snapshot
+    if version != "SG01" or type(rows) is not list or len(rows) > _GOAL_LIMIT:
+        raise ValueError("Invalid goal snapshot")
+    restored = {}
+    for row in rows:
+        if type(row) is not list or len(row) != 5:
+            raise ValueError("Invalid goal record")
+        goal = Goal(*row)
+        if goal.name in restored or goal.progress == 1:
+            raise ValueError("Duplicate or completed goal")
+        restored[goal.name] = goal
+    return restored
 
 
 class GoalContribution(NamedTuple):
@@ -232,14 +251,14 @@ class ActionEvaluation(NamedTuple):
             row["behavioral"] = score.behavioral
             row["goals"] = [g._asdict() for g in score.goals]
             if score.social:
-                r = score.social.relationship
+                relationship = score.social.relationship
                 row["social"]["relationship"].update(
-                    direct=r.direct._asdict(),
-                    witnessed=r.witnessed._asdict(),
-                    trust=r.trust,
-                    affinity=r.affinity,
-                    familiarity=r.familiarity,
-                    threat=r.threat,
+                    direct=relationship.direct._asdict(),
+                    witnessed=relationship.witnessed._asdict(),
+                    trust=relationship.trust,
+                    affinity=relationship.affinity,
+                    familiarity=relationship.familiarity,
+                    threat=relationship.threat,
                 )
             rows.append(row)
         return dict(
@@ -255,12 +274,39 @@ class ActionEvaluation(NamedTuple):
         return tuple(sorted(self.scores, key=lambda entry: entry.score, reverse=True))
 
 
+def _eligible_actions(actions, owner, other_id):
+    if (
+        type(actions) is not list
+        and type(actions) is not tuple
+        and isinstance(actions, (Set, str, bytes))
+    ):
+        raise TypeError("Supply actions in tie-breaking order")
+    eligible = []
+    excluded = []
+    seen = set()
+    for action in actions:
+        if not isinstance(action, Action):
+            raise TypeError("Expected an Action")
+        if action.name in seen:
+            raise ValueError(f"Duplicate action name: {action.name!r}")
+        if (action.other_id is not None and action.other_id == owner) or (
+            action._social and not (action.other_id or other_id)
+        ):
+            raise ValueError("Social weights require a target other than the character")
+        seen.add(action.name)
+        if action.available:
+            eligible.append(action)
+        else:
+            excluded.append(action.name)
+    return eligible, excluded
+
+
 def _score_actions(
     decision, eligible, excluded, probabilities, influence, goals, explain, other_id, people
 ):
     scores = []
     best = best_score = None
-    previous = r = None
+    previous = relationship = None
     for action in eligible:
         # Skip multiplication only when the default zero keeps its sign and type
         preservation = action.self_preservation
@@ -293,7 +339,7 @@ def _score_actions(
             + initiative
             + learned
         )
-        utility = 0.0
+        goal_utility = 0.0
         details = ()
         if action.goals and goals:
             contributions = [] if explain else None
@@ -302,28 +348,29 @@ def _score_actions(
                 if goal is None or not alignment:
                     continue
                 priority = goal.effective_priority
-                if priority:
-                    value = priority * alignment
-                    utility += value
-                    if explain:
-                        contributions.append(GoalContribution(name, priority, alignment, value))
+                if not priority:
+                    continue
+                value = priority * alignment
+                goal_utility += value
+                if explain:
+                    contributions.append(GoalContribution(name, priority, alignment, value))
             if explain:
                 details = tuple(contributions)
-            utility = max(-1.0, min(1.0, utility))
-            score += utility
+            goal_utility = max(-1.0, min(1.0, goal_utility))
+            score += goal_utility
         social = None
         social_utility = 0.0
         if action._social or (explain and (action.other_id or other_id)):
             target = action.other_id or other_id
             if target != previous:
                 previous = target
-                r = people.get(target)
-                if r is None and explain:
-                    r = Relationship(target)
-                if r is not None:
-                    trust_value, affinity_value = r.trust, r.affinity
-                    familiarity_value, threat_value = r.familiarity, r.threat
-            if r is not None:
+                relationship = people.get(target)
+                if relationship is None and explain:
+                    relationship = Relationship(target)
+                if relationship is not None:
+                    trust_value, affinity_value = relationship.trust, relationship.affinity
+                    familiarity_value, threat_value = relationship.familiarity, relationship.threat
+            if relationship is not None:
                 trust = action.trust * trust_value
                 affinity = action.affinity * affinity_value
                 familiarity = action.familiarity * familiarity_value
@@ -331,7 +378,7 @@ def _score_actions(
                 social_utility = max(-1.0, min(1.0, trust + affinity + familiarity + threat))
                 score += social_utility
                 if explain:
-                    social = SocialContribution(r, trust, affinity, familiarity, threat)
+                    social = SocialContribution(relationship, trust, affinity, familiarity, threat)
 
         if best_score is None or score > best_score:
             best, best_score = action.name, score
@@ -348,7 +395,7 @@ def _score_actions(
                 initiative,
                 learned,
                 probability,
-                utility,
+                goal_utility,
                 details,
                 social_utility,
                 social,

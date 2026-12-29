@@ -216,7 +216,8 @@ Decision Character::respond_choice(const Experience &event, OutcomeLearner &lear
         return respond(event);
     }
     learner.validate_record(event.label, event.consequence);
-    const double prior = learner.predict(event.location).probabilities.at(event.label);
+    const auto forecast = learner.forecast(event.location, learner.choices, false);
+    const double prior = forecast.probabilities.at(event.label);
     auto decision = respond(event);
     // The response may have evicted the original event
     const auto &recorded = history.back();

@@ -124,6 +124,7 @@ class UniformDamping(EmotionalState):
 
 def simulate(name, inputs, *, diagnostics=True):
     recall = name in ("onset_familiarity", "familiarity", "outcomes", "uniform", "shuffled")
+    onset = name in ("onset", "onset_no_recall", "onset_familiarity")
     # Only the Python backend lets these controls replace emotion or memory state
     character = ReferenceCharacter if name in ("uniform", "shuffled") else Character
     actor = character(
@@ -140,7 +141,7 @@ def simulate(name, inputs, *, diagnostics=True):
     levels, appraisals = [], {}
     for w in inputs:
         actor.advance(w.t, demand=w.activity)
-        cue = w.onset if name in ("onset", "onset_no_recall", "onset_familiarity") else w.rich
+        cue = w.onset if onset else w.rich
         if cue and name != "demand":
             if name == "onset":
                 actor.observe(cue)

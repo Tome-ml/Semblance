@@ -128,7 +128,10 @@ std::vector<Action> actions(nb::handle items, nb::handle type) {
         if (!nb::isinstance(a, type))
             throw nb::type_error("Expected an Action");
         auto compiled = nb::getattr(a, "_compiled", nb::none());
-        result.push_back(compiled.is_none() ? definition(a) : nb::cast<const Action &>(compiled));
+        if (compiled.is_none())
+            result.push_back(definition(a));
+        else
+            result.push_back(nb::cast<const Action &>(compiled));
     }
     return result;
 }

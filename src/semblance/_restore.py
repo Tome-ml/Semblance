@@ -179,7 +179,8 @@ class _Reader:
         enabled, clock, last = self.flag(), self.real(), self.number(_MAX_ID)
         rows = []
         for _ in self.rows(32):
-            label, now, value, weight = self.text(), *self.reals(3)
+            label = self.text()
+            now, value, weight = self.reals(3)
             rows.append((label, _Trace(self.number(last), now, value, self.number(last), weight)))
         # Early SC05 saves folded decay into the pending cue and omitted the evidence time
         if self.pos < self.end or self.revision == 6:
@@ -252,11 +253,13 @@ def restore(cls, data):
     else:
         _check(not social._social_load)
     for _ in r.rows(retained):
-        label, t, mass, impact = r.text(), *r.reals(3)
+        label = r.text()
+        t, mass, impact = r.reals(3)
         if r.revision == 1:
             evidence, feeling, impact, location, other = 0.0, impact, 0.0, "", ""
         else:
-            evidence, feeling, location, other = *r.reals(2), r.text(), r.text()
+            evidence, feeling = r.reals(2)
+            location, other = r.text(), r.text()
         key = label, location, other
         _check(
             label
@@ -290,7 +293,8 @@ def restore(cls, data):
     _check(0 <= extra <= count - retained and list(h._traces)[extra:] == list(recent))
     for table, maximum in ((h._contexts, 32), (social._cues, 64)):
         for _ in r.rows(min(bound, maximum)):
-            key, t, mass, impact = r.text(), *r.reals(3)
+            key = r.text()
+            t, mass, impact = r.reals(3)
             _check(
                 key and key not in table and (not table or t >= next(reversed(table.values()))[0])
             )

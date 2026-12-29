@@ -1,9 +1,17 @@
 import json
-from collections.abc import Iterable, Set
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from sys import float_info
 
-from .actions import _GOAL_LIMIT, Action, ActionEvaluation, Goal, _score_actions
+from .actions import (
+    _GOAL_LIMIT,
+    Action,
+    ActionEvaluation,
+    Goal,
+    _eligible_actions,
+    _restore_goals,
+    _score_actions,
+)
 from .adaptation import Adaptation, _Adaptation
 from .appraisal import Appraisal, appraise
 from .decisions import Decision, tendencies
@@ -115,27 +123,27 @@ class Character:
         (label, witnessed, estimate). Adaptations use danger 0.5 at the later of the
         emotion and adaptation clocks. For a specific cue, call adaptation_at before respond.
         """
-        b, a, s = self.physiology, self._adaptation, self._social
+        physiology = self.physiology
+        adaptation = self._adaptation
+        social = self._social
         when = self._state._emotion_time
-        clock = a.time if a else 0.0
+        clock = adaptation.time if adaptation else 0.0
         now = max(clock, when or 0.0)
-        body = (
-            BodyState(
-                b.profile,
-                b.time,
-                b.activation,
-                b.acute,
-                b.strain,
-                b.demand,
-                b.exertion,
-                b.recovered,
-                b.context,
-                b.last_sample,
-                b.pending,
+        body = None
+        if physiology is not None:
+            body = BodyState(
+                physiology.profile,
+                physiology.time,
+                physiology.activation,
+                physiology.acute,
+                physiology.strain,
+                physiology.demand,
+                physiology.exertion,
+                physiology.recovered,
+                physiology.context,
+                physiology.last_sample,
+                physiology.pending,
             )
-            if b
-            else None
-        )
         return CharacterState(
             self.character_id,
             self.personality,
@@ -150,18 +158,20 @@ class Character:
             self.latest,
             tuple(self._history._contexts),
             self.goals,
-            tuple(s.people.values()),
-            s.capacity,
-            s._last,
-            s._social_time,
+            tuple(social.people.values()),
+            social.capacity,
+            social._last,
+            social._social_time,
             tuple(
-                (key, channel, self._expectations[key, channel])
-                for key, channel in sorted(self._expectations)
+                (label, witnessed, value)
+                for (label, witnessed), value in sorted(self._expectations.items())
             ),
-            bool(a and a.enabled),
+            bool(adaptation and adaptation.enabled),
             clock,
-            a.last_id if a else 0,
-            tuple(self.adaptation_at(label, now) for label in a.traces) if a else (),
+            adaptation.last_id if adaptation else 0,
+            tuple(self.adaptation_at(label, now) for label in adaptation.traces)
+            if adaptation
+            else (),
         )
 
     def save(self) -> bytes:
@@ -192,9 +202,10 @@ class Character:
     def update_goal(self, name: str, **changes) -> None:
         """Set absolute goal values. Progress of 1 completes and removes the goal."""
         _identifier(name)
-        if name not in self._goals or not changes:
+        current = self._goals.get(name)
+        if current is None or not changes:
             raise ValueError("Expected changes to an existing goal")
-        goal = replace(self._goals[name], **changes)
+        goal = replace(current, **changes)
         if goal.progress == 1:
             del self._goals[name]
         else:
@@ -202,9 +213,8 @@ class Character:
 
     def remove_goal(self, name: str) -> None:
         _identifier(name)
-        if name not in self._goals:
+        if self._goals.pop(name, None) is None:
             raise ValueError("Unknown goal")
-        del self._goals[name]
 
     def save_goals(self) -> str:
         rows = [[g.name, g.priority, g.motivation, g.progress, g.active] for g in self.goals]
@@ -212,21 +222,7 @@ class Character:
 
     def restore_goals(self, data: str) -> None:
         """Replace goals without changing history or simulation time."""
-        snapshot = json.loads(data)
-        if type(snapshot) is not list or len(snapshot) != 2:
-            raise ValueError("Invalid goal snapshot")
-        version, rows = snapshot
-        if version != "SG01" or type(rows) is not list or len(rows) > _GOAL_LIMIT:
-            raise ValueError("Invalid goal snapshot")
-        restored = {}
-        for row in rows:
-            if type(row) is not list or len(row) != 5:
-                raise ValueError("Invalid goal record")
-            goal = Goal(*row)
-            if goal.name in restored or goal.progress == 1:
-                raise ValueError("Duplicate or completed goal")
-            restored[goal.name] = goal
-        self._goals = restored
+        self._goals = _restore_goals(data)
 
     def interact(self, event: Interaction) -> bool:
         """Record interactions in time order. Return False for a duplicate ID still in memory."""
@@ -290,12 +286,7 @@ class Character:
         old = self._adaptation
         if old is None and not state.enabled and not state.last_id:
             return
-        if old and (old.enabled, old.last_id, old.time, tuple(old.traces.items())) == (
-            state.enabled,
-            state.last_id,
-            state.time,
-            tuple(state.traces.items()),
-        ):
+        if old and old.snapshot() == state.snapshot():
             return
         if self.experience_count or state.last_id:
             state.origin = self.experience_count, state.last_id
@@ -472,29 +463,7 @@ class Character:
             raise TypeError("Expected an OutcomeLearner")
         if influence and (not self.learning or learner is None):
             raise ValueError("Positive influence requires learning and an OutcomeLearner")
-        if (
-            type(actions) is not list
-            and type(actions) is not tuple
-            and isinstance(actions, (Set, str, bytes))
-        ):
-            raise TypeError("Supply actions in tie-breaking order")
-        eligible = []
-        excluded = []
-        seen = set()
-        for action in actions:
-            if not isinstance(action, Action):
-                raise TypeError("Expected an Action")
-            if action.name in seen:
-                raise ValueError(f"Duplicate action name: {action.name!r}")
-            if (action.other_id is not None and action.other_id == self.character_id) or (
-                action._social and not (action.other_id or other_id)
-            ):
-                raise ValueError("Social weights require a target other than the character")
-            seen.add(action.name)
-            if action.available:
-                eligible.append(action)
-            else:
-                excluded.append(action.name)
+        eligible, excluded = _eligible_actions(actions, self.character_id, other_id)
         probabilities = None
         if learner is not None and eligible:
             probabilities, _ = learner._distribution(context, [a.name for a in eligible])
@@ -526,11 +495,12 @@ class Character:
         recall: bool = True,
     ) -> list[Emotion] | list[Decision]:
         limit, capacity, enabled = self._replay_options()
+        body = self.physiology
         fresh = type(self)(
             self.character_id,
             self.personality,
             memory_limit=limit,
-            physiology=self.physiology.profile if self.physiology else None,
+            physiology=body.profile if body else None,
             learning=self.learning if learning is None else learning,
             recall_outcomes=self.recall_outcomes,
             relationship_limit=capacity,
@@ -566,30 +536,30 @@ class Character:
             adaptation.validate(event)
         learned = self.expectation(event.label)
         prior = prior if self.learning and prior is not None else learned
-        if (
-            self.learning
-            and not tag
-            and event.adverse_outcome is not None
-            and learned.observations >= 2**53 - 1
-        ):
+        learn_outcome = self.learning and not tag and event.adverse_outcome is not None
+        if learn_outcome and learned.observations >= 2**53 - 1:
             raise ValueError("Observation count limit reached")
         trace = self._history.recall(event)
         self.advance_physiology(event.time_seconds)
         appraisal = None
         if decide:
-            history = trace if self.recall_outcomes else (trace[0], 0.0, 0.0, 0.0)
+            history = trace
+            if not recall:
+                history = (0.0, 0.0, 0.0, 0.0)
+            elif not self.recall_outcomes:
+                history = (trace[0], 0.0, 0.0, 0.0)
             appraisal = appraise(
                 event,
                 self.personality,
                 prior,
-                history if recall else (0.0, 0.0, 0.0, 0.0),
+                history,
                 self.physiology,
                 self.expectation,
                 adaptation if adaptation and adaptation.enabled else None,
             )
         elif self.physiology is not None:
             self.physiology.cue(event.time_seconds, event._cue())
-        if self.learning and not tag and event.adverse_outcome is not None:
+        if learn_outcome:
             self.learn(event.label, event.adverse_outcome)
         emotion = self._state.respond(event, before, appraisal, prior if self.learning else None)
         self._history.record(event, trace, learning=self.learning)

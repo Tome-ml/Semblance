@@ -84,7 +84,7 @@ bool Character::interact(const Interaction &e) {
             people.erase(people.begin());
         people.emplace_back().other_id = e.other_id;
     } else {
-        require(it->direct.count + it->witnessed.count < (1ULL << 53) - 1);
+        require(it->direct.count + it->witnessed.count < max_id, "Observation count limit reached");
         std::rotate(it, it + 1, people.end());
     }
     auto &r = people.back();
@@ -142,9 +142,8 @@ std::optional<Decision> Character::receive(const SocialSignal &s, bool use_memor
     }
     if (learning && external && c.direction)
         susceptibility = unit(susceptibility * (1 - .25 * c.direction * external->influence()));
-    if (s.use_trust)
-        if (auto r = find_person(s.source))
-            susceptibility = unit(susceptibility * (1 + r->trust()));
+    if (const auto *source = s.use_trust ? find_person(s.source) : nullptr)
+        susceptibility = unit(susceptibility * (1 + source->trust()));
     double weight = s.intensity * susceptibility * (1 - load);
     if (weight < .01)
         return {};

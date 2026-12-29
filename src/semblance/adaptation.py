@@ -128,12 +128,11 @@ class _Adaptation:
             "Expected a pending adaptation ID and a boolean outcome on an enabled character"
         )
 
+    def snapshot(self):
+        return "SA01", self.enabled, self.last_id, self.time, tuple(self.traces.items())
+
     def save(self):
-        return json.dumps(
-            ["SA01", self.enabled, self.last_id, self.time, list(self.traces.items())],
-            separators=(",", ":"),
-            allow_nan=False,
-        )
+        return json.dumps(self.snapshot(), separators=(",", ":"), allow_nan=False)
 
     @classmethod
     def restore(cls, data):
@@ -145,7 +144,6 @@ class _Adaptation:
                 or type(last) is not int
                 or not 0 <= last <= _MAX_ID
                 or not valid(clock, 0, float_info.max)
-                or (not last and clock)
                 or not isinstance(rows, list)
                 or len(rows) > _LIMIT
             ):
@@ -153,9 +151,9 @@ class _Adaptation:
             for row in rows:
                 if not isinstance(row, list) or not isinstance(row[1], list):
                     raise ValueError
-            return cls.from_rows(enabled, last, clock, rows)
         except (ValueError, TypeError, IndexError, KeyError) as error:
             raise ValueError("Invalid adaptation snapshot") from error
+        return cls.from_rows(enabled, last, clock, rows)
 
     @classmethod
     def from_rows(cls, enabled, last, clock, rows):

@@ -59,6 +59,29 @@ class Backend(unittest.TestCase):
             check("python")
             check("auto", "initialization failed")
 
+    def test_replay_uses_restored_configuration(self):
+        options = dict(
+            learning=True,
+            memory_limit=1,
+            recall_outcomes=False,
+            adaptation=True,
+            physiology=Profile(),
+        )
+        actor = Character("guard", **options)
+        actor.respond(Experience(10, "bell", 0, 0))
+        restored = Character.restore(actor.save())
+        restored.restore_goals('["SG01",[["watch",1,1,0,true],["ask",1,1,0,true]]]')
+        self.assertEqual(restored.goals, (Goal("ask"), Goal("watch")))
+        before = restored.save()
+        events = [
+            Experience(i, label, 0, 0.2, True, danger=0.5, adaptation_id=i)
+            for i, label in enumerate(("bell", "ship", "bell"), 1)
+        ]
+        fresh = Character("guard", **options)
+        expected = [fresh.respond(event) for event in events]
+        self.assertEqual(restored.replay(iter(events), decisions=True), expected)
+        self.assertEqual(restored.save(), before)
+
     def test_empty_import_and_corrected_flags(self):
         actor = Character("guard", learning=2)
         actor.learning = True

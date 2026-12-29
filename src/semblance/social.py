@@ -155,6 +155,14 @@ CUES = {
 }
 
 
+def _save_relationships(owner, capacity, last, ids, people):
+    _identifier(owner)
+    rows = [
+        [r.other_id, r.last_time, r.direct, r.witnessed, r.last_witnessed_recipient] for r in people
+    ]
+    return json.dumps(["SR01", owner, capacity, last, list(ids), rows], separators=(",", ":"))
+
+
 class SocialMemory:
     __slots__ = (
         "limit",
@@ -208,14 +216,8 @@ class SocialMemory:
         return True
 
     def save(self, owner):
-        _identifier(owner)
-        rows = [
-            [r.other_id, r.last_time, r.direct, r.witnessed, r.last_witnessed_recipient]
-            for r in self.people.values()
-        ]
-        return json.dumps(
-            ["SR01", owner, self.capacity, self._last, list(self._events), rows],
-            separators=(",", ":"),
+        return _save_relationships(
+            owner, self.capacity, self._last, self._events, self.people.values()
         )
 
     def restore(self, data, owner):

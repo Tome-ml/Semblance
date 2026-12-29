@@ -110,86 +110,86 @@ ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vecto
     if (learner)
         available.reserve(actions.size());
     for (auto it = actions.begin(); it != actions.end(); ++it) {
-        const auto &a = *it;
+        const auto &action = *it;
         const bool unique =
-            small ? std::ranges::find(actions.begin(), it, a.name, &Action::name) == it
-                  : seen.insert(a.name).second;
+            small ? std::ranges::find(actions.begin(), it, action.name, &Action::name) == it
+                  : seen.insert(action.name).second;
         bool named = false;
-        for (unsigned char c : a.name) {
+        for (unsigned char c : action.name) {
             require(c != 0);
             named |= c != ' ' && (c < '\t' || c > '\r');
         }
         require(named, "Expected a nonblank action name");
         require(unique, "Duplicate action name");
-        require(std::abs(a.bias) <= 1 && std::abs(a.self_preservation) <= 1 &&
-                    std::abs(a.cooperation) <= 1 && std::abs(a.hesitation) <= 1 &&
-                    std::abs(a.avoidance) <= 1 && std::abs(a.withdrawal) <= 1 &&
-                    std::abs(a.initiative) <= 1 && std::abs(a.trust) <= 1 &&
-                    std::abs(a.affinity) <= 1 && std::abs(a.familiarity) <= 1 &&
-                    std::abs(a.threat) <= 1,
-                "Action bias and weights must be in [-1, 1]");
-        if (a.other_id)
-            require(identifier(*a.other_id) && *a.other_id != identity);
+        for (double weight :
+             {action.bias, action.self_preservation, action.cooperation, action.hesitation,
+              action.avoidance, action.withdrawal, action.initiative, action.trust, action.affinity,
+              action.familiarity, action.threat})
+            require(std::abs(weight) <= 1, "Action bias and weights must be in [-1, 1]");
+        if (action.other_id)
+            require(identifier(*action.other_id) && *action.other_id != identity);
         else
-            require(other_id || !social_weights(a), "Social weights require a target");
-        if (!a.available) {
-            if (!a.goals.empty())
-                score_goals(a, nullptr, false);
-            result.excluded.push_back(a.name);
+            require(other_id || !social_weights(action), "Social weights require a target");
+        if (!action.available) {
+            if (!action.goals.empty())
+                score_goals(action, nullptr, false);
+            result.excluded.push_back(action.name);
         } else if (learner)
-            available.push_back(a.name);
+            available.push_back(action.name);
     }
     std::optional<Forecast> forecast;
     if (!available.empty())
         forecast = learner->forecast(context, available, false);
     result.scores.reserve(actions.size() - result.excluded.size());
     std::string_view previous;
-    const Relationship *target = nullptr;
+    const Relationship *relationship = nullptr;
     double trust_value = 0, affinity_value = 0, familiarity_value = 0, threat_value = 0;
-    for (const auto &a : actions) {
-        if (!a.available)
+    for (const auto &action : actions) {
+        if (!action.available)
             continue;
-        auto &s = result.scores.emplace_back();
-        s.name = a.name;
-        s.bias = a.bias;
-        s.self_preservation = a.self_preservation * d.self_preservation;
-        s.cooperation = a.cooperation * d.cooperation;
-        s.hesitation = a.hesitation * d.hesitation;
-        s.avoidance = a.avoidance * d.avoidance;
-        s.withdrawal = a.withdrawal * d.withdrawal;
-        s.initiative = a.initiative * d.initiative;
+        auto &row = result.scores.emplace_back();
+        row.name = action.name;
+        row.bias = action.bias;
+        row.self_preservation = action.self_preservation * d.self_preservation;
+        row.cooperation = action.cooperation * d.cooperation;
+        row.hesitation = action.hesitation * d.hesitation;
+        row.avoidance = action.avoidance * d.avoidance;
+        row.withdrawal = action.withdrawal * d.withdrawal;
+        row.initiative = action.initiative * d.initiative;
         if (forecast)
-            s.probability = forecast->probabilities.at(a.name);
-        s.learned = influence * s.probability.value_or(0);
-        s.score = s.behavioral() + s.learned;
-        if (!a.goals.empty()) {
-            score_goals(a, &s, explain);
-            s.score += s.goal_utility;
+            row.probability = forecast->probabilities.at(action.name);
+        row.learned = influence * row.probability.value_or(0);
+        row.score = row.behavioral() + row.learned;
+        if (!action.goals.empty()) {
+            score_goals(action, &row, explain);
+            row.score += row.goal_utility;
         }
-        if ((a.other_id || other_id) && (explain || social_weights(a))) {
-            const std::string_view key = a.other_id ? std::string_view(*a.other_id) : *other_id;
-            if (key != previous) {
-                previous = key;
-                target = find_person(key);
-                if (target) {
-                    trust_value = target->trust();
-                    affinity_value = target->affinity();
-                    familiarity_value = target->familiarity();
-                    threat_value = target->threat();
-                }
+        if ((!action.other_id && !other_id) || (!explain && !social_weights(action)))
+            continue;
+        const std::string_view key =
+            action.other_id ? std::string_view(*action.other_id) : *other_id;
+        if (key != previous) {
+            previous = key;
+            relationship = find_person(key);
+            if (relationship) {
+                trust_value = relationship->trust();
+                affinity_value = relationship->affinity();
+                familiarity_value = relationship->familiarity();
+                threat_value = relationship->threat();
             }
-            if (!target && !explain)
-                continue;
-            const double trust = target ? a.trust * trust_value : 0;
-            const double affinity = target ? a.affinity * affinity_value : 0;
-            const double familiarity = target ? a.familiarity * familiarity_value : 0;
-            const double threat = target ? a.threat * threat_value : 0;
-            s.social_utility = std::clamp(trust + affinity + familiarity + threat, -1., 1.);
-            s.score += s.social_utility;
-            if (explain)
-                s.social = std::make_shared<SocialContribution>(
-                    target ? *target : relationship(key), trust, affinity, familiarity, threat);
         }
+        if (!relationship && !explain)
+            continue;
+        const double trust = relationship ? action.trust * trust_value : 0;
+        const double affinity = relationship ? action.affinity * affinity_value : 0;
+        const double familiarity = relationship ? action.familiarity * familiarity_value : 0;
+        const double threat = relationship ? action.threat * threat_value : 0;
+        row.social_utility = std::clamp(trust + affinity + familiarity + threat, -1., 1.);
+        row.score += row.social_utility;
+        if (explain)
+            row.social = std::make_shared<SocialContribution>(
+                relationship ? *relationship : Relationship{std::string(key), {}, {}, {}, {}},
+                trust, affinity, familiarity, threat);
     }
     if (!result.scores.empty())
         result.best = std::ranges::max_element(result.scores, {}, &ActionScore::score)->name;

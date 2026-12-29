@@ -65,6 +65,13 @@ def development(root):
 
 def prefixes(trials, k, seed):
     actor = Character("observer")
+
+    def initiative(cue, history):
+        appraisal = appraise(
+            cue, actor.personality, actor.expectation(cue.label), history, None, actor.expectation
+        )
+        return actor.tendencies(appraisal, Emotion()).initiative
+
     memory = Memory(k)
     labels = tuple(map(str, range(k)))
     bayes = PreferenceLearner(labels)
@@ -74,34 +81,23 @@ def prefixes(trials, k, seed):
     q = np.zeros((k, len(RATES)))
     means = q.copy()
     rates = np.asarray(RATES)
+    shuffle_rates = (*RATES, 1)
     past = [[_Trace() for _ in labels] for _ in rates]
     known = []
     rng = Random(seed)
     for t in range(len(trials)):
         if t:
             prior = bayes.predict("", "").probabilities
-            shuffled = [[_Trace() for _ in labels] for _ in (*RATES, 1)]
+            shuffled = [[_Trace() for _ in labels] for _ in shuffle_rates]
             values = [v for _, v in known]
             rng.shuffle(values)
             for (i, _), v in zip(known, values, strict=True):
-                for rate, pool in zip((*RATES, 1), shuffled, strict=True):
+                for rate, pool in zip(shuffle_rates, shuffled, strict=True):
                     pool[i].update(v, rate)
             rows = []
             for i, key in enumerate(labels):
                 cue = Experience(t, key, 0, 0, danger=0.5)
                 trace = memory.recall(cue)
-
-                def initiative(history):
-                    a = appraise(
-                        cue,
-                        actor.personality,
-                        actor.expectation(key),
-                        history,
-                        None,
-                        actor.expectation,
-                    )
-                    return actor.tendencies(a, Emotion()).initiative
-
                 immediate = state.feedback
                 stay = (
                     (int(immediate > 0) - int(immediate < 0))
@@ -120,8 +116,8 @@ def prefixes(trials, k, seed):
                         stay,
                         totals[i] / counts[i] / 100 if counts[i] else 0,
                         prior[key],
-                        initiative((trace[0], 0, 0, 0)),
-                        initiative(trace),
+                        initiative(cue, (trace[0], 0, 0, 0)),
+                        initiative(cue, trace),
                         mean,
                         *means[i],
                         *q[i],

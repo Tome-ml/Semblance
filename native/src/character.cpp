@@ -126,9 +126,8 @@ Appraisal Character::appraise(const Experience &e, const Expectation &prior, dou
         }
     }
     double cue_danger = e.danger;
-    if (adapting)
-        if (auto t = response(e.label))
-            cue_danger = adjusted(cue_danger, t->tendency * t->retention(e.time));
+    if (const auto *trace = adapting ? response(e.label) : nullptr)
+        cue_danger = adjusted(cue_danger, trace->tendency * trace->retention(e.time));
     double danger = unit(
         cue_danger * (1 + .4 * (personality.caution - control) + .5 * (prior.probability() - .5)) +
         .35 * remembered);
@@ -152,7 +151,7 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
                 "Expected enabled adaptation with an increasing ID and no signed consequence or "
                 "social signal");
     else if (learning && e.outcome)
-        require(expectation(e.label).observations < (1ULL << 53) - 1);
+        require(expectation(e.label).observations < max_id, "Observation count limit reached");
     auto trace = std::find_if(trace_order.begin(), trace_order.end(), [&](size_t slot) {
         const auto &t = traces[slot];
         return t.key == e.label && t.location == e.location && t.other_id == e.other_id;
@@ -234,7 +233,8 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
         history.pop_front();
     ++count;
     time = history.back().time;
-    return emotion = state;
+    emotion = state;
+    return emotion;
 }
 
 Emotion Character::observe(const Experience &e) {

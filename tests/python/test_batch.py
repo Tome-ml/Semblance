@@ -83,6 +83,20 @@ class Batch(unittest.TestCase):
         self.assertEqual(results, expected)
         self.assertEqual(pickle.loads(pickle.dumps(results)), expected)
 
+    def test_falsey_learner_is_still_supplied(self):
+        class EmptyLearner(OutcomeLearner):
+            def __bool__(self):
+                return False
+
+        actor = Character("guard", learning=True)
+        decision = actor.respond(Experience(0, "gate", 0, 0))
+        actions = (Action("go"), Action("wait"))
+        learner = EmptyLearner(("go", "wait"))
+        request = ActionRequest(actor, decision, actions, learner, influence=0.5)
+        result = actor.evaluate_actions(decision, actions, learner=learner, influence=0.5)
+        self.assertEqual(result.scores[0].probability, 0.5)
+        self.assertEqual(evaluate_batch([request]), (result,))
+
     def test_shared_actions_and_independent_characters(self):
         a = Character("Ada", Personality(caution=0.8), learning=True)
         b = Character("Eli", Personality(caution=0.1))

@@ -24,11 +24,7 @@ def contrast(deltas, primary=False):
 
 
 def distribution(values):
-    return (
-        dict(min=min(values), median=median(values), max=max(values), mean=fmean(values))
-        if values
-        else None
-    )
+    return {**spread(values), "mean": fmean(values)} if values else None
 
 
 def replay_weights(fitted, reference, *, tolerance=1e-12):

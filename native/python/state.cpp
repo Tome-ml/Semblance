@@ -7,21 +7,18 @@ using namespace binding;
 // Subsystem restores must leave unrelated character state intact
 // Validate replacements before modifying the live tables
 nb::tuple StateAccess::outcomes(const OutcomeLearner &model) {
+    nb::object dict = nb::module_::import_("builtins").attr("dict");
     nb::dict contexts;
     for (auto &[name, s] : model.contexts) {
         nb::dict traces;
         for (auto &[key, t] : s.traces)
             traces[nb::cast(key)] =
-                nb::module_::import_("builtins")
-                    .attr("dict")("count"_a = t.count, "when"_a = t.when,
-                                  "transitions"_a = t.transitions, "support"_a = t.support,
-                                  "gain"_a = t.gain, "losses"_a = t.losses, "harm"_a = t.harm,
-                                  "latest"_a = t.latest);
+                dict("count"_a = t.count, "when"_a = t.when, "transitions"_a = t.transitions,
+                     "support"_a = t.support, "gain"_a = t.gain, "losses"_a = t.losses,
+                     "harm"_a = t.harm, "latest"_a = t.latest);
         contexts[nb::cast(name)] =
-            nb::module_::import_("builtins")
-                .attr("dict")("traces"_a = traces, "n"_a = s.n, "repeats"_a = s.repeats,
-                              "run"_a = s.run, "previous"_a = s.previous, "feedback"_a = s.feedback,
-                              "token"_a = s.token);
+            dict("traces"_a = traces, "n"_a = s.n, "repeats"_a = s.repeats, "run"_a = s.run,
+                 "previous"_a = s.previous, "feedback"_a = s.feedback, "token"_a = s.token);
     }
     return nb::make_tuple(model.token, contexts, model.pending);
 }
@@ -63,9 +60,10 @@ nb::tuple StateAccess::adaptation(const Character &c) {
 void StateAccess::import_adaptation(Character &c, nb::handle a) {
     std::vector<Character::ResponseTrace> rows;
     for (auto [label, t] : field<nb::dict>(a, "traces")) {
+        const double time = real(t, "time");
         rows.push_back({nb::cast<std::string>(label), field<uint64_t>(t, "event_id"),
-                        field<uint64_t>(t, "observations"), real(t, "time"), real(t, "tendency"),
-                        real(t, "pending"), optional(t, "learned_at").value_or(real(t, "time"))});
+                        field<uint64_t>(t, "observations"), time, real(t, "tendency"),
+                        real(t, "pending"), optional(t, "learned_at").value_or(time)});
     }
     auto last = field<uint64_t>(a, "last_id");
     auto clock = real(a, "time");
@@ -138,15 +136,18 @@ void StateAccess::bind(nb::class_<Character> &cls, const Records &r) {
                  if (history)
                      for (auto &m : c.samples)
                          previous[nb::cast(m.context)] = r.measurement(m);
-                 return nb::module_::import_("builtins")
-                     .attr("dict")(
-                         "time"_a = b.time, "acute"_a = b.acute, "strain"_a = b.strain,
-                         "peak"_a = b.peak, "demand"_a = b.demand, "exertion"_a = b.exertion,
-                         "context"_a =
-                             (c.body_context.empty() ? nb::none() : nb::cast(c.body_context)),
-                         "last_sample"_a = c.last_sample,
-                         "pending"_a = (c.pending ? r.measurement(*c.pending) : nb::none()),
-                         "previous"_a = previous);
+                 nb::dict body;
+                 body["time"] = b.time;
+                 body["acute"] = b.acute;
+                 body["strain"] = b.strain;
+                 body["peak"] = b.peak;
+                 body["demand"] = b.demand;
+                 body["exertion"] = b.exertion;
+                 body["context"] = c.body_context.empty() ? nb::none() : nb::cast(c.body_context);
+                 body["last_sample"] = c.last_sample;
+                 body["pending"] = c.pending ? r.measurement(*c.pending) : nb::none();
+                 body["previous"] = previous;
+                 return body;
              })
         .def("configuration",
              [r](const Character &c) {
@@ -156,8 +157,12 @@ void StateAccess::bind(nb::class_<Character> &cls, const Records &r) {
                      r.api.attr("Personality")(t.valence_sensitivity, t.arousal_sensitivity,
                                                t.half_life, t.agency, t.affiliation, t.caution,
                                                t.social_susceptibility),
-                     c.physiology ? r.body_profile(c.physiology->profile) : nb::none(),
-                     c.limit ? nb::cast(c.limit) : nb::none(), c.capacity, c.adapting);
+                     c.physiology ? r.body_profile(c.physiology->profile) : nb::none());
+             })
+        .def("replay_options",
+             [](const Character &c) {
+                 return nb::make_tuple(c.limit ? nb::cast(c.limit) : nb::none(), c.capacity,
+                                       c.adapting);
              })
         .def("reset_body",
              [](Character &c, std::optional<nb::object> now) {

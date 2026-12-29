@@ -13,19 +13,21 @@ def _select():
                 "Native Semblance is unavailable. Install the matching native wheel or select SEMBLANCE_BACKEND=python"
             )
         return "python"
-    from importlib.metadata import version
     from pathlib import Path
 
     import _semblance_native as extension
 
     # A checkout can shadow an older installed wheel
-    root = Path(__file__).resolve().parent.parent
-    if root.name == "src" and (root.parent / "pyproject.toml").is_file():
+    root = Path(__file__).resolve().parents[1]
+    project = root.parent / "pyproject.toml"
+    if root.name == "src" and project.is_file():
         import tomllib
 
-        with (root.parent / "pyproject.toml").open("rb") as project:
-            expected = tomllib.load(project)["project"]["version"]
+        with project.open("rb") as stream:
+            expected = tomllib.load(stream)["project"]["version"]
     else:
+        from importlib.metadata import version
+
         expected = version("tome-ml-semblance")
     if getattr(extension, "version", None) != expected:
         raise ImportError(

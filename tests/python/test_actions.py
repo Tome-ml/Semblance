@@ -9,6 +9,7 @@ from semblance import (
     ActionScore,
     Character,
     Experience,
+    Interaction,
     OutcomeLearner,
     Personality,
     PreferenceLearner,
@@ -66,6 +67,32 @@ class Actions(unittest.TestCase):
         self.assertEqual(evaluate(self.decision, [locked, a]).best, "z")
         closer = replace(b, bias=math.nextafter(-0.5, 0))
         self.assertEqual(evaluate(self.decision, [a, closer]).best, "a")
+
+    def test_explanations_follow_each_target(self):
+        guard = self.guard
+        guard.interact(Interaction(2, "delivery", "merchant", reliability=1))
+        before = guard.save()
+        actions = (
+            Action("ask", trust=1),
+            Action("wait", available=False),
+            Action("offer", other_id="visitor", trust=1),
+            Action("trade", other_id="visitor", trust=-1),
+            Action("accept", trust=1),
+        )
+        plain = guard.evaluate_actions(self.decision, iter(actions), other_id="merchant")
+        detailed = guard.evaluate_actions(
+            self.decision, iter(actions), other_id="merchant", explain=True
+        )
+        self.assertEqual((plain.best, detailed.best), ("ask", "ask"))
+        self.assertEqual(plain.excluded, detailed.excluded)
+        self.assertEqual(plain.scores, tuple(replace(s, social=None) for s in detailed.scores))
+        for score, target in zip(
+            detailed.scores, ("merchant", "visitor", "visitor", "merchant"), strict=True
+        ):
+            relationship = guard.relationship(target)
+            self.assertEqual(score.social.relationship, relationship)
+            self.assertEqual(score.score, relationship.trust)
+        self.assertEqual(guard.save(), before)
 
     def test_explanation_and_explicit_learning(self):
         model = OutcomeLearner("abc", memory_limit=2, decay=True)

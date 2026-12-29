@@ -187,6 +187,12 @@ def _check(value):
         raise ValueError("Expected a consequence in [-1, 1]")
 
 
+def _outcome_choices(choices, memory_limit, decay):
+    if type(memory_limit) is not int or not 1 <= memory_limit <= maxsize or type(decay) is not bool:
+        raise ValueError("Invalid memory limit or decay flag")
+    return _choices(choices)
+
+
 class OutcomeLearner:
     """Experimental choice prediction for one actor.
 
@@ -194,13 +200,7 @@ class OutcomeLearner:
     """
 
     def __init__(self, choices: Iterable[str], *, memory_limit: int = 32, decay: bool = False):
-        if (
-            type(memory_limit) is not int
-            or not 1 <= memory_limit <= maxsize
-            or type(decay) is not bool
-        ):
-            raise ValueError("Invalid memory limit or decay flag")
-        self.choices = _choices(choices)
+        self.choices = _outcome_choices(choices, memory_limit, decay)
         self.memory_limit = memory_limit
         self.decay = decay
         self._contexts: dict[str, _Context] = {}
@@ -295,7 +295,7 @@ class OutcomeLearner:
 
     def pending_feedback(self) -> tuple[tuple[int, str, str], ...]:
         """Return pending (token, context, choice) triples in recording order."""
-        return tuple((token, context, choice) for token, (context, choice) in self._pending.items())
+        return tuple((token, *pair) for token, pair in self._pending.items())
 
     def resolve(self, token: int, consequence: float) -> None:
         """Apply a consequence in [-1, 1] once, before the token or its context expires."""
@@ -310,15 +310,18 @@ class OutcomeLearner:
             state.traces[choice].update(consequence, _PARAMETERS[self.decay][0])
 
     def save(self) -> str:
+        return self._encode(self._token, list(self._contexts.items()), self._pending)
+
+    def _encode(self, token, contexts, pending):
         return json.dumps(
             [
                 "SO01",
                 self.choices,
                 self.memory_limit,
                 self.decay,
-                self._token,
-                list(self._contexts.items()),
-                list(self._pending.items()),
+                token,
+                contexts,
+                list(pending.items()),
             ],
             allow_nan=False,
             default=lambda state: {key: getattr(state, key) for key in state.__slots__},

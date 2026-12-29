@@ -206,14 +206,16 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
         auto id = in.number(token);
         std::string name, key;
         in(name, key);
-        check(id && model.contexts.contains(name) &&
+        const auto context = model.contexts.find(name);
+        check(id && context != model.contexts.end() &&
               (model.pending.empty() || id > model.pending.rbegin()->first));
-        const auto &s = model.contexts.at(name);
+        const auto &s = context->second;
         if (id == s.token)
             check(key == s.previous && !s.feedback);
         else {
-            check(id < s.token && !clocks.contains(id) && s.traces.contains(key));
-            const auto &t = s.traces.at(key);
+            const auto trace = s.traces.find(key);
+            check(id < s.token && !clocks.contains(id) && trace != s.traces.end());
+            const auto &t = trace->second;
             auto outgoing = t.count - (key == s.previous);
             auto pending = ++unresolved[&t];
             check(id <= s.token - (s.n - t.when) && pending <= outgoing &&
@@ -231,25 +233,17 @@ bool Character::valid_context(std::string_view key) {
 }
 
 Character Character::restore(std::string_view bytes) {
-    const bool legacy = bytes.starts_with("SC01");
-    const bool extended = bytes.starts_with("SC06");
-    const bool adaptive = extended || bytes.starts_with("SC05");
-    const bool social = adaptive || bytes.starts_with("SC04");
-    const bool has_goals = social || bytes.starts_with("SC03");
-    if (!legacy && !has_goals && !bytes.starts_with("SC02"))
+    const auto magic = bytes.substr(0, 4);
+    if (magic.size() != 4 || !magic.starts_with("SC0") || magic[3] < '1' || magic[3] > '6')
         throw std::invalid_argument("Unsupported character snapshot revision (expected SC01-SC06)");
-    Reader in(bytes, extended    ? "SC06"
-                     : adaptive  ? "SC05"
-                     : social    ? "SC04"
-                     : legacy    ? "SC01"
-                     : has_goals ? "SC03"
-                                 : "SC02");
+    const int revision = magic[3] - '0';
+    Reader in(bytes, magic);
     std::string id;
     Personality traits;
     bool enabled, has_body, has_pending;
     in(id, enabled);
     bool outcomes = true;
-    if (!legacy)
+    if (revision >= 2)
         in(outcomes);
     check(id.find_first_not_of(" \t\n\r\v\f") != id.npos && id.find('\0') == id.npos);
     auto cap = in.number(std::numeric_limits<std::ptrdiff_t>::max()), count = in.number();
@@ -296,7 +290,7 @@ Character Character::restore(std::string_view bytes) {
               it->excess == c.pending->excess);
     }
     ids.clear();
-    if (extended) {
+    if (revision >= 6) {
         bool imported;
         in(imported);
         if (imported) {
@@ -318,14 +312,14 @@ Character Character::restore(std::string_view bytes) {
     for (auto n = retained; n; --n) {
         auto &event = c.history.emplace_back();
         event_io(in, event);
-        if (!legacy)
+        if (revision >= 2)
             in(event.consequence, event.location, event.other_id);
         check(c.time && event.time <= *c.time &&
               (c.history.size() == 1 || event.time >= c.history[c.history.size() - 2].time));
         auto &visits = recent_keys[{event.label, event.location, event.other_id}];
         visits.last = c.history.size();
         ++visits.count;
-        if (adaptive) {
+        if (revision >= 5) {
             event.adaptation_id = in.number(max_id);
             if (event.adaptation_id) {
                 check(identifier(event.label) && event.time >= 0 && !event.consequence);
@@ -337,7 +331,7 @@ Character Character::restore(std::string_view bytes) {
                 }
             }
         }
-        if (extended)
+        if (revision >= 6)
             read_source(in, event);
         validate(event);
     }
@@ -362,7 +356,7 @@ Character Character::restore(std::string_view bytes) {
         c.trace_order.push_back(c.traces.size());
         auto &t = c.traces.emplace_back();
         in(t.key, t.time, t.amount, t.impact);
-        if (legacy) {
+        if (revision == 1) {
             t.feeling = t.impact; // SC01 stored valence in the impact field
             t.impact = 0;
         } else
@@ -423,7 +417,7 @@ Character Character::restore(std::string_view bytes) {
                   channel.emplace(std::move(key), value).second);
         }
     }
-    if (has_goals) {
+    if (revision >= 3) {
         const auto size = in.number(goal_limit);
         c.objectives.reserve(size);
         for (auto n = size; n; --n) {
@@ -432,7 +426,7 @@ Character Character::restore(std::string_view bytes) {
             c.set_goal(std::move(goal));
         }
     }
-    if (social) {
+    if (revision >= 4) {
         c.capacity = in.number(social_limit);
         in(c.last_interaction);
         auto recent = in.number(social_limit);
@@ -499,11 +493,11 @@ Character Character::restore(std::string_view bytes) {
         if (size == c.capacity || (total && total == recent && recent < social_limit))
             check(previous == *c.last_interaction);
     }
-    if (adaptive) {
+    if (revision >= 5) {
         in(c.adapting, c.adaptation_time);
         c.last_id = in.number(max_id);
         check(c.adaptation_time >= 0 && latest <= c.last_id &&
-              (c.last_id || ((extended || c.adapting) && c.adaptation_time == 0)));
+              (c.last_id || ((revision >= 6 || c.adapting) && c.adaptation_time == 0)));
         if (first || local <= retained)
             check(latest == c.last_id);
         const auto size = in.number(adaptation_limit);
@@ -535,7 +529,7 @@ Character Character::restore(std::string_view bytes) {
         check(total <= c.last_id && (total <= local || total - local <= c.import_id));
         if (size == adaptation_limit || total == c.last_id || (!c.import_id && total == local))
             check(previous == c.adaptation_time && greatest == c.last_id);
-        if (extended || !in.data.empty())
+        if (revision >= 6 || !in.data.empty())
             for (auto &t : c.responses)
                 if (t.pending && t.observations) {
                     in(t.learned_at);
@@ -605,7 +599,7 @@ Character Character::restore(std::string_view bytes) {
         const auto lost = local - local_history.size();
         check(missing <= lost || missing - lost <= c.import_id);
     }
-    check(!extended || c.import_count || c.import_id ||
+    check(revision < 6 || c.import_count || c.import_id ||
           std::ranges::any_of(c.history, [](const auto &e) { return bool(e.source); }));
     check(in.data.empty());
     return c;

@@ -16,7 +16,7 @@ struct Writer {
                 data.push_back(char(n >> (8 * i)));
     }
     void put(double v) { number(std::bit_cast<uint64_t>(v)); }
-    void put(const std::string &s) {
+    void put(std::string_view s) {
         check(!character || utf8(s));
         number(s.size());
         data += s;
@@ -35,15 +35,19 @@ struct Writer {
 };
 
 void write_source(Writer &out, const Experience &e) {
-    const auto *source = e.source.get();
-    out.put(bool(source && source->signal));
-    if (source && source->signal) {
+    const auto &source = e.source;
+    if (!source) {
+        out(false, false);
+        return;
+    }
+    out(source->signal.has_value());
+    if (source->signal) {
         const auto &s = *source->signal;
         out(s.time, s.event, s.source, s.recipient,
-            std::string(expressions.at(size_t(s.expression))), s.intensity, s.use_trust);
+            std::string_view(expressions.at(size_t(s.expression))), s.intensity, s.use_trust);
     }
-    out.put(bool(source && source->prior));
-    if (source && source->prior) {
+    out(source->prior.has_value());
+    if (source->prior) {
         const auto &p = *source->prior;
         out(p.adverse);
         out.number(p.observations);
