@@ -182,7 +182,7 @@ class Simulation(unittest.TestCase):
         self.assertLess(encounter([0] * 3).emotion.arousal, encounter([0]).emotion.arousal)
         self.assertLess(encounter([0] * 3).hesitation, fresh.hesitation)
         self.assertLess(encounter([0]).emotion.arousal, fresh.emotion.arousal)
-        self.assertEqual(encounter([-1], place="harbor"), fresh)
+        self.assertEqual(encounter([-1], place="court"), fresh)
         self.assertEqual(encounter([-1], recall=False), fresh)
         self.assertEqual(encounter([-1], outcomes=False), encounter([0], outcomes=False))
         self.assertEqual(encounter([-1], outcomes=False).emotion, encounter([0]).emotion)

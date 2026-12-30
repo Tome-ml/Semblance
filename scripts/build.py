@@ -224,7 +224,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
-        "--native-only", action="store_true", help="Skip Python, pip and CTest parity"
+        "--native-only", action="store_true", help="Skip the Python build and parity tests"
     )
     mode.add_argument("--python-only", action="store_true")
     parser.add_argument("--clean", action="store_true")

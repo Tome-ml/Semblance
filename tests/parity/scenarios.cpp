@@ -45,7 +45,7 @@ static void compare_actions() {
 }
 
 static void compare_goals(int count) {
-    Random rng("harbor/goals");
+    Random rng("court/goals");
     Character actor("guard", {}, true);
     auto decision = actor.respond({.time = 0, .label = "cue", .danger = .6});
     actor.set_goal({"a"});
@@ -118,7 +118,7 @@ static void compare_goals(int count) {
 }
 
 static void compare_relationships(int count) {
-    Random rng("harbor/people");
+    Random rng("court/people");
     Character actor("guard", {}, true, 4, {}, true, 4);
     auto d = actor.respond({.time = 0, .label = "cue", .danger = .4});
     actor.set_goal({"aid"});
@@ -202,7 +202,7 @@ static void compare_relationships(int count) {
 }
 
 static void compare_adaptation(int steps) {
-    Random rng("harbor/adaptation");
+    Random rng("court/adaptation");
     Character c("g", {}, true, 4, Profile{});
     c.set_adaptation(true);
     c.set_goal({"watch"});

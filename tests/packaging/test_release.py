@@ -21,12 +21,16 @@ PUSH = {"before": BASE, "after": HEAD}
 
 
 class Policy(unittest.TestCase):
-    def test_version_badge_tracks_main(self):
+    def test_readme_badges(self):
         readme = (art.ROOT / "README.md").read_text(encoding="utf8")
-        self.assertIn("Semblance%2Fmain%2Fpyproject.toml&query=%24.project.version", readme)
+        self.assertIn("img.shields.io/github/v/release/Tome-ml/Semblance?", readme)
+        self.assertNotIn("include_prereleases", readme)
+        self.assertIn("github.com/Tome-ml/Semblance/releases/latest", readme)
+        self.assertIn("github/actions/workflow/status/Tome-ml/Semblance/ci.yml?branch=main", readme)
+        self.assertIn("github.com/Tome-ml/Semblance/actions/workflows/ci.yml", readme)
 
     def test_push_range(self):
-        for new in ("0.9.0", "0.9.1", "0.10.0", "1.0.0"):
+        for new in ("0.9.0", "0.9.1", "0.9.2", "0.10.0", "1.0.0"):
             with self.subTest(new=new), patch.object(art, "VERSION", new):
                 with patch.object(
                     release, "git", side_effect=[HEAD, "", '[project]\nversion="0.9.0"']

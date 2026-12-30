@@ -243,7 +243,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.play:
         print("Type honest (+1 coin) or smuggle (+3 if passed, -2 if caught).")
-        print("Use switch to change couriers, wait to skip ten minutes or alarm to end on patrol.")
+        print("Use switch to change couriers or wait to skip ten minutes.")
+        print("Type alarm to end on patrol or quit to stop here.")
     play(sys.stdin if args.play else REPLAY)
     if not args.play:
         warnings()

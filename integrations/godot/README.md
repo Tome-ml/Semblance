@@ -2,131 +2,218 @@
 
 ## Installation
 
-Download `Semblance-<version>-Godot.zip` from [Releases](https://github.com/Tome-ml/Semblance/releases/latest).
-Close the editor and extract the ZIP beside `project.godot`. Open the project in Godot.
-You should see `SemblanceProfile` in the Create New Resource dialog.
+Download `Semblance-<version>-Godot.zip` from
+[Releases](https://github.com/Tome-ml/Semblance/releases/latest). Close the editor and
+extract the ZIP beside `project.godot`. Godot loads the extension automatically when you
+reopen the project. To check the installation, look for `SemblanceProfile` in
+**Create New Resource**.
 
-Commit the whole `addons/semblance/` directory, including both libraries in `bin/`.
-Check your ignore rules for `*.dll` and `*.so`. Leave `.godot/` out of source control.
-Close Godot before replacing the addon. Hot reload is disabled.
+Commit the entire `addons/semblance/` directory. Keep `semblance.gdextension` and both
+licenses beside `bin/`. The ZIP includes libraries for both platforms.
+
+- Windows uses `bin/semblance.windows.release.x86_64.dll`.
+- Linux uses `bin/semblance.linux.release.x86_64.so`.
+
+Make sure your ignore rules allow `*.dll` and `*.so` files. Keep `.godot/` out of source
+control. The addon has hot reload disabled, so close Godot before replacing it.
 
 ## Compatibility
 
-Use standard single-precision Godot 4.7.x on x86_64 Linux or Windows. The bindings target
-the 4.7 API. The export checks use Godot 4.7.2 with matching templates. Windows requires
-the x64 Visual C++ 2015–2022 Redistributable. The Linux release is built on Ubuntu 24.04
-with glibc 2.39. Older Linux distributions are unverified.
+Use the standard single-precision build of Godot 4.7.x on x86_64 Linux or Windows.
+The bindings target the 4.7 API. The export tests run on Godot 4.7.2 with matching templates.
 
-## Creating a character
+Windows requires the x64 Visual C++ 2015-2022 Redistributable. The Linux library is built
+on Ubuntu 24.04 with glibc 2.39. Compatibility with older Linux distributions is unverified.
 
-Create a `SemblanceProfile` resource in the inspector or in code. The character copies its
-settings. You can reuse a profile without sharing memories or goals.
+## Configure the advisor
+
+In the [court example](../../README.md#a-vote-at-court), Martin wants to gain influence
+on the council without losing the duke's confidence. Create a `SemblanceProfile` in the
+inspector or in code. Each `SemblanceCharacter` copies the profile settings and keeps its
+own memories. Hold a reference to the character for as long as the NPC is active.
+
+Run the snippets in order on the main thread, inside a method such as `_ready()`.
+A memory limit of zero keeps every experience. To track strain and recovery, set
+`profile.physiology_enabled` before you configure the character.
 
 ```gdscript
-var guard := SemblanceCharacter.new()
 var profile := SemblanceProfile.new()
+profile.agency = 0.8
 profile.caution = 0.7
-profile.memory_limit = 64
-if not guard.configure("guard", profile):
-    push_error(guard.get_last_error())
+profile.memory_limit = 32
+var martin := SemblanceCharacter.new()
+if not martin.configure("Martin", profile):
+    push_error(martin.get_last_error())
     return
+
+var priorities := {"influence": 0.8, "confidence": 0.6}
+for key in priorities:
+    var goal := SemblanceGoal.new()
+    goal.name = key
+    goal.priority = priorities[key]
+    if not martin.set_goal(goal):
+        push_error(martin.get_last_error())
+        return
 ```
 
-## Evaluating actions
+## Evaluate a petition
+
+Martin can support Alice's petition or defer it. Only the duke can grant tax relief,
+so the game marks that action as unavailable. Identify Alice in the evaluation options
+or on the action itself. Give the time in absolute simulation seconds.
 
 ```gdscript
-var response := guard.respond({"time": 2.0, "label": "bell", "arousal": 0.6, "danger": 0.4})
-var wait_action := SemblanceAction.new()
-wait_action.name = "wait"
-wait_action.self_preservation = 0.6
-var ask := SemblanceAction.new()
-ask.name = "ask"
-ask.cooperation = 0.5
-var result := guard.evaluate_actions(response, [wait_action, ask], {"explain": true})
-if result.is_empty():
-    push_error(guard.get_last_error())
+var request := {"time": 0, "label": "petition", "arousal": 0.1, "danger": 0.4, "other_id": "Alice"}
+var decision := martin.respond(request)
+if decision.is_empty():
+    push_error(martin.get_last_error())
     return
-print(result.best, result.scores)
+
+var support := SemblanceAction.new()
+support.name = "support"
+support.initiative = 0.5
+support.trust = 1.0
+support.goals = {"influence": 0.75, "confidence": -0.25}
+var delay := SemblanceAction.new()
+delay.name = "defer"
+delay.avoidance = 1.0
+delay.goals = {"confidence": 0.5}
+var grant := SemblanceAction.new()
+grant.name = "grant relief"
+grant.available = false
+
+var actions := [support, delay, grant]
+var options := {"other_id": "Alice", "explain": true}
+var result := martin.evaluate_actions(decision, actions, options)
+if result.is_empty():
+    push_error(martin.get_last_error())
+    return
+print(result.best, result.scores, result.excluded)
 ```
 
-Pass absolute simulation seconds in chronological order. Equal timestamps are allowed.
-Call `advance(time)` for recovery between events. Pause by keeping simulation time fixed.
-Use the main thread. Dropping the last reference releases a character. Returned dictionaries
-are independent values. `inspect()` leaves state untouched. Use `emotion_at(time)` or
-`recent_experiences(limit)` for smaller reads. Zero memory limit retains every experience.
+An empty dictionary means the evaluation failed. If no action is available, the evaluation
+still succeeds and `best` is null. You can edit the returned dictionaries without changing
+the character.
 
-Set `available = false` to exclude an action. Scores follow input order, with the first tie
-winning. `best` is null when none qualify. The game chooses and executes the action.
+Use `inspect()` for the full state. If you only need the NPC's mood or recent history,
+call `emotion_at(time)` or `recent_experiences(limit)`. See
+[Using Semblance](../../README.md#using-semblance) for scheduling and tie handling.
+
+### Batch evaluation
+
+To evaluate several NPCs in one call, pass their requests to
+`SemblanceCharacter.evaluate_batch`. Each request accepts the same `options` as an individual
+evaluation. Reuse the same action array in consecutive requests to avoid converting it again.
+
+```gdscript
+var jobs := [{"character": martin, "decision": decision, "actions": actions, "options": options}]
+var batch := SemblanceCharacter.evaluate_batch(jobs, true)
+if batch.has("error"):
+    push_error(batch.error)
+    return
+print(batch.results)
+```
+
+Pass `true` for the winning action names in request order. Omit it for full results.
 
 ## Goals and relationships
 
-For a goal, set a `SemblanceGoal` name and pass it
-to `set_goal`. Map that name to an alignment in `action.goals`. Use `update_goal("watch",
-{"progress": 0.5})` to change it. A progress of 1 completes it. Action weights range from
-−1 to 1. For social weights, set `other_id` on the action or in the evaluation options.
-Supply evidence with `guard.interact({"time": 3, "event_id": "arrival", "other_id": "Ada",
-"reliability": 0.8})`. Use `relationship("Ada")` for the current estimate. Social IDs and
-goal names take 1–64 printable ASCII characters.
+In `action.goals`, give each goal a weight from −1 to 1. To mark Martin's influence goal
+halfway complete, call `martin.update_goal("influence", {"progress": 0.5})`. This replaces
+the previous progress value. A value of 1 completes the goal.
 
-`SemblanceCharacter.evaluate_batch(requests, best_only)` takes an array of dictionaries
-with `character`, `decision`, `actions` and optional `options` as above. It returns ordered
-`results` or an `error`. Pass true for names only. Share an action array across adjacent
-requests to avoid repeated conversions.
+Goal names and social IDs must contain 1 to 64 printable ASCII characters and cannot be blank.
 
-## Learning and feedback
+When Alice breaks her promise, update Martin's trust in her. Record the effect on his
+mood as a separate experience so he can recall it the next time she petitions him.
 
-Set `profile.learning = true` before configuration for Bayesian learning. On an experience,
-`outcome: true` means observed adversity and `false` means confirmed safety. Omit unknown
-outcomes. Experimental adaptation needs `profile.adaptation = true` and a positive increasing
-`adaptation_id`. Tagged outcomes train adaptation separately. For delayed evidence use
-`resolve_adaptation(id, time, adverse)` before the next tagged cue with that label.
+```gdscript
+var vote := {"time": 30, "event_id": "vote-1", "other_id": "Alice",
+             "reliability": 0.0, "benefit": -1.0}
+if not martin.interact(vote):
+    if not martin.get_last_error().is_empty():
+        push_error(martin.get_last_error())
+    return
+var outcome := {"time": 30, "label": "petition", "other_id": "Alice",
+                "valence": -0.2, "arousal": 0.1, "consequence": -1.0}
+if martin.observe(outcome).is_empty():
+    push_error(martin.get_last_error())
+    return
+print(martin.relationship("Alice").trust)
+```
 
-The experimental outcome learner belongs to the host. To influence scoring, pass it in
-the evaluation options with a context and an influence in [0, 1] on a learning-enabled character.
-Record only the executed action. Keep the token with its learner until feedback arrives.
+## Learning and delayed feedback
+
+To enable Bayesian learning, set `profile.learning = true` before you configure the character.
+For an untagged experience, omit `outcome` until you know what happened. Use `true` for
+an adverse outcome and `false` for confirmed safety. Leave out `consequence` when you
+supply this field.
+
+Experimental adaptation requires `profile.adaptation = true`. Give each tagged cue a
+positive `adaptation_id` greater than the last one. Tagged outcomes train this model separately.
+If feedback arrives later, call `resolve_adaptation(id, time, adverse)` before the next tagged
+cue with the same label.
+
+Your game manages the experimental outcome learner. To use its predictions when scoring
+actions, enable learning on the character and pass the learner as `learner` in the evaluation
+options. Name the situation with `context` and set `influence` in [0, 1] to weight the prediction.
+
+During the tax audit, the duke orders a hearing even though Martin recommends a delay.
+Record that Martin supported the hearing. Keep the returned token with the learner's save
+until you know the result of the audit.
 
 ```gdscript
 var learner := SemblanceOutcomeLearner.new()
-learner.configure(["wait", "ask"])
-var token := learner.record("ask", null, "gate")
+if not learner.configure(["support", "defer"]):
+    push_error(learner.get_last_error())
+    return
+var token := learner.record("support", null, "audit")
+if token == 0:
+    push_error(learner.get_last_error())
+    return
 var saved := learner.save()
 var resumed := SemblanceOutcomeLearner.new()
-if resumed.restore(saved):
-    resumed.resolve(token, 0.5)
+if not resumed.restore(saved) or not resumed.resolve(token, 0.5):
+    push_error(resumed.get_last_error())
+    return
 ```
 
-Resolve a pending token once with a consequence in [−1, 1] before eviction. Save each learner
-separately.
+Resolve each token once with a consequence in [−1, 1] before the learner evicts it or its context.
 
 ## Saving and restoring
 
+Save the character's `PackedByteArray` separately from the learner's. Godot uses the
+same character snapshot format as Python and C++. For learner saves, Godot uses the
+SDK's binary format.
+
 ```gdscript
-var snapshot := guard.save()
+var snapshot := martin.save()
 var restored := SemblanceCharacter.new()
-if restored.restore(snapshot):
-    print(restored.inspect().emotion)
+if not restored.restore(snapshot):
+    push_error(restored.get_last_error())
+    return
+print(restored.inspect().emotion)
 ```
 
-The host stores the returned `PackedByteArray` values. Character snapshots use
-the SDK format shared with Python. Failed restoration leaves the live object intact.
-When exchanging saves, use UTF-8 text without embedded nulls. Reading text that Godot
-cannot represent or inspecting an experience count above its signed 64-bit limit
-returns an error and leaves the saved bytes intact.
+A failed restore leaves the current object intact. Use UTF-8 without embedded nulls
+when exchanging text with Godot. If Godot cannot represent the text or you try to inspect
+an experience count above the signed 64-bit limit, the addon returns an error without
+changing the saved bytes.
 
 ## Exporting
 
-Install the official export templates for your editor version. Use the Linux or Windows
-Desktop x86_64 preset and export all resources. Godot selects the platform library for
-both debug and release exports. Distribute the native library with the executable and
-its project data.
+Install the official export templates for your editor version. Select the Linux or Windows
+Desktop x86_64 preset and export all resources. If you installed the release ZIP, debug
+and release exports use the same library for your platform. Ship that library alongside
+the executable and its project data.
 
 ## Building from source
 
-Only contributors building a platform library need a compiler.
+Building a platform library from source requires a C++20 compiler such as Visual Studio 2022
+or GCC 14. Run these commands from the repository root with CMake 3.22+ and Python 3.12.
 
-From the repository root, use CMake 3.22+, Python 3.12 and a C++20 compiler such as
-Visual Studio 2022 or GCC 14. CMake fetches godot-cpp 10.0.1 with Git. For an offline build,
-add `-DGODOT_CPP_DIR=/path/to/godot-cpp` using revision
+CMake uses Git to fetch godot-cpp 10.0.1. To build offline, point
+`-DGODOT_CPP_DIR=/path/to/godot-cpp` at a local checkout of revision
 `7d69bf214ce5f4bd2a75ce9047f606bdd536e679`.
 
 ```sh
@@ -135,26 +222,30 @@ cmake --build build/godot --config Release --target semblance_godot
 cmake --install build/godot --config Release --component godot --prefix /path/to/project
 ```
 
-Each installation targets one platform and build configuration. Use a separate build directory and replace
-`Release` with `Debug` for a debug build. Use Release for distribution.
+Each build targets one platform. For a debug library, use a separate build directory and
+replace `Release` with `Debug` in the commands above. Distribute the Release build.
 
-To link an installed SDK, configure with `-S integrations/godot -DCMAKE_PREFIX_PATH=/path/to/sdk`
-instead of `-S . -DSEMBLANCE_BUILD_GODOT=ON`. Match the SDK build configuration.
+To link against an installed SDK, use `-S integrations/godot -DCMAKE_PREFIX_PATH=/path/to/sdk`
+in place of `-S . -DSEMBLANCE_BUILD_GODOT=ON`. Match the SDK's build configuration.
 
-For headless verification, add `-DGODOT_EXECUTABLE=/absolute/path/to/godot` at configure time.
-Build all targets and run the isolated installation test.
+To run the headless test, add `-DGODOT_EXECUTABLE=/absolute/path/to/godot` when you
+configure CMake. Build the native reference alongside the addon, then test the addon in
+an isolated installation.
 
 ```sh
-cmake --build build/godot --config Release
+cmake --build build/godot --config Release --target semblance_godot semblance_reference
 ctest --test-dir build/godot -C Release -R '^godot$' --no-tests=error --output-on-failure
 ```
 
 ## Troubleshooting
 
-If classes are missing, check that `addons/semblance/semblance.gdextension` is directly
-under the project root and both libraries are present. Open the project in the editor
-before running it from the command line. Godot regenerates its own metadata.
+If Godot can't find the classes, look for `addons/semblance/semblance.gdextension` relative
+to the project root. Check that the library for your platform is present. Open the project
+in the editor once so Godot can generate its metadata before you run it from the command line.
 
-On failure, instance methods return false, an empty collection or token zero. Read
-`get_last_error()` before the next operation. An ignored duplicate interaction or signal
-leaves the error empty. See the [headless test](tests/runtime.gd) for the full workflow.
+Most instance methods signal failure by returning false or an empty collection. The learner's
+`record()` method returns a token of zero on failure.
+
+Check `get_last_error()` before the next operation. An empty error can mean the character
+ignored a duplicate interaction or signal. The [headless test](tests/runtime.gd) shows how
+to handle these cases.

@@ -81,7 +81,7 @@ def learning(npcs, ticks):
     contexts = ("port", "road", "gate")
     choices = ("inspect", "allow", "refuse", "wait")
     steps = [(contexts[i % 3], choices[i % 4], (i % 5 - 2) / 2) for i in range(HISTORY + ticks)]
-    for name, model in (("Bayesian", PreferenceLearner), ("Outcome", OutcomeLearner)):
+    for name, model in (("Preference", PreferenceLearner), ("Outcome", OutcomeLearner)):
         if model is OutcomeLearner:
             predict = OutcomeLearner.predict
             save = OutcomeLearner.save
@@ -103,8 +103,10 @@ def learning(npcs, ticks):
         tracemalloc.start()
         actors = [model(choices) for _ in range(npcs)]
         for actor in actors:
-            for step in steps[:HISTORY]:
-                update(actor, *step)
+            for context, choice, value in steps[:HISTORY]:
+                predict(actor, context)
+                update(actor, context, choice, value)
+                save(actor)
         gc.collect()
         used = tracemalloc.get_traced_memory()[0] / npcs
         tracemalloc.stop()
@@ -129,7 +131,7 @@ def learning(npcs, ticks):
         if model is OutcomeLearner:
             snapshots = [actor.save() for actor in actors]
             delayed = {"resolve": [], "restore": []}
-            for c, key, v in steps[HISTORY:]:
+            for tick, (c, key, v) in enumerate(steps):
                 tokens = [actor.record(key, context=c) for actor in actors]
                 start = perf_counter_ns()
                 for actor, token in zip(actors, tokens, strict=True):
@@ -138,6 +140,8 @@ def learning(npcs, ticks):
                 for snapshot in snapshots:
                     model.restore(snapshot)
                 restored = perf_counter_ns()
+                if tick < HISTORY:
+                    continue
                 delayed["resolve"].append((resolved - start) / 1e6)
                 delayed["restore"].append((restored - resolved) / 1e6)
             report(delayed, npcs)
@@ -178,12 +182,13 @@ def goal_state(actors, count, ticks):
         operations["suspend + resume"] = interrupt
     samples = {key: [] for key in operations}
     for key, run in operations.items():
-        for tick in range(ticks):
+        for tick in range(HISTORY + ticks):
             value = (tick % 8) / 8
             start = perf_counter_ns()
             for actor in actors:
                 run(actor, value)
-            samples[key].append((perf_counter_ns() - start) / 1e6)
+            if tick >= HISTORY:
+                samples[key].append((perf_counter_ns() - start) / 1e6)
     report(samples, len(actors))
 
 
@@ -241,18 +246,19 @@ def actions(npcs, ticks, goals=False):
             samples = {"evaluate + best": []}
             if not goals:
                 samples["evaluate + rank"] = []
-            for _ in range(ticks):
+            for tick in range(HISTORY + ticks):
                 start = perf_counter_ns()
                 for args in batch:
                     evaluate(*args).best
                 selected = perf_counter_ns()
-                samples["evaluate + best"].append((selected - start) / 1e6)
-                if goals:
-                    continue
-                for args in batch:
-                    evaluate(*args).ranked
-                ranked = perf_counter_ns()
-                samples["evaluate + rank"].append((ranked - selected) / 1e6)
+                if not goals:
+                    for args in batch:
+                        evaluate(*args).ranked
+                    ranked = perf_counter_ns()
+                if tick >= HISTORY:
+                    samples["evaluate + best"].append((selected - start) / 1e6)
+                    if not goals:
+                        samples["evaluate + rank"].append((ranked - selected) / 1e6)
             report(samples, npcs)
             if goals and not enabled:
                 goal_state([actor for actor, _, _ in batch], count, ticks)
@@ -380,7 +386,9 @@ def adaptation(npcs, ticks, count):
             batch("observe pending", lambda a: a.observe(pending))
             batch("resolve safe", lambda a: a.resolve_adaptation(event_id + 1, now, False))
     report(samples, npcs)
-    print(f"Adaptation overhead: {retained(True) - retained(False):.1f} bytes/NPC")
+    print(
+        f"Retained Python allocation difference: {retained(True) - retained(False):.1f} bytes/NPC"
+    )
 
 
 def batches(npcs, ticks):
@@ -450,11 +458,15 @@ def main():
     parser.add_argument("--ticks", type=int, default=100, help="Timed batches per operation")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
-        "--learning", action="store_true", help="Compare preference learners across three contexts"
+        "--learning", action="store_true", help="Measure preference and outcome learning"
     )
     mode.add_argument("--batch", action="store_true", help="Compare shared action sets")
     mode.add_argument("--actions", action="store_true", help="Score and rank 2 to 16 actions")
-    mode.add_argument("--goals", action="store_true", help="Evaluate, change and persist goals")
+    mode.add_argument(
+        "--goals",
+        action="store_true",
+        help="Time scoring with goals and measure the cost of updating or saving them",
+    )
     mode.add_argument(
         "--relationships", type=int, choices=(0, 1, 4, 16, 64), help="Relationships per NPC"
     )
@@ -470,6 +482,7 @@ def main():
     print(f"Python {platform.python_version()} on {platform.platform()} ({platform.machine()})")
     print(f"{args.npcs} NPCs per batch, {HISTORY} warmup ticks, {args.ticks} timed ticks")
     print(f"Backend {backend}")
+    print("Retained memory covers Python allocations traced by tracemalloc only.")
     if args.batch:
         return batches(args.npcs, args.ticks)
     if args.runtime is not None:

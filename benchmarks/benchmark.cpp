@@ -43,8 +43,11 @@ void measure(int count, const char *name, Model initial, auto predict, auto upda
     auto start_bytes = live;
     std::vector<Model> actors(count, initial);
     for (auto &actor : actors)
-        for (int i = 0; i < 32; ++i)
+        for (int i = 0; i < 32; ++i) {
+            predict(actor, i);
             update(actor, i);
+            save(actor);
+        }
     auto bytes = live - start_bytes;
     std::cout << count << " " << name << " " << bytes / double(count) << " retained bytes/NPC, "
               << save(actors[0]) << " serialized bytes\n";
@@ -73,7 +76,7 @@ void measure(int count, const char *name, Model initial, auto predict, auto upda
         std::vector<uint64_t> tokens(count);
         for (auto &actor : actors)
             snapshots.push_back(actor.save());
-        for (int i = 32; i < 63; ++i) {
+        for (int i = 0; i < 63; ++i) {
             for (int j = 0; j < count; ++j)
                 tokens[j] = actors[j].record(choices[i % 4], {}, contexts[i % 3]);
             auto start = clock::now();
@@ -82,9 +85,12 @@ void measure(int count, const char *name, Model initial, auto predict, auto upda
             auto resolved = clock::now();
             for (const auto &snapshot : snapshots)
                 OutcomeLearner::restore(snapshot);
+            auto restored = clock::now();
+            if (i < 32)
+                continue;
             using ms = std::chrono::duration<double, std::milli>;
             times[4][i - 32] = ms(resolved - start).count();
-            times[5][i - 32] = ms(clock::now() - resolved).count();
+            times[5][i - 32] = ms(restored - resolved).count();
         }
     }
     if (!(sink > 0))
@@ -372,7 +378,7 @@ void adaptation(int n, int count) {
             sum += g.adaptation_at("0", tick + 3600).effective;
         return sum;
     });
-    goal_state(guards);
+    snapshots(guards);
     if (!count)
         return;
     time_batch(n, "observe harm", [&](int tick) {
@@ -450,7 +456,7 @@ int main(int argc, char **argv) {
             continue;
         }
         measure(
-            n, "Bayesian", std::array{Preferences(4), Preferences(4), Preferences(4)},
+            n, "Preference", std::array{Preferences(4), Preferences(4), Preferences(4)},
             [](auto &a, int i) { return a[i % 3].predict().probabilities[0]; },
             [](auto &a, int i) { a[i % 3].observe(i % 4); },
             [](auto &a) { return a[0].save().size() + a[1].save().size() + a[2].save().size(); });

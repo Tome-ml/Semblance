@@ -305,7 +305,7 @@ def action_rows(inputs, count):
 
 
 def goal_rows(count):
-    rng = random.Random("harbor/goals")
+    rng = random.Random("court/goals")
     actor = Character("guard", learning=True)
     event = Experience(0, "cue", 0, 0, danger=0.6)
     decision = actor.respond(event)
@@ -371,7 +371,7 @@ def goal_rows(count):
 
 
 def social_rows(count):
-    rng = random.Random("harbor/people")
+    rng = random.Random("court/people")
     actor = Character("guard", learning=True, memory_limit=4, relationship_limit=4)
     d = actor.respond(Experience(0, "cue", 0, 0, danger=0.4))
     actor.set_goal(Goal("aid"))
@@ -460,7 +460,7 @@ def social_rows(count):
 
 
 def adaptation_rows(steps):
-    rng = random.Random("harbor/adaptation")
+    rng = random.Random("court/adaptation")
     c = Character("g", learning=True, memory_limit=4, physiology=Profile(), adaptation=True)
     c.set_goal(Goal("watch"))
     now = 0

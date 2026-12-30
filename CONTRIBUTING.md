@@ -1,35 +1,41 @@
 # Contributing to Semblance
 
-For a bug report, include the Semblance version and a small example that shows what
-happened. Explain what you expected instead. If the bug could affect security, follow
-the [private reporting instructions](SECURITY.md).
+To report a bug, [open an issue](https://github.com/Tome-ml/Semblance/issues) with your
+Semblance version and a small example that reproduces the problem. Describe what you
+expected and what happened. Report suspected vulnerabilities [privately](SECURITY.md).
 
-For a new public API or a change to saved character state, start with an
-[issue](https://github.com/Tome-ml/Semblance/issues) so we can discuss compatibility.
+Before starting a large change to a public API or saved state, discuss it in an issue.
+A sample call or a save from an earlier release helps reviewers check compatibility.
 
 ## Local setup
 
-From the repository root, use a Python 3.12+ virtual environment with pip 25.1 or later.
+Use a Python 3.12+ virtual environment with pip 25.1 or later. Install the development
+tools from the repository root.
 
 ```sh
 python -m pip install -e . --group dev
-python examples/harbor.py
 ```
 
-The example replays a checkpoint encounter. Add `--play` to choose each shipment yourself.
+Native builds require CMake 3.22+ and a C++20 compiler. The
+[Godot guide](integrations/godot/README.md#building-from-source) covers building the addon.
+Use the [existing benchmarks](benchmarks/README.md) to measure performance changes.
 
-## Making changes
+## Changes and regression tests
 
-Keep `Character` as the main entry point. The host game controls when characters update
-and how actions play out. Keep engine-specific code in `integrations/<engine>/`.
+Match the surrounding code. Indent Python and C++ with four spaces and CMake and YAML
+with two. Limit lines to 100 columns. Use `PascalCase` for types and `snake_case` for
+functions and variables. Run `clang-format -i` on native files you change.
 
-When changing shared behavior, add coverage for both runtimes in `tests/python/` and
-`tests/native/`. Use `tests/parity/` to check that they agree. For snapshot changes,
-verify that characters saved by earlier versions still load.
+Include a regression test that reproduces the bug you're fixing. If the change affects
+both backends, cover it in `tests/python/` and `tests/native/`. When both backends must
+reach the same decision, add a case to `tests/parity/` and compare numeric results using
+the existing tolerances.
+
+If you change snapshots, check that you can still load a save from an earlier release.
 
 ## Checks
 
-Run the checks that apply to your change. For Python work, use:
+Run the Python formatter and linter in check mode before the regression suite.
 
 ```sh
 ruff format --check .
@@ -37,19 +43,36 @@ ruff check .
 python -m unittest discover -s tests/python
 ```
 
-For native or shared runtime changes, install CMake 3.22+ and a C++20 compiler, then run:
+If you changed native code or shared behavior, build both wheels and test the SDK after relocation.
 
 ```sh
 python -I scripts/build.py --test --bindings
 ```
 
-See the [repository guidelines](AGENTS.md) for research and packaging checks.
-Keep raw datasets out of Git and regenerate affected reports through the evaluation scripts.
+On Windows, pass your installed Visual Studio generator to `--generator` if it differs
+from the bindings' default of `Visual Studio 17 2022`.
+
+For release changes, simulate publication locally with `python -I tests/packaging/test_release.py`.
+
+You can check an installed SDK without rebuilding it. Point the standalone consumer at the
+SDK's installation prefix. Rebuild the consumer whenever you change toolchains or SDK versions.
+
+```sh
+cmake -S tests/consumer -B build/consumer -DCMAKE_PREFIX_PATH=/path/sdk -DCMAKE_BUILD_TYPE=Release
+cmake --build build/consumer --config Release
+ctest --test-dir build/consumer -C Release --output-on-failure
+```
+
+For research changes, install the dependencies with `python -m pip install --group research`.
+Set `PYTHONPATH=src` and `OPENBLAS_NUM_THREADS=1` before running
+`python -m unittest discover -s tests/research`. Check that the suite passes without skips.
+
+Keep raw data out of Git. Use the evaluation scripts to regenerate any affected reports.
 
 ## Pull requests
 
 Target `main` and keep each pull request focused on one change. Use an imperative commit
 subject without a trailing period, such as `Preserve action order when scores tie`.
 
-Describe the behavior change and link any related issue. List the checks you ran and
-flag anything that could break an existing integration or saved character.
+Explain what changes for users and link any related issue. List the checks you ran and
+flag any compatibility risks for existing integrations or saved characters.

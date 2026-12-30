@@ -1,22 +1,23 @@
 # Reporting a security issue
 
-If you believe a bug in Semblance could put users or their systems at risk, please keep
-the details private. This includes concerns about published builds and the release process.
+Keep suspected vulnerabilities private. This includes problems with published builds
+and the release process.
 
-Open the [Security tab](https://github.com/Tome-ml/Semblance/security) and select
-**Report a vulnerability** if available. If the option is missing, open a
-[public issue](https://github.com/Tome-ml/Semblance/issues/new) titled
-**Private reporting channel requested**. Ask a maintainer how to reach them privately.
-Leave out technical details and attachments until you have a private channel.
+If you need a private way to reach a maintainer,
+[open a public issue](https://github.com/Tome-ml/Semblance/issues/new) titled
+**Private reporting channel requested**. Ask only how to get in touch privately.
+Leave technical details and attachments out of the public issue.
 
 ## What to include in the private report
 
-- The affected version or commit and the component you used.
+- The component you used and the affected version or commit.
 - Your operating system and any relevant runtime or engine versions.
 - What happened and who could be affected.
-- The smallest example that reproduces the problem, if available.
+- A minimal example that reproduces the problem, if you have one.
 
-Use synthetic data in examples. Remove credentials and personal information from logs.
-Please coordinate disclosure with the maintainers before publishing details.
+Use synthetic data in examples. Remove credentials and personal information from logs
+before sharing them privately.
+
+Coordinate disclosure with the maintainers before publishing any details.
 
 For ordinary bugs, follow the [contribution guide](CONTRIBUTING.md).

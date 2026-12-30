@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tome-ml-semblance"
 version = "0.9.1"
-description = "Open-source character simulation middleware for video games."
+description = "Game AI middleware for NPC psychology and adaptive behavior."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
