@@ -3,7 +3,6 @@ from typing import TYPE_CHECKING
 from ._backend import _restore_action as _restore_action
 from ._backend import _restore_owner as _restore_owner
 from ._backend import _select
-from .agent import Agent, Observation
 from .learning.expectations import Expectation
 from .learning.outcomes import Forecast, OutcomeLearner
 from .learning.preferences import Preference, PreferenceLearner
@@ -18,6 +17,7 @@ if TYPE_CHECKING:
         SocialContribution,
     )
     from .adaptation import Adaptation
+    from .agent import Agent, Observation
     from .appraisal import Appraisal
     from .batch import ActionRequest, evaluate_batch
     from .character import BodyState, Character, CharacterState
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 
 backend = _select()
 if not TYPE_CHECKING and backend == "native":
-    from ._native_agent import Agent
     from .learning._native import OutcomeLearner
 
 _restore_action.__module__ = _restore_owner.__module__ = __name__
@@ -79,7 +78,11 @@ __all__ = [
 def __getattr__(name):
     if name not in __all__:
         raise AttributeError(name)
-    if name in ("ActionRequest", "evaluate_batch"):
+    if name == "Agent" and backend == "native":
+        from . import _native_agent as module
+    elif name in ("Agent", "Observation"):
+        from . import agent as module
+    elif name in ("ActionRequest", "evaluate_batch"):
         from . import batch as module
     elif name in ("evaluate_actions", "Ranking", "UtilityScore"):
         from . import ranking as module

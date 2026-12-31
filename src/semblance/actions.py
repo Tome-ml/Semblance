@@ -3,9 +3,10 @@ from collections.abc import Mapping
 from dataclasses import KW_ONLY, MISSING, asdict, dataclass, field
 from typing import NamedTuple
 
+from ._snapshot import _identifier
 from .physiology import valid
 from .ranking import _action_name, _ordered, _ranked
-from .social import Relationship, _identifier
+from .social import Relationship
 
 _GOAL_LIMIT = 64
 _ZERO = 0.0

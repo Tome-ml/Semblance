@@ -2,7 +2,7 @@ from collections import deque
 from dataclasses import dataclass
 from sys import float_info
 
-from .emotion import _finite
+from ._snapshot import _finite
 from .learning.expectations import Expectation
 from .physiology import valid
 

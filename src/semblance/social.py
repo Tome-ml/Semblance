@@ -4,7 +4,7 @@ from math import ceil
 from sys import float_info
 from typing import NamedTuple
 
-from .agent import _identifier as _identifier
+from ._snapshot import _identifier
 from .emotion import _unit
 from .memory import _SOCIAL_STIMULUS, Experience, _remember
 from .physiology import valid

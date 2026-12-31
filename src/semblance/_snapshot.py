@@ -19,6 +19,24 @@ def _finite(value):
     )
 
 
+def _number(value):
+    if not _finite(value):
+        raise ValueError("Expected a finite value representable as a double")
+    return float(value)
+
+
+def _identifier(name, owner=None):
+    if (
+        type(name) is not str
+        or not 1 <= len(name) <= 64
+        or not name.isascii()
+        or not name.isprintable()
+        or not name.strip()
+        or name == owner
+    ):
+        raise ValueError("Expected a distinct nonblank ID of up to 64 printable ASCII characters")
+
+
 def _checksum(data):
     value = 14695981039346656037
     for byte in data:

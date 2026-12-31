@@ -2,7 +2,8 @@ from collections.abc import Iterable, Mapping, Set
 from typing import NamedTuple
 
 from . import OutcomeLearner, backend
-from .agent import _number
+from ._snapshot import _number
+from .learning.outcomes import _context
 
 if backend == "native":
     import _semblance_native as _core
@@ -54,8 +55,7 @@ def evaluate_actions(
     """
     if learner is not None and not isinstance(learner, OutcomeLearner):
         raise TypeError("Expected an OutcomeLearner")
-    if not isinstance(context, str):
-        raise ValueError("Expected a named context")
+    _context(context)
     influence = _number(influence)
     if influence and learner is None:
         raise ValueError("Nonzero influence requires an OutcomeLearner")

@@ -1,7 +1,8 @@
 import _semblance_native as _core
 
+from ._snapshot import _identifier
 from .agent import Agent as _Agent
-from .agent import Bounds, NamedValues, Observation, _bounds, _identifier, _memory_limit, _values
+from .agent import Bounds, NamedValues, Observation, _bounds, _memory_limit, _values
 from .learning._native import OutcomeLearner
 
 

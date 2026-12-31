@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from .emotion import _finite
+from ._snapshot import _finite
 from .physiology import valid
 
 

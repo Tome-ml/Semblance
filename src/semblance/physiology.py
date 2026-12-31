@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import exp, isfinite, log
 from random import Random
 
-from .emotion import _finite
+from ._snapshot import _finite
 from .emotion import _unit as unit
 
 LN2 = log(2)

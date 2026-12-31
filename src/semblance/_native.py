@@ -1,14 +1,14 @@
 """Python adapters for native owners. Public records stay in Python."""
 
 import json
-from collections.abc import Iterable, Set
+from collections.abc import Iterable
 from dataclasses import replace
 from sys import maxsize
 
 import _semblance_native as _core
 
 from ._backend import _Owner
-from ._snapshot import _check_revision
+from ._snapshot import _check_revision, _identifier
 from .actions import Action as _Action
 from .actions import ActionEvaluation, Goal, _restore_goals
 from .adaptation import Adaptation, _Adaptation
@@ -21,12 +21,12 @@ from .learning.expectations import Expectation
 from .memory import Experience, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile, valid
+from .ranking import _ordered
 from .social import (
     Interaction,
     Relationship,
     SocialMemory,
     _capacity,
-    _identifier,
     _save_relationships,
 )
 
@@ -381,8 +381,7 @@ class Character(_Owner, _Character):
         if learner is not None and not isinstance(learner, OutcomeLearner):
             raise TypeError("Expected an OutcomeLearner")
         if type(actions) not in (list, tuple):
-            if isinstance(actions, (Set, str, bytes)):
-                raise TypeError("Supply actions in tie-breaking order")
+            _ordered(actions)
             actions = tuple(actions)
         return self._core.evaluate(
             decision,

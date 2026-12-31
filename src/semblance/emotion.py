@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from ._snapshot import _finite as _finite
+from ._snapshot import _finite
 
 
 def _unit(value: float) -> float:

@@ -4,29 +4,11 @@ from dataclasses import dataclass
 from sys import maxsize
 from types import MappingProxyType
 
-from ._snapshot import _check, _checksum, _finite, _Reader, _Writer
+from ._snapshot import _check, _checksum, _identifier, _number, _Reader, _Writer
 from .learning.outcomes import OutcomeLearner
 
 type NamedValues = Mapping[str, float] | Iterable[tuple[str, float]]
 type Bounds = Mapping[str, tuple[float, float]]
-
-
-def _identifier(name, owner=None):
-    if (
-        type(name) is not str
-        or not 1 <= len(name) <= 64
-        or not name.isascii()
-        or not name.isprintable()
-        or not name.strip()
-        or name == owner
-    ):
-        raise ValueError("Expected a distinct nonblank ID of up to 64 printable ASCII characters")
-
-
-def _number(value):
-    if not _finite(value):
-        raise ValueError("Expected a finite value representable as a double")
-    return float(value)
 
 
 def _values(values):
@@ -123,11 +105,15 @@ class Agent:
         """Remember an observation without changing state or recording feedback."""
         if type(event) is not Observation:
             raise TypeError("Expected an Observation")
-        if event.position is not None:
-            if self._position is not None and event.position < self._position:
-                raise ValueError("Observation positions must be nondecreasing")
-            self._position = event.position
+        if (
+            event.position is not None
+            and self._position is not None
+            and event.position < self._position
+        ):
+            raise ValueError("Observation positions must be nondecreasing")
         self._events.append(event)
+        if event.position is not None:
+            self._position = event.position
 
     def recall(self, label: str | None = None) -> tuple[Observation, ...]:
         """Return retained observations in arrival order, optionally filtered by label."""

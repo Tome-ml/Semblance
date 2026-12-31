@@ -1,6 +1,6 @@
 from sys import maxsize
 
-from ._snapshot import _check_revision, _Reader
+from ._snapshot import _check_revision, _identifier, _Reader
 from .actions import Goal
 from .adaptation import _MAX_ID, _Adaptation, _Trace
 from .emotion import Emotion
@@ -8,7 +8,6 @@ from .learning.expectations import Expectation
 from .memory import Experience, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile
-from .social import _identifier
 
 
 def _check(ok):

@@ -38,8 +38,10 @@ model = OutcomeLearner.restore(model.save())
 model.resolve(token, -0.25)
 assert model.predict().feedback == -0.25
 assert PreferenceLearner("ab").observe("one", "", "a").observations == 0
-from semblance import Agent, Observation, evaluate_actions
+from semblance import evaluate_actions
 assert evaluate_actions([("fast", 1), ("slow", 2)], learner=model).best == "slow"
+assert "semblance.agent" not in sys.modules and "semblance._native_agent" not in sys.modules
+from semblance import Agent, Observation
 agent = Agent(learner=model)
 agent.observe(Observation("sample"))
 assert Agent.restore(agent.save()).learner.predict() == model.predict()

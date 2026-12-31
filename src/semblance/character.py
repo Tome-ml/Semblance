@@ -3,6 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from sys import float_info
 
+from ._snapshot import _identifier
 from .actions import (
     _GOAL_LIMIT,
     Action,
@@ -21,7 +22,7 @@ from .learning.outcomes import OutcomeLearner
 from .memory import Experience, Memory, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile, valid
-from .social import Interaction, Relationship, SocialMemory, _identifier
+from .social import Interaction, Relationship, SocialMemory
 
 _NEUTRAL = Expectation()
 

@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from sys import float_info
 from typing import NamedTuple
 
+from ._snapshot import _identifier
 from .memory import _remember
 from .physiology import valid
-from .social import _identifier
 
 _LIMIT = 32
 _MAX_ID = 2**53 - 1

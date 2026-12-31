@@ -236,6 +236,10 @@ struct Forecast {
     double entropy() const;
 };
 
+struct Ranking;
+// A missing utility excludes the action. Ties follow input order.
+using Utilities = std::vector<std::pair<std::string, std::optional<double>>>;
+
 class OutcomeLearner {
     friend struct StateAccess;
     friend class Agent;
@@ -259,6 +263,8 @@ class OutcomeLearner {
     std::map<std::string, Context> contexts;
     std::map<uint64_t, std::pair<std::string, std::string>> pending;
     friend class Character;
+    friend Ranking evaluate_actions(const Utilities &, const OutcomeLearner *, const std::string &,
+                                    double);
     double max_support(uint64_t count) const;
     void validate_portable() const;
     std::string_view snapshot_revision() const;
@@ -300,8 +306,6 @@ struct Ranking {
     std::vector<UtilityScore> ranked() const;
 };
 
-// A missing utility excludes the action. Ties follow input order.
-using Utilities = std::vector<std::pair<std::string, std::optional<double>>>;
 Ranking evaluate_actions(const Utilities &utilities, const OutcomeLearner *learner = nullptr,
                          const std::string &context = {}, double influence = 0);
 

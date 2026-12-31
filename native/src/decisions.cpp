@@ -62,7 +62,7 @@ Ranking evaluate_actions(const Utilities &utilities, const OutcomeLearner *learn
     }
     std::optional<Forecast> forecast;
     if (!available.empty())
-        forecast = learner->predict(context, available);
+        forecast = learner->forecast(context, available, false);
     for (auto &row : result.scores) {
         apply_prediction(row, forecast, influence);
         row.score = row.utility + row.learned;
