@@ -122,6 +122,7 @@ public:
     String get_last_error() const { return error; }
     bool configure(const Variant &initial, const Variant &options);
     Ref<SemblanceOutcomeLearner> get_learner();
+    static Dictionary evaluate_actions(const Variant &utilities, const Variant &options);
     Dictionary inspect();
     Variant get_value(const Variant &name);
     bool set_value(const Variant &name, const Variant &value);
@@ -205,6 +206,7 @@ Dictionary decision(const sim::Decision &d);
 Dictionary preference(const sim::Preference &prediction);
 Dictionary observation(const sim::Observation &event);
 Dictionary evaluation(const sim::ActionEvaluation &result);
+Dictionary evaluation(const sim::Ranking &result);
 Dictionary relationship(const sim::Relationship &r);
 Dictionary expectation(const sim::Expectation &e);
 Dictionary adaptation(const sim::Adaptation &a);

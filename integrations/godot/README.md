@@ -22,11 +22,14 @@ and what the trip was worth. The prediction leaves the history unchanged.
 
 ## Installation
 
-Download `Semblance-<version>-Godot.zip` for Semblance 0.10.0 or later from
-[Releases](https://github.com/Tome-ml/Semblance/releases/latest). Close the editor and
-extract the ZIP beside `project.godot`. Godot loads the extension automatically when you
-reopen the project. To check the installation, look for `SemblanceProfile` in
-**Create New Resource**.
+Use `Semblance-<version>-Godot.zip` from the matching
+[release](https://github.com/Tome-ml/Semblance/releases). The generic agent and
+categorical learner require 0.10.0 or later. For an unpublished revision,
+[build from source](#building-from-source).
+
+Close the editor and extract the ZIP beside `project.godot`. Godot loads the
+extension automatically when you reopen the project. No plugin activation or
+autoload is required. Run the opening example to check the installation.
 
 Commit the entire `addons/semblance/` directory. Keep `semblance.gdextension` and both
 licenses beside `bin/`. The ZIP includes libraries for both platforms.
@@ -59,7 +62,7 @@ without evidence. A common choice can have a poor outcome.
 ### Feedback and saves
 
 Continue the route example. Save the token alongside the bytes until the trip ends.
-Use `FileAccess.store_buffer` to write the bytes to a file and
+Use `store_buffer` on a writable `FileAccess` to save the bytes and
 `FileAccess.get_file_as_bytes` to read them back.
 
 ```gdscript
@@ -85,6 +88,34 @@ tokens. A new context at capacity displaces the least recently recorded one.
 A new pending token at capacity displaces the oldest token. Evicting a context or
 calling `forget(context)` expires its pending tokens. Set `decay` to true to retain
 95% of earlier evidence per update to an action's outcome history.
+
+### Ranking actions
+
+Call `SemblanceAgent.evaluate_actions` directly. You don't need an agent instance.
+Supply utilities in your own units and use `null` for unavailable actions. This
+example uses the restored learner to favor routes the player is likely to pick.
+
+```gdscript
+var utilities := {"tunnel": 12, "ferry": null, "bridge": 6}
+var prediction := {"learner": resumed, "context": "rush", "influence": 2.0}
+var ranking := SemblanceAgent.evaluate_actions(utilities, prediction)
+if ranking.has("error"):
+    push_error(ranking.error)
+    return
+print(ranking.best, ranking.ranked, ranking.excluded)
+```
+
+Omit the second argument to rank utilities alone. Names must be nonblank. When
+using a learner, every eligible action must be one of its choices. Each row in
+`scores` shows the original `utility` and the `learned` contribution to `score`.
+The contribution defaults to zero. A signed `influence` multiplies the predicted
+choice `probability` among eligible actions. To use an outcome estimate instead,
+calculate the utility in your game.
+
+`scores` follows dictionary insertion order. `ranked` lists eligible names from
+highest score to lowest, preserving that order on ties. `best` is `null` if none
+qualify. Evaluation never records a choice or executes an action. Your project
+decides what to do and records the actual choice.
 
 ### Counting choices without consequences
 

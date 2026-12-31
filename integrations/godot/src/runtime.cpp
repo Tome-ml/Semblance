@@ -101,6 +101,12 @@ std::vector<sim::Action> candidates(const Variant &actions) {
     return result;
 }
 
+const sim::OutcomeLearner *optional_learner(const Dictionary &options) {
+    if (!options.has("learner"))
+        return nullptr;
+    return &object<SemblanceOutcomeLearner>(options["learner"]).learner();
+}
+
 sim::ActionEvaluation evaluate(const sim::Character &character, const Variant &decision,
                                const std::vector<sim::Action> &actions, const Variant &options,
                                bool best_only = false) {
@@ -116,9 +122,7 @@ sim::ActionEvaluation evaluate(const sim::Character &character, const Variant &d
                         tendency("withdrawal"),
                         tendency("initiative")};
     const auto opts = input(options, {"learner", "context", "influence", "explain", "other_id"});
-    const sim::OutcomeLearner *learner = nullptr;
-    if (opts.has("learner"))
-        learner = &object<SemblanceOutcomeLearner>(opts["learner"]).learner();
+    const auto *learner = optional_learner(opts);
     std::optional<std::string> target;
     if (opts.has("other_id"))
         target = text(opts["other_id"], "other_id");
@@ -259,8 +263,8 @@ bool SemblanceAgent::configure(const Variant &initial, const Variant &options) {
         auto limits = opts.has("bounds") ? bounds(opts["bounds"]) : sim::Agent::Bounds{};
         auto limit = integer(opts.get("memory_limit", 1), "memory_limit");
         std::optional<sim::OutcomeLearner> model;
-        if (opts.has("learner"))
-            model = object<SemblanceOutcomeLearner>(opts["learner"]).learner();
+        if (const auto *source = optional_learner(opts))
+            model = *source;
         state = std::make_shared<sim::Agent>(values, std::move(limits), std::move(model), limit);
         attached.unref();
         return true;
@@ -276,6 +280,22 @@ Ref<SemblanceOutcomeLearner> SemblanceAgent::get_learner() {
         }
         return attached;
     });
+}
+
+Dictionary SemblanceAgent::evaluate_actions(const Variant &utilities, const Variant &options) {
+    String failure;
+    auto output = checked(failure, "evaluate_actions", [&] {
+        const auto data = dictionary(utilities);
+        const auto opts = input(options, {"learner", "context", "influence"});
+        sim::Utilities actions;
+        actions.reserve(data.size());
+        for (const Variant &key : data.keys())
+            actions.emplace_back(text(key, "action", true), optional(data[key], "utility"));
+        return evaluation(sim::evaluate_actions(actions, optional_learner(opts),
+                                                text(opts.get("context", ""), "context", true),
+                                                number(opts.get("influence", 0), "influence")));
+    });
+    return failure.is_empty() ? output : fields({{"error", failure}});
 }
 
 Dictionary SemblanceAgent::inspect() {

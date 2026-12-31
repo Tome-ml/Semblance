@@ -64,6 +64,37 @@ func independent_learning(reference: PackedStringArray):
     check(modes.save() == FileAccess.get_file_as_bytes("res://discounted.bin"))
 
 
+func host_actions(reference: PackedStringArray):
+    var tied := SemblanceAgent.evaluate_actions({"z": -5, "locked": null, "a": -5})
+    check(tied.best == "z" and tied.ranked == PackedStringArray(["z", "a"]))
+    check(tied.scores[0].probability == null and tied.excluded == PackedStringArray(["locked"]))
+    check(SemblanceAgent.evaluate_actions({}).best == null)
+    check(SemblanceAgent.evaluate_actions({"locked": null}).scores.is_empty())
+    var routes := SemblanceOutcomeLearner.new()
+    var original := FileAccess.get_file_as_bytes("res://resolved.bin")
+    check(routes.restore(original))
+    var utilities := {&"tunnel": 12, "ferry": null, "bridge": 6}
+    utilities.make_read_only()
+    var options := {"learner": routes, "context": "rush"}
+    var neutral := SemblanceAgent.evaluate_actions(utilities, options)
+    check(neutral.scores[0].learned == 0 and neutral.scores[0].score == 12)
+    options.influence = -2
+    options.make_read_only()
+    var result := SemblanceAgent.evaluate_actions(utilities, options)
+    var row: Dictionary = result.scores[0]
+    check(result.best == "tunnel" and result.ranked == PackedStringArray(["tunnel", "bridge"]))
+    check(row.name == "tunnel" and row.utility == 12 and row.learned < 0)
+    check(abs(row.probability - reference[3].to_float()) < 1e-12)
+    check(abs(row.score - reference[5].to_float()) < 1e-12)
+    check(SemblanceAgent.evaluate_actions({"bridge": 0, "other": null}, options).best == "bridge")
+    for bad in [[], {"": 1}, {1: 2}, {"bridge": INF}, {"bridge": false}, {"unknown": 1}]:
+        check(SemblanceAgent.evaluate_actions(bad, options).has("error"))
+    for bad in [{"learner": null}, {"context": 1}, {"influence": 1}, {"influence": NAN},
+                {"learner": SemblanceOutcomeLearner.new()}, {"other_id": "Ada"}]:
+        check(SemblanceAgent.evaluate_actions(utilities, bad).has("error"))
+    check(routes.save() == original)
+
+
 func generic_agent():
     var depot := SemblanceAgent.new()
     check(not depot.observe("early") and not depot.get_last_error().is_empty())
@@ -141,7 +172,7 @@ func generic_agent():
 
 func _ready():
     var reference := FileAccess.get_file_as_string("res://reference.txt").strip_edges().split("\n")
-    if reference.size() != 5:
+    if reference.size() != 6:
         push_error("Missing or invalid native reference")
         get_tree().quit(1)
         return
@@ -151,6 +182,7 @@ func _ready():
             get_tree().quit(1)
             return
     independent_learning(reference)
+    host_actions(reference)
     generic_agent()
     for type in ["SemblanceProfile", "SemblanceAction", "SemblanceGoal",
                  "SemblanceOutcomeLearner", "SemblancePreferences", "SemblanceCharacter",

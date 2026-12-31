@@ -245,6 +245,27 @@ Dictionary inspect(const sim::CharacterState &s) {
                    {"adaptations", adaptations}});
 }
 
+template <class Result> static Dictionary ranking(const Result &result, const Array &scores) {
+    PackedStringArray ranked;
+    for (const auto &s : result.ranked())
+        ranked.append(string(s.name));
+    return fields({{"best", value(result.best)},
+                   {"scores", scores},
+                   {"ranked", ranked},
+                   {"excluded", names(result.excluded)}});
+}
+
+Dictionary evaluation(const sim::Ranking &result) {
+    Array scores;
+    for (const auto &s : result.scores)
+        scores.append(fields({{"name", string(s.name)},
+                              {"score", s.score},
+                              {"utility", s.utility},
+                              {"learned", s.learned},
+                              {"probability", value(s.probability)}}));
+    return ranking(result, scores);
+}
+
 Dictionary evaluation(const sim::ActionEvaluation &result) {
     Array scores;
     for (const auto &s : result.scores) {
@@ -281,12 +302,6 @@ Dictionary evaluation(const sim::ActionEvaluation &result) {
         }
         scores.append(row);
     }
-    PackedStringArray ranked;
-    for (const auto &s : result.ranked())
-        ranked.append(string(s.name));
-    return fields({{"best", value(result.best)},
-                   {"scores", scores},
-                   {"ranked", ranked},
-                   {"excluded", names(result.excluded)}});
+    return ranking(result, scores);
 }
 } // namespace godot::binding

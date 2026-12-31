@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import zipfile
 from pathlib import Path
 
@@ -51,8 +52,24 @@ def exercise(program, folder, mode):
         program, "--headless", "--quit-after", "2", cwd=folder, standalone=mode != "editor"
     )
     counts = re.findall(rf"^Semblance checks passed {mode} (\d+)$", output, re.MULTILINE)
-    if counts != ["1258"]:
+    if counts != ["1282"]:
         raise SystemExit(f"Incomplete {mode} checks: {counts}")
+
+
+def exercise_guide(editor, project):
+    guide = (HERE.parent / "README.md").read_text(encoding="utf-8")
+    examples = re.findall(r"^```gdscript\n(.*?)^```$", guide, re.MULTILINE | re.DOTALL)
+    if not examples:
+        raise SystemExit("Missing GDScript examples")
+    script = project.parent / "guide.gd"
+    body = "\n".join(examples) + 'print("Semblance guide passed")\n'
+    script.write_text(
+        "extends MainLoop\n\nfunc _initialize():\n" + textwrap.indent(body, "    "),
+        encoding="utf-8",
+    )
+    output = run(editor, "--headless", "--quit-after", "1", "--script", script, cwd=project)
+    if "Semblance guide passed" not in output.splitlines():
+        raise SystemExit("Incomplete GDScript examples")
 
 
 def export(editor, project, templates):
@@ -141,6 +158,7 @@ def verify(args, root):
     if (project / ".godot").exists() or (project / "project.godot").read_bytes() != settings:
         raise SystemExit("Installation modified the project")
     run(editor, "--headless", "--import", cwd=project)
+    exercise_guide(editor, project)
     exercise(editor, project, "editor")
     project = project.rename(root / "Relocated project")
     run(editor, "--headless", "--editor", "--quit", cwd=project)
