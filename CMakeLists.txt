@@ -39,6 +39,14 @@ if(MSVC)
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
   )
   target_compile_options(semblance PRIVATE /fp:precise /EHsc)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_VERSION GREATER_EQUAL 1943)
+    # Release objects carry the absolute build directory even without a PDB
+    cmake_path(NATIVE_PATH CMAKE_CURRENT_BINARY_DIR build_path)
+    target_compile_options(semblance PRIVATE
+      "$<$<CONFIG:Release>:/experimental:deterministic>"
+      "$<$<CONFIG:Release>:/pathmap:${build_path}=.>"
+    )
+  endif()
 else()
   target_compile_options(semblance PRIVATE -ffp-contract=off -Wall -Wextra)
 endif()

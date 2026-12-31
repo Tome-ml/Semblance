@@ -165,7 +165,13 @@ def native_build(args, build, prefix, python):
     if python:
         test_project(args.ctest, build, {"state", "reference"})
     run(args.cmake, "--install", build, "--config", "Release", "--prefix", prefix)
-    return art.read_sdk(prefix, WINDOWS)
+    files = art.read_sdk(prefix, WINDOWS)
+    if WINDOWS and args.package:
+        art.require(
+            os.fsencode(build.resolve()).lower() not in files[art.LIB].lower(),
+            "The SDK library contains its local build directory",
+        )
+    return files
 
 
 def consumer(args, outside, prefix):
