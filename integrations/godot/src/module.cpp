@@ -84,7 +84,8 @@ void SemblanceAgent::_bind_methods() {
     ClassDB::bind_method(D_METHOD("configure", "initial", "options"), &SemblanceAgent::configure,
                          DEFVAL(Dictionary()), DEFVAL(Dictionary()));
     ClassDB::bind_method(D_METHOD("get_learner"), &SemblanceAgent::get_learner);
-    ClassDB::bind_static_method(get_class_static(), D_METHOD("evaluate_actions", "utilities", "options"),
+    ClassDB::bind_static_method(get_class_static(),
+                                D_METHOD("evaluate_actions", "utilities", "options"),
                                 &SemblanceAgent::evaluate_actions, DEFVAL(Dictionary()));
     ClassDB::bind_method(D_METHOD("inspect"), &SemblanceAgent::inspect);
     ClassDB::bind_method(D_METHOD("get_value", "name"), &SemblanceAgent::get_value);

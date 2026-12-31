@@ -48,8 +48,8 @@ int main() {
     std::cout << forecast.probabilities.at("tunnel") << '\n'
               << *forecast.expected.at("tunnel") << '\n';
     std::ofstream("resolved.bin", std::ios::binary) << routes.save();
-    auto ranking = evaluate_actions({{"tunnel", 12}, {"ferry", {}}, {"bridge", 6}},
-                                    &routes, "rush", -2);
+    auto ranking =
+        evaluate_actions({{"tunnel", 12}, {"ferry", {}}, {"bridge", 6}}, &routes, "rush", -2);
     std::cout << ranking.scores.front().score << '\n';
 
     Preferences modes(2, .5);

@@ -101,9 +101,8 @@ Dictionary observation(const sim::Observation &event) {
     Dictionary values;
     for (const auto &[key, x] : event.values)
         values[string(key)] = x;
-    return fields({{"label", string(event.label)},
-                   {"values", values},
-                   {"position", value(event.position)}});
+    return fields(
+        {{"label", string(event.label)}, {"values", values}, {"position", value(event.position)}});
 }
 
 Dictionary preference(const sim::Preference &prediction) {

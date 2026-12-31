@@ -64,8 +64,10 @@ sim::Agent::Bounds bounds(const Variant &limits) {
         const Array range = array(data[key], "bounds");
         if (range.size() != 2)
             throw std::invalid_argument("Supply [minimum, maximum] for each bound");
-        if (!result.try_emplace(text(key, "name"), number(range[0], "minimum"),
-                                number(range[1], "maximum")).second)
+        if (!result
+                 .try_emplace(text(key, "name"), number(range[0], "minimum"),
+                              number(range[1], "maximum"))
+                 .second)
             throw std::invalid_argument("Duplicate bound");
     }
     return result;
@@ -224,7 +226,8 @@ bool SemblanceOutcomeLearner::resolve(const Variant &token, const Variant &conse
 }
 
 bool SemblanceOutcomeLearner::forget(const Variant &context) {
-    return checked(error, "forget", [&] { return learner().forget(text(context, "context", true)); });
+    return checked(error, "forget",
+                   [&] { return learner().forget(text(context, "context", true)); });
 }
 
 Array SemblanceOutcomeLearner::pending_feedback() {
@@ -334,7 +337,8 @@ bool SemblanceAgent::update(const Variant &assignments, const Variant &increment
 
 bool SemblanceAgent::observe(const Variant &label, const Variant &values, const Variant &position) {
     return checked(error, "observe", [&] {
-        agent().observe({text(label, "label"), named_values(values), optional(position, "position")});
+        agent().observe(
+            {text(label, "label"), named_values(values), optional(position, "position")});
         return true;
     });
 }
