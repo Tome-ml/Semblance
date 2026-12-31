@@ -14,6 +14,37 @@ from semblance import (
 
 
 class OutcomeLearning(unittest.TestCase):
+    def test_forget_expires_only_matching_feedback_and_never_reuses_tokens(self):
+        for decay in (False, True):
+            model = OutcomeLearner(["fast", "slow"], decay=decay)
+            first = model.record("fast", context="solo")
+            other = model.record("fast", context="team")
+            last = model.record("fast", context="solo")
+            self.assertTrue(model.forget("team"))
+            self.assertFalse(model.forget("team"))
+            self.assertEqual(model.predict("team").observations, 0)
+            self.assertEqual(model.predict("solo").observations, 2)
+            binary = model.save_bytes()
+            self.assertTrue(binary.startswith(b"SO02"))
+            self.assertRaises(ValueError, OutcomeLearner.restore, binary[:-1])
+            self.assertRaises(ValueError, OutcomeLearner.restore, model.save().replace("SO02", "SO01"))
+            for data in (model.save(), binary):
+                saved = OutcomeLearner.restore(data)
+                self.assertEqual(saved.save_bytes(), binary)
+                for token, value in ((other, 1), (last, math.nan), (first, 2), (999, 0)):
+                    self.assertRaises(ValueError, saved.resolve, token, value)
+                    self.assertEqual(saved.save_bytes(), binary)
+                saved.resolve(last, 1)
+                saved.resolve(first, -0.5)
+                forecast = saved.predict("solo")
+                self.assertEqual(forecast.feedback, 1)
+                self.assertEqual(forecast.expected["fast"], -0.25)
+                self.assertRaises(ValueError, saved.resolve, first, 1)
+                self.assertTrue(saved.forget("solo"))
+                fresh = OutcomeLearner.restore(saved.save_bytes())
+                self.assertEqual(fresh.record("slow"), last + 1)
+                self.assertRaises(ValueError, fresh.resolve, last, 1)
+
     def test_invalid_influence_is_safe_to_retry(self):
         event = Experience(1, "inspect", 0, 0.1, adverse_outcome=True, location="port")
         actor = Character("guard", learning=True, physiology=Profile())

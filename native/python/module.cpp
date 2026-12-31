@@ -13,6 +13,12 @@ NB_MODULE(_semblance_native, m) {
         .def(nb::init<std::vector<std::string>, size_t, bool>())
         .def("record", &OutcomeLearner::record)
         .def("resolve", &OutcomeLearner::resolve)
+        .def("forget", &OutcomeLearner::forget)
+        .def("save_bytes",
+             [](const OutcomeLearner &model) {
+                 auto bytes = model.save();
+                 return nb::bytes(bytes.data(), bytes.size());
+             })
         .def("pending", &OutcomeLearner::pending_feedback)
         .def("configuration", &StateAccess::configuration)
         .def("predict",

@@ -24,7 +24,7 @@ nb::tuple StateAccess::outcomes(const OutcomeLearner &model) {
             dict("traces"_a = traces, "n"_a = s.n, "repeats"_a = s.repeats, "run"_a = s.run,
                  "previous"_a = s.previous, "feedback"_a = s.feedback, "token"_a = s.token);
     }
-    return nb::make_tuple(model.token, contexts, model.pending);
+    return nb::make_tuple(model.snapshot_revision(), model.token, contexts, model.pending);
 }
 OutcomeLearner StateAccess::learner(nb::handle o) {
     OutcomeLearner model(field<std::vector<std::string>>(o, "choices"),

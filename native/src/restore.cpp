@@ -103,7 +103,7 @@ Preferences Preferences::restore(std::string_view bytes) {
 }
 
 OutcomeLearner OutcomeLearner::restore(std::string_view data) {
-    Reader in(data, "SO01");
+    Reader in(data, data.starts_with("SO02") ? "SO02" : "SO01");
     auto limit = in.number(SIZE_MAX);
     bool decay;
     in(decay);
@@ -194,13 +194,12 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
                 it->second -= weight;
             }
     }
-    check(!token || clocks.contains(token));
     uint64_t observations = 0;
     for (const auto &[id, count] : clocks) {
         check(count <= id - observations);
         observations += count;
     }
-    check(clocks.size() == limit || observations == token);
+    check(data.starts_with(model.snapshot_revision()));
     std::map<const Trace *, uint64_t> unresolved;
     for (auto n = in.number(limit); n; --n) {
         auto id = in.number(token);

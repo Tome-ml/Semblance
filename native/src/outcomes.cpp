@@ -174,9 +174,7 @@ void OutcomeLearner::commit(const std::string &choice, std::optional<double> val
     if (inserted && contexts.size() > limit) {
         auto oldest =
             std::ranges::min_element(contexts, {}, [](const auto &p) { return p.second.token; });
-        std::erase_if(pending,
-                      [&](const auto &item) { return item.second.first == oldest->first; });
-        contexts.erase(oldest);
+        forget(oldest->first);
     }
     if (s.n) {
         auto &prior = s.traces.at(s.previous);
@@ -192,6 +190,15 @@ void OutcomeLearner::commit(const std::string &choice, std::optional<double> val
     auto &trace = s.traces[choice];
     ++trace.count;
     trace.when = ++s.n;
+}
+
+bool OutcomeLearner::forget(const std::string &context) {
+    auto it = contexts.find(context);
+    if (it == contexts.end())
+        return false;
+    std::erase_if(pending, [&](const auto &item) { return item.second.first == context; });
+    contexts.erase(it);
+    return true;
 }
 
 void OutcomeLearner::resolve(uint64_t observation, double value) {

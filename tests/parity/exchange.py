@@ -68,6 +68,20 @@ def exchange(program, steps):
                 assert reference.save() == data and reference.inspect() == actor.inspect()
             return actor
 
+        rounds = OutcomeLearner(["short", "long"], decay=True)
+        rounds.record("long", context="other")
+        for step in range(2, 12):
+            rounds.record("long", -1, "round")
+            token = rounds.record("short", context="round")
+            if step == 3:
+                rounds.forget("other")
+            send(rounds.save_bytes(), token)
+            rounds.resolve(token, 0.5)
+            rounds.record("short", context="round")
+            data = bytes.fromhex(process.stdout.readline())
+            assert data == rounds.save_bytes()
+            rounds = OutcomeLearner.restore(data)
+
         model = OutcomeLearner(["road", "rail"], decay=True)
         model.record("road", context="west")
         depot = Agent({"stock": -7, "offset": 0}, bounds={"stock": (-7, 100)}, learner=model)

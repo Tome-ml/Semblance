@@ -260,6 +260,7 @@ class OutcomeLearner {
     std::map<uint64_t, std::pair<std::string, std::string>> pending;
     friend class Character;
     double max_support(uint64_t count) const;
+    std::string_view snapshot_revision() const;
     Forecast forecast(const std::string &context, const std::vector<std::string> &available,
                       bool details) const;
     void validate_record(const std::string &choice, std::optional<double> value) const;
@@ -275,6 +276,8 @@ public:
     uint64_t record(const std::string &choice, std::optional<double> consequence = {},
                     const std::string &context = {});
     void resolve(uint64_t observation, double consequence);
+    // Forget the context and expire its tokens without renumbering later records
+    bool forget(const std::string &context = {});
     // Pending tokens map to (context, choice) in recording order
     std::map<uint64_t, std::pair<std::string, std::string>> pending_feedback() const {
         return pending;

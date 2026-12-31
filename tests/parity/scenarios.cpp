@@ -294,6 +294,18 @@ void exchange() {
         for (size_t i = 1; i < input.size(); i += 2)
             bytes += char(16 * hex.find(input[i - 1]) + hex.find(input[i]));
         try {
+            if (bytes.starts_with("SO")) {
+                auto model = OutcomeLearner::restore(bytes);
+                if (step) {
+                    model.resolve(step, .5);
+                    model.record("short", {}, "round");
+                }
+                bytes = model.save();
+                for (unsigned char b : bytes)
+                    std::cout << hex[b >> 4] << hex[b & 15];
+                std::cout << std::endl;
+                continue;
+            }
             if (bytes.starts_with("AG01")) {
                 auto agent = Agent::restore(bytes);
                 if (step) {

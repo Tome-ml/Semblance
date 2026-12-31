@@ -72,6 +72,21 @@ void check_state(bool compare) {
     rejects([&] { aliased.resolve(1, 0); });
 
     for (bool decay : {false, true}) {
+        OutcomeLearner sessions({"a", "b"}, 4, decay);
+        auto kept = sessions.record("a", {}, "solo");
+        auto dropped = sessions.record("a", {}, "team");
+        check(sessions.forget("team") && !sessions.forget("team"));
+        auto partial = sessions.save();
+        check(partial.starts_with("SO02"));
+        sessions = OutcomeLearner::restore(partial);
+        rejects([&] { sessions.resolve(dropped, 1); });
+        check(sessions.save() == partial && !sessions.predict("team").observations);
+        sessions.resolve(kept, -.5);
+        check(sessions.predict("solo").feedback == -.5);
+        check(sessions.forget("solo"));
+        sessions = OutcomeLearner::restore(sessions.save());
+        check(sessions.record("b") == dropped + 1);
+
         OutcomeLearner model({"a", "b", "c"}, 2, decay);
         for (int i = 0; i < 120; ++i) {
             auto context = std::to_string(i % 2);

@@ -68,8 +68,18 @@ std::string Preferences::save() const {
     return out.finish();
 }
 
+std::string_view OutcomeLearner::snapshot_revision() const {
+    // SO01 requires the latest token and a complete history until capacity is reached
+    uint64_t latest = 0, observations = 0;
+    for (const auto &[_, state] : contexts) {
+        latest = std::max(latest, state.token);
+        observations += state.n;
+    }
+    return latest != token || (contexts.size() < limit && observations != token) ? "SO02" : "SO01";
+}
+
 std::string OutcomeLearner::save() const {
-    Writer out{"SO01"};
+    Writer out{std::string(snapshot_revision())};
     out.number(limit);
     out(decay);
     out.number(token);

@@ -100,23 +100,49 @@ target_link_libraries(game PRIVATE Semblance::semblance)
 
 ### Independent learning
 
-Use `OutcomeLearner` to predict the next choice in a context. It needs at least two
-distinct, nonempty choice names. Your game decides what a context means and which
-choice to record. The learner needs no character or clock.
+Use `OutcomeLearner` to predict the next choice in a context. Give it at least two
+distinct, nonempty choice names. A context is a string your game defines. Omit it
+to use one history for all choices. The learner needs no character or clock.
 
 ```python
 from semblance import OutcomeLearner
 
-routes = OutcomeLearner(["bridge", "tunnel"])
-forecast = routes.predict("rush hour")
+routes = OutcomeLearner(["bridge", "tunnel", "ferry"])
+forecast = routes.predict("rush hour", available=["bridge", "tunnel"])
+assert forecast.probabilities["bridge"] == 0.5
 token = routes.record("tunnel", context="rush hour")
+routes = OutcomeLearner.restore(routes.save_bytes())
 routes.resolve(token, 0.75)
+routes.record("bridge", -0.25, "rush hour")
+assert routes.predict("rush hour").expected["tunnel"] == 0.375
 ```
 
-Supply a consequence in [−1, 1] when recording a choice or resolve its token once
-when the result arrives. The default memory limit keeps up to 32 contexts and
-32 pending tokens. Evicting a context also expires its tokens. Use `PreferenceLearner`
-for categorical counts without feedback (`Preferences` in C++ uses one table per context).
+`predict` leaves the history untouched. Its softmax model uses fixed coefficients
+with choice history and feedback. Probabilities describe which action is likely to
+come next. A frequent choice can have a poor outcome. Pass a nonempty subset of
+distinct known choices to restrict the prediction.
+
+Record the action actually taken. Your game maps its consequence to [−1, 1].
+Zero is an observed result. Omitting the consequence leaves a pending token.
+Keep the token with the action and call `resolve` once on the same learner.
+Tokens are local to each learner. `pending_feedback()` lists unresolved actions.
+Invalid values and expired or repeated tokens raise an error without changing state.
+
+The latest choice's consequence appears in `feedback`. The next record in that
+context folds it into the action's history. Feedback for an older choice enters
+that history on arrival. `expected` divides the weighted sum of past consequences
+by `1 + evidence` and is absent (`None`) without evidence. This estimate describes
+recorded outcomes. It cannot establish what an untried action would achieve.
+With `decay=True`, each update to an action's outcome history multiplies its old
+evidence by 0.95 and the predictor uses the corresponding fitted coefficients.
+
+The default `memory_limit` keeps up to 32 contexts and 32 pending tokens separately.
+Recording in a new context at capacity evicts the least recently recorded context.
+Eviction and `forget(context)` expire that context's tokens. When the pending list
+fills, the next pending record displaces the oldest token. For categorical counts
+without feedback, `PreferenceLearner` starts with one prior count per choice and
+discounts observed counts by `retention` on each update (`Preferences` in C++ uses
+one table per context).
 
 ### Generic agents
 
@@ -265,7 +291,10 @@ consequence in [−1, 1] before the token or context expires.
 Save character snapshots with your game's world state. Python `bytes` and C++ binary
 `std::string` use the same [SC01 through SC06 formats](src/semblance/_snapshot.py).
 Keep the current character until the new one loads successfully. Save external learners
-separately. Standalone learner saves use text in Python and binary data in C++.
+separately. Python's `OutcomeLearner.restore` accepts both `save()` text and
+`save_bytes()` data. Use the latter with the C++ learner's `save` and `restore`.
+The learner writes `SO02` when forgetting leaves a gap in the recording sequence
+that `SO01` cannot represent. Older readers require `SO01`.
 
 [release]: https://github.com/Tome-ml/Semblance/releases/latest
 

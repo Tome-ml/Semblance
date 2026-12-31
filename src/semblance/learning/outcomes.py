@@ -12,6 +12,11 @@ from .preferences import _choices
 
 @dataclass(frozen=True)
 class Forecast:
+    """Choice probabilities and separate, smoothed estimates of past consequences.
+
+    The latest choice's feedback stays separate until another record in this context.
+    """
+
     probabilities: dict[str, float]
     observations: int
     evidence: dict[str, float]
@@ -195,7 +200,7 @@ def _outcome_choices(choices, memory_limit, decay):
 
 
 class OutcomeLearner:
-    """Experimental choice prediction for one actor.
+    """Predict the next choice from records in the same context.
 
     The memory limit applies separately to contexts and pending feedback tokens.
     """
@@ -278,7 +283,12 @@ class OutcomeLearner:
         return self._token
 
     def _validate_record(self, choice, consequence, context):
-        if choice not in self.choices or not isinstance(context, str) or self._token >= 2**53 - 1:
+        if (
+            not isinstance(choice, str)
+            or choice not in self.choices
+            or not isinstance(context, str)
+            or self._token >= 2**53 - 1
+        ):
             raise ValueError("Invalid choice, context or observation count")
         if consequence is not None:
             _check(consequence)
@@ -287,14 +297,21 @@ class OutcomeLearner:
         state = self._contexts.pop(context, None)
         if state is None:
             if len(self._contexts) == self.memory_limit:
-                oldest = next(iter(self._contexts))
-                del self._contexts[oldest]
-                if self._pending:
-                    self._pending = {t: p for t, p in self._pending.items() if p[0] != oldest}
+                self.forget(next(iter(self._contexts)))
             state = _Context()
         self._token += 1
         state.record(choice, consequence, self._token, _PARAMETERS[self.decay][0])
         self._contexts[context] = state
+
+    def forget(self, context: str = "") -> bool:
+        """Discard one context and its pending feedback. Return whether it existed."""
+        if not isinstance(context, str):
+            raise ValueError("Expected a named context")
+        if self._contexts.pop(context, None) is None:
+            return False
+        if self._pending:
+            self._pending = {t: p for t, p in self._pending.items() if p[0] != context}
+        return True
 
     def pending_feedback(self) -> tuple[tuple[int, str, str], ...]:
         """Return pending (token, context, choice) triples in recording order."""
@@ -312,12 +329,23 @@ class OutcomeLearner:
         else:
             state.traces[choice].update(consequence, _PARAMETERS[self.decay][0])
 
-    def save(self) -> str:
-        return self._encode(self._token, list(self._contexts.items()), self._pending)
+    def _revision(self):
+        # Forgetting can leave gaps in the original clock. Never recycle a feedback token.
+        states = self._contexts.values()
+        latest = next(reversed(states)).token if states else 0
+        if latest != self._token or (
+            len(states) < self.memory_limit and sum(s.n for s in states) != self._token
+        ):
+            return "SO02"
+        return "SO01"
 
-    def _binary(self) -> bytes:
-        """Embed the SDK's SO01 representation in a portable agent snapshot."""
-        out = _Writer(b"SO01")
+    def save(self) -> str:
+        contexts = list(self._contexts.items())
+        return self._encode(self._revision(), self._token, contexts, self._pending)
+
+    def save_bytes(self) -> bytes:
+        """Return the SDK's binary snapshot, including unresolved feedback."""
+        out = _Writer(self._revision().encode())
         out.number(self.memory_limit)
         out.append(self.decay)
         out.number(self._token)
@@ -352,7 +380,8 @@ class OutcomeLearner:
 
     @classmethod
     def _from_binary(cls, data: bytes) -> "OutcomeLearner":
-        reader = _Reader(data, b"SO01")
+        magic = b"SO02" if data.startswith(b"SO02") else b"SO01"
+        reader = _Reader(data, magic)
         limit, decay, token = reader.number(maxsize), reader.flag(), reader.number(2**53 - 1)
         choices = [reader.text() for _ in reader.rows()]
         contexts = []
@@ -387,12 +416,12 @@ class OutcomeLearner:
         _check_snapshot(reader.pos == reader.end)
         # Native maps use key order. Python evicts by the last recording token.
         contexts.sort(key=lambda item: item[1]["token"])
-        return cls._restore(("SO01", choices, limit, decay, token, contexts, pending))
+        return cls._restore((magic.decode(), choices, limit, decay, token, contexts, pending))
 
-    def _encode(self, token, contexts, pending):
+    def _encode(self, version, token, contexts, pending):
         return json.dumps(
             [
-                "SO01",
+                version,
                 self.choices,
                 self.memory_limit,
                 self.decay,
@@ -406,7 +435,10 @@ class OutcomeLearner:
         )
 
     @classmethod
-    def restore(cls, data: str) -> "OutcomeLearner":
+    def restore(cls, data: str | bytes) -> "OutcomeLearner":
+        """Restore a Python text save or a portable binary snapshot."""
+        if isinstance(data, bytes) and data.startswith(b"SO"):
+            return cls._from_binary(data)
         try:
             fields = json.loads(data)
         except (TypeError, ValueError) as exc:
@@ -425,7 +457,7 @@ class OutcomeLearner:
                 raise ValueError("Invalid choices")
             model = cls(choices, memory_limit=limit, decay=decay)
             if (
-                version != "SO01"
+                version not in ("SO01", "SO02")
                 or type(token) is not int
                 or not 0 <= token < 2**53
                 or max(len(contexts), len(pending)) > limit
@@ -455,7 +487,7 @@ class OutcomeLearner:
                 model._contexts[key] = state
                 clocks.add(state.token)
                 prior = state.token
-            if prior != token or (len(contexts) < limit and observations != token):
+            if version != model._revision():
                 raise ValueError("Invalid clock")
             prior = 0
             unresolved = {}

@@ -43,13 +43,21 @@ class OutcomeLearner(_Owner, _Outcomes):
     def pending_feedback(self) -> tuple[tuple[int, str, str], ...]:
         return tuple((t, *pair) for t, pair in self._core.pending().items())
 
+    def forget(self, context: str = "") -> bool:
+        if not isinstance(context, str):
+            raise ValueError("Expected a named context")
+        return self._core.forget(context)
+
     def save(self) -> str:
-        token, contexts, pending = self._core.state()
+        version, token, contexts, pending = self._core.state()
         ordered = sorted(contexts.items(), key=lambda item: item[1]["token"])
-        return self._encode(token, ordered, pending)
+        return self._encode(version, token, ordered, pending)
+
+    def save_bytes(self) -> bytes:
+        return self._core.save_bytes()
 
     @classmethod
-    def restore(cls, data: str) -> "OutcomeLearner":
+    def restore(cls, data: str | bytes) -> "OutcomeLearner":
         return cls._from_core(_core.Outcomes.restore(_Outcomes.restore(data)))
 
     @classmethod

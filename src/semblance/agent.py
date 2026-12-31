@@ -168,7 +168,7 @@ class Agent:
                 out.reals(value)
         out.append(self._learner is not None)
         if self._learner is not None:
-            out.extend(self._learner._binary())
+            out.extend(self._learner.save_bytes())
         out.extend(_checksum(out))
         return bytes(out)
 
