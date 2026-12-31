@@ -314,11 +314,7 @@ class OutcomeLearner(_Owner):
 
     def _validate_record(self, choice, consequence, context):
         _context(context)
-        if (
-            not isinstance(choice, str)
-            or choice not in self._choices
-            or self._token >= 2**53 - 1
-        ):
+        if not isinstance(choice, str) or choice not in self._choices or self._token >= 2**53 - 1:
             raise ValueError("Invalid choice, context or observation count")
         if consequence is not None:
             _check(consequence)
