@@ -27,13 +27,11 @@ contact displaces an old one, run `--relationships 64` at the default capacity.
 
 ## Reproduce the Python measurements
 
-Follow the [Python setup](../README.md#python) from the repository root. To compare
-backends, install the native extension from the same checkout. Select the backend
-explicitly and check the `Backend` line at startup. If you request `native` and the
-extension is missing, the run stops.
+Follow the [Python setup](../README.md#python) and install the matching native extension
+for comparisons. Check the `Backend` line. Requesting a missing extension stops the run.
 
-In PowerShell, run this block twice. On the second pass, change `python` to `native`
-on the first line.
+In PowerShell, run twice from the repository root, changing `python` to `native` on the
+first line for the second pass.
 
 ```powershell
 $env:SEMBLANCE_BACKEND = "python"
@@ -70,7 +68,6 @@ This average hides differences between NPCs, including how long the slowest one 
 ## Reproduce the standalone C++ measurements
 
 Configure a Release build with testing enabled. CMake needs Python 3.12+ during configuration.
-The benchmark itself calls the SDK directly.
 
 ```sh
 cmake -S . -B build/bench -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
@@ -101,9 +98,16 @@ count the bytes requested by allocations still in use. That count excludes alloc
 bookkeeping. Neither benchmark measures total process memory. The serialized size is the
 length of the save in bytes.
 
+## Recorded builds
+
+Both sets of results were reported as Semblance 0.9.2. The [original commit][results]
+declares 0.9.1 in `pyproject.toml`. The exact benchmark revision is unconfirmed.
+
+[results]: https://github.com/Tome-ml/Semblance/commit/f6b5eb3f05c6eec92d59c871d8d84935e8b3332b
+
 ## Windows 11 measurements
 
-Semblance 0.9.2 ran on an Intel Core i5-13400F under Windows 11 x86-64 (build 26300)
+The Windows run used an Intel Core i5-13400F under Windows 11 x86-64 (build 26300)
 with CPython 3.12.4 and the default Windows scheduler. Both the native extension and
 the standalone SDK were Release builds compiled with MSVC 19.50. Each result comes from
 a single run with 32 warmup ticks and 31 measured ticks.
@@ -174,9 +178,9 @@ allocations per outcome learner across 100 learners. One learner save took 1,529
 ## Debian 13 measurements
 
 <details>
-<summary>Semblance 0.9.2 on AMD EPYC 9V74</summary>
+<summary>AMD EPYC 9V74</summary>
 
-Semblance 0.9.2 ran on a shared Debian 13 x86-64 VM with an AMD EPYC 9V74 and CPython 3.12.14.
+The shared Debian 13 x86-64 VM used an AMD EPYC 9V74 and CPython 3.12.14.
 Both the extension and the standalone SDK used GCC 14.2 with CMake's Release flags
 (`-O3 -DNDEBUG`). Each process ran on one logical CPU (`taskset -c 2`).
 The Python columns correspond to `python` and `native` as reported by `semblance.backend`.
