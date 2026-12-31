@@ -98,6 +98,28 @@ target_link_libraries(game PRIVATE Semblance::semblance)
 
 ## Using Semblance
 
+### Independent learning
+
+Use `OutcomeLearner` to predict the next choice in a context. It needs at least two
+distinct, nonempty choice names. Your game decides what a context means and which
+choice to record. The learner needs no character or clock.
+
+```python
+from semblance import OutcomeLearner
+
+routes = OutcomeLearner(["bridge", "tunnel"])
+forecast = routes.predict("rush hour")
+token = routes.record("tunnel", context="rush hour")
+routes.resolve(token, 0.75)
+```
+
+Supply a consequence in [−1, 1] when recording a choice or resolve its token once
+when the result arrives. The default memory limit keeps up to 32 contexts and
+32 pending tokens. Evicting a context also expires its tokens. Use `PreferenceLearner`
+for categorical counts without feedback (`Preferences` in C++ uses one table per context).
+
+### Character simulation
+
 Keep one [`Character`](src/semblance/character.py) per NPC. Send events in chronological
 order using absolute simulation time in seconds. Timestamps can repeat. Idle NPCs need
 no per-frame updates. Call `advance(time)` for recovery and stop the clock to pause.

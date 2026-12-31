@@ -38,9 +38,13 @@ def _select():
 
 # Resolve the owner at load time so native pickles also work without the extension
 def _restore_owner(data):
-    from . import Character, OutcomeLearner
+    if isinstance(data, bytes):
+        from . import Character
 
-    return Character.restore(data) if isinstance(data, bytes) else OutcomeLearner.restore(data)
+        return Character.restore(data)
+    from . import OutcomeLearner
+
+    return OutcomeLearner.restore(data)
 
 
 def _restore_action(state):
@@ -49,3 +53,16 @@ def _restore_action(state):
     action = object.__new__(Action)
     action.__setstate__(state)
     return action
+
+
+class _Owner:
+    def __reduce__(self):
+        from . import _restore_owner
+
+        return _restore_owner, (self.save(),)
+
+    def __copy__(self):
+        return type(self).restore(self.save())
+
+    def __deepcopy__(self, memo):
+        return self.__copy__()

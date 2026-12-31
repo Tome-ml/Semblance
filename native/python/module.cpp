@@ -4,20 +4,19 @@ using namespace semblance;
 using namespace nb::literals;
 using namespace semblance::binding;
 
+static void bind_character();
+
 NB_MODULE(_semblance_native, m) {
     m.attr("version") = SEMBLANCE_VERSION;
-    Records r{nb::module_::import_("semblance")};
-    if (!PyType_Check(r.score.ptr()))
-        throw nb::import_error("Invalid Semblance score type");
-    nb::class_<Action>(m, "Option").def(nb::new_(&definition));
+    nb::object forecast_type = nb::module_::import_("semblance").attr("Forecast");
     nb::class_<OutcomeLearner>(m, "Outcomes")
         .def(nb::init<std::vector<std::string>, size_t, bool>())
         .def("record", &OutcomeLearner::record)
         .def("resolve", &OutcomeLearner::resolve)
         .def("pending", &OutcomeLearner::pending_feedback)
         .def("predict",
-             [r](const OutcomeLearner &o, const std::string &context,
-                 const std::vector<std::string> &keys) {
+             [forecast_type](const OutcomeLearner &o, const std::string &context,
+                             const std::vector<std::string> &keys) {
                  auto forecast = o.predict(context, keys);
                  nb::dict probabilities, evidence, expected;
                  for (const auto &key : keys) {
@@ -26,11 +25,22 @@ NB_MODULE(_semblance_native, m) {
                      evidence[name] = forecast.evidence.at(key);
                      expected[name] = forecast.expected.at(key);
                  }
-                 return r.api.attr("Forecast")(probabilities, forecast.observations, evidence,
-                                               expected, forecast.previous, forecast.feedback);
+                 return forecast_type(probabilities, forecast.observations, evidence, expected,
+                                      forecast.previous, forecast.feedback);
              })
         .def("state", &StateAccess::outcomes)
         .def_static("restore", &StateAccess::learner);
+    m.def("bind_character", &bind_character);
+}
+
+static void bind_character() {
+    auto m = nb::module_::import_("_semblance_native");
+    if (nb::hasattr(m, "State"))
+        return;
+    Records r{nb::module_::import_("semblance")};
+    if (!PyType_Check(r.score.ptr()))
+        throw nb::import_error("Invalid Semblance score type");
+    nb::class_<Action>(m, "Option").def(nb::new_(&definition));
     nb::class_<Character> cls(m, "State");
     StateAccess::bind(cls, r);
     cls.def(nb::new_([](const std::string &id, nb::handle t, bool learning, size_t limit,

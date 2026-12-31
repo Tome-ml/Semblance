@@ -43,7 +43,8 @@ struct Records {
     nb::object evidence = nb::module_::import_("semblance.social").attr("_Evidence");
     nb::object emotion = api.attr("Emotion"), appraisal = api.attr("Appraisal"),
                result = api.attr("Decision"), score = api.attr("ActionScore"),
-               action = api.attr("Action"), evaluation = api.attr("ActionEvaluation");
+               action = nb::module_::import_("semblance.actions").attr("Action"),
+               evaluation = api.attr("ActionEvaluation");
     nb::object mood(const Emotion &e) const;
     nb::object respond(const Decision &d) const;
     nb::object estimate(const Expectation &e, std::optional<bool> implicit = {}) const;

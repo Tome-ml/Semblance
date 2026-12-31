@@ -22,6 +22,28 @@ from semblance import (
 
 
 class Backend(unittest.TestCase):
+    def test_independent_learning_in_fresh_process(self):
+        root = Path(semblance.__file__).resolve().parent.parent
+        script = f"""
+import sys
+sys.path.insert(0, {str(root)!r})
+from semblance import OutcomeLearner, PreferenceLearner, backend
+
+assert backend == {semblance.backend!r}
+model = OutcomeLearner(["slow", "fast"])
+assert model.predict().probabilities == {{"slow": 0.5, "fast": 0.5}}
+token = model.record("fast")
+model = OutcomeLearner.restore(model.save())
+model.resolve(token, -0.25)
+assert model.predict().feedback == -0.25
+assert PreferenceLearner("ab").observe("one", "", "a").observations == 0
+for name in ("character", "memory", "personality", "emotion", "social", "physiology"):
+    assert "semblance." + name not in sys.modules, name
+from semblance import Character, Experience
+assert Character("one").respond(Experience(0, "cue", 0, 0)).emotion.arousal == 0
+"""
+        subprocess.run([sys.executable, "-I", "-c", script], check=True)
+
     def test_backend_selection_in_fresh_process(self):
         root = Path(semblance.__file__).resolve().parent.parent
         with TemporaryDirectory() as folder:

@@ -5,7 +5,6 @@ from functools import cache
 from math import exp, log, log1p
 from sys import maxsize
 
-from ..memory import _remember
 from .preferences import _choices
 
 
@@ -271,7 +270,9 @@ class OutcomeLearner:
         self._validate_record(choice, consequence, context)
         self._commit(choice, consequence, context)
         if consequence is None:
-            _remember(self._pending, self._token, (context, choice), self.memory_limit)
+            if len(self._pending) == self.memory_limit:
+                del self._pending[next(iter(self._pending))]
+            self._pending[self._token] = context, choice
         return self._token
 
     def _validate_record(self, choice, consequence, context):

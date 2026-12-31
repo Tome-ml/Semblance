@@ -7,6 +7,7 @@ from sys import maxsize
 
 import _semblance_native as _core
 
+from ._backend import _Owner
 from ._snapshot import _check_revision
 from .actions import Action as _Action
 from .actions import ActionEvaluation, Goal, _restore_goals
@@ -16,8 +17,7 @@ from .character import CharacterState
 from .decisions import Decision
 from .emotion import Emotion
 from .learning.expectations import Expectation
-from .learning.outcomes import Forecast, _check, _outcome_choices
-from .learning.outcomes import OutcomeLearner as _Outcomes
+from .learning._native import OutcomeLearner
 from .memory import Experience, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile, valid
@@ -29,6 +29,8 @@ from .social import (
     _identifier,
     _save_relationships,
 )
+
+_core.bind_character()
 
 
 class Action(_Action):
@@ -43,73 +45,6 @@ class Action(_Action):
     def __post_init__(self):
         super().__post_init__()
         object.__setattr__(self, "_compiled", _core.Option(self))
-
-
-class _Owner:
-    def __reduce__(self):
-        from . import _restore_owner
-
-        return _restore_owner, (self.save(),)
-
-    def __copy__(self):
-        return type(self).restore(self.save())
-
-    def __deepcopy__(self, memo):
-        return self.__copy__()
-
-
-class OutcomeLearner(_Owner, _Outcomes):
-    __doc__ = _Outcomes.__doc__
-    choices = property(lambda self: self._choices)
-    memory_limit = property(lambda self: self._limit)
-    decay = property(lambda self: self._decay)
-
-    def __init__(self, choices: Iterable[str], *, memory_limit: int = 32, decay: bool = False):
-        self._choices = _outcome_choices(choices, memory_limit, decay)
-        self._limit = memory_limit
-        self._decay = decay
-        self._core = _core.Outcomes(self.choices, memory_limit, decay)
-
-    def predict(self, context: str = "", available=None) -> Forecast:
-        keys = self.choices if available is None else tuple(available)
-        if not isinstance(context, str) or (
-            available is not None and any(not isinstance(k, str) for k in keys)
-        ):
-            raise ValueError("Expected named context and available choices")
-        return self._core.predict(context, keys)
-
-    def record(self, choice: str, consequence: float | None = None, context: str = "") -> int:
-        if not isinstance(choice, str) or not isinstance(context, str):
-            raise ValueError("Invalid choice or context")
-        if consequence is not None:
-            _check(consequence)
-        return self._core.record(choice, consequence, context)
-
-    def resolve(self, token: int, consequence: float) -> None:
-        _check(consequence)
-        if type(token) is not int or not 0 < token < 2**53:
-            raise ValueError("Invalid feedback token")
-        self._core.resolve(token, consequence)
-
-    def pending_feedback(self) -> tuple[tuple[int, str, str], ...]:
-        return tuple((t, *pair) for t, pair in self._core.pending().items())
-
-    def save(self) -> str:
-        token, contexts, pending = self._core.state()
-        ordered = sorted(contexts.items(), key=lambda item: item[1]["token"])
-        return self._encode(token, ordered, pending)
-
-    @classmethod
-    def restore(cls, data: str) -> "OutcomeLearner":
-        state = _Outcomes.restore(data)
-        model = cls.__new__(cls)
-        model._choices, model._limit, model._decay = (
-            state.choices,
-            state.memory_limit,
-            state.decay,
-        )
-        model._core = _core.Outcomes.restore(state)
-        return model
 
 
 class _Body(Physiology):
@@ -468,7 +403,6 @@ def _validate_body(demand, exertion):
         raise ValueError("Invalid demand or exertion")
 
 
-for _adapter, _reference in ((Character, _Character), (OutcomeLearner, _Outcomes)):
-    for _name, _method in vars(_adapter).items():
-        if not _name.startswith("_") and callable(_method):
-            _method.__doc__ = getattr(_reference, _name).__doc__
+for _name, _method in vars(Character).items():
+    if not _name.startswith("_") and callable(_method):
+        _method.__doc__ = getattr(_Character, _name).__doc__

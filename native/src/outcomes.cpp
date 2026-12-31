@@ -208,22 +208,4 @@ void OutcomeLearner::resolve(uint64_t observation, double value) {
     pending.erase(it);
 }
 
-Decision Character::respond_choice(const Experience &event, OutcomeLearner &learner,
-                                   double influence) {
-    require(influence >= 0 && influence <= 1);
-    if (!learning) {
-        require(std::ranges::find(learner.choices, event.label) != learner.choices.end());
-        return respond(event);
-    }
-    learner.validate_record(event.label, event.consequence);
-    const auto forecast = learner.forecast(event.location, learner.choices, false);
-    const double prior = forecast.probabilities.at(event.label);
-    auto decision = respond(event);
-    // The response may have evicted the original event
-    const auto &recorded = history.back();
-    learner.commit(recorded.label, recorded.consequence, recorded.location);
-    decision.initiative = (1 - influence) * decision.initiative + influence * prior;
-    return decision;
-}
-
 } // namespace semblance

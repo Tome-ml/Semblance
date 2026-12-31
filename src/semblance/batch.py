@@ -67,3 +67,7 @@ def evaluate_batch(
         )
         results.append(result.best if best_only else result)
     return tuple(results)
+
+
+# Keep pickle paths readable by older installations
+ActionRequest.__module__ = evaluate_batch.__module__ = __package__
