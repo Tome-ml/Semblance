@@ -144,6 +144,37 @@ without feedback, `PreferenceLearner` starts with one prior count per choice and
 discounts observed counts by `retention` on each update (`Preferences` in C++ uses
 one table per context).
 
+### Ranking actions
+
+Pass `evaluate_actions` a mapping or ordered pairs of action names and utilities.
+Use any finite scale. Here a puzzle game recommends a round length. The game
+calculates the time cost and excludes a locked mode.
+
+```python
+from semblance import OutcomeLearner, evaluate_actions
+
+rounds = OutcomeLearner(["short", "long", "custom"])
+rounds.record("long", 0.5, "practice")
+options = {"short": 20 - 3, "long": 24 - 9, "custom": None}
+result = evaluate_actions(options, learner=rounds, context="practice", influence=1)
+assert result.best == "short"
+assert result.excluded == ("custom",)
+rounds.record("long", context="practice")  # The player chose a different length
+```
+
+The highest score wins. Ties keep input order. `scores` follows input order and
+`ranked` lists eligible actions by descending score. If none qualify, `best` is
+`None`. Names must be unique and nonblank, with no null characters. With a learner,
+every eligible name must be one of its choices. C++ uses `std::nullopt` for an
+excluded action or a missing winner.
+
+Each score starts at `utility`. Supplying a learner shows the predicted choice
+`probability` among eligible actions. The `learned` contribution is zero by default.
+Set a signed `influence` to add `influence * probability` in your game's units.
+For another objective, compute utilities yourself from the forecast and omit the
+learner. Evaluation neither records a choice nor executes it. Your game decides
+whether to follow the recommendation.
+
 ### Generic agents
 
 An [`Agent`](src/semblance/agent.py) can start empty. It needs no identity or psychological

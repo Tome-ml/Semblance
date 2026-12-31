@@ -14,7 +14,59 @@ from semblance import (
     Personality,
     PreferenceLearner,
     Profile,
+    evaluate_actions,
 )
+
+
+class HostUtilities(unittest.TestCase):
+    def test_order_and_availability(self):
+        result = evaluate_actions({"z": -3, "b": None, "a": -3, "c": -4})
+        self.assertEqual(result.best, "z")
+        self.assertEqual(result.excluded, ("b",))
+        self.assertEqual([row.name for row in result.ranked], ["z", "a", "c"])
+        self.assertIsNone(result.scores[0].probability)
+        self.assertIsNone(evaluate_actions({}).best)
+        self.assertEqual(evaluate_actions({"x": None}), (None, (), ("x",)))
+        self.assertEqual(evaluate_actions([("free", 0), ("cost", -20)]).best, "free")
+
+    def test_prediction_is_optional_and_separate_from_utility(self):
+        model = OutcomeLearner(["short", "long", "custom"])
+        for _ in range(12):
+            model.record("short", 0.25, "round")
+        before = model.save_bytes()
+        options = {"long": 10, "custom": None, "short": 9.9}
+        forecast = model.predict("round", ["long", "short"])
+        neutral = evaluate_actions(options, learner=model, context="round")
+        self.assertEqual(neutral.best, "long")
+        self.assertEqual(neutral.scores[1].learned, 0)
+        self.assertEqual(neutral.scores[1].probability, forecast.probabilities["short"])
+        result = evaluate_actions(options, learner=model, context="round", influence=2)
+        best, other = result.ranked
+        self.assertEqual(result.best, "short")
+        self.assertEqual(result.scores, (other, best))
+        self.assertEqual(best.learned, 2 * forecast.probabilities["short"])
+        self.assertEqual(best.score, 9.9 + best.learned)
+        self.assertNotEqual(best.probability, forecast.expected["short"])
+        self.assertEqual(evaluate_actions(options, learner=model, context="new").best, "long")
+        self.assertEqual(model.save_bytes(), before)
+
+    def test_invalid_actions_and_overflow(self):
+        model = OutcomeLearner("ab")
+        model.record("a")
+        before = model.save_bytes()
+        self.assertRaises(TypeError, evaluate_actions, {("x", 1)})
+        self.assertRaises(TypeError, evaluate_actions, {}, learner=object())
+        self.assertRaises(ValueError, evaluate_actions, {}, influence=1)
+        self.assertRaises(ValueError, evaluate_actions, {}, context=None)
+        for actions in ([("x", 2), ("x", None)], {" ": None}, {"a\0": 0}, {"q": 1}):
+            self.assertRaises(ValueError, evaluate_actions, actions, learner=model)
+        for value in (True, math.inf, math.nan, 2**53 + 1):
+            self.assertRaises(ValueError, evaluate_actions, {"a": value})
+            self.assertRaises(ValueError, evaluate_actions, {"a": 0}, learner=model, influence=value)
+        self.assertRaises(ValueError, evaluate_actions, {"a": 1e308}, learner=model, influence=1e308)
+        result = evaluate_actions({"a": 10, "q": None}, learner=model, influence=-2)
+        self.assertEqual(result.scores[0].score, 8)
+        self.assertEqual(model.save_bytes(), before)
 
 
 class Actions(unittest.TestCase):

@@ -37,6 +37,19 @@ NB_MODULE(_semblance_native, m) {
              })
         .def("state", &StateAccess::outcomes)
         .def_static("restore", &StateAccess::learner);
+    m.def(
+        "evaluate_actions",
+        [](const Utilities &utilities, const OutcomeLearner *learner, const std::string &context,
+           double influence) {
+            auto result = evaluate_actions(utilities, learner, context, influence);
+            auto api = nb::module_::import_("semblance.ranking");
+            auto score = api.attr("UtilityScore");
+            auto scores = records(result.scores, [&](const UtilityScore &s) {
+                return score(s.name, s.score, s.utility, s.learned, s.probability);
+            });
+            return api.attr("Ranking")(result.best, scores, nb::tuple(nb::cast(result.excluded)));
+        },
+        "utilities"_a, "learner"_a.none(), "context"_a, "influence"_a);
     nb::class_<Agent>(m, "Agent")
         .def(nb::new_([](const NamedValues &initial, Agent::Bounds bounds,
                          const OutcomeLearner *learner) {

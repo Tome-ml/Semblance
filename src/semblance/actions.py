@@ -1,9 +1,10 @@
 import json
-from collections.abc import Mapping, Set
+from collections.abc import Mapping
 from dataclasses import KW_ONLY, MISSING, asdict, dataclass, field
 from typing import NamedTuple
 
 from .physiology import valid
+from .ranking import _action_name, _ordered, _ranked
 from .social import Relationship, _identifier
 
 _GOAL_LIMIT = 64
@@ -87,8 +88,7 @@ class Action:
     _social: bool = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
-        if type(self.name) is not str or not self.name.strip(" \t\n\r\v\f") or "\0" in self.name:
-            raise ValueError("Expected a nonblank action name without null characters")
+        _action_name(self.name)
         if type(self.available) is not bool:
             raise ValueError("Action availability must be a boolean")
         if self.other_id is not None:
@@ -271,16 +271,11 @@ class ActionEvaluation(NamedTuple):
     @property
     def ranked(self) -> tuple[ActionScore, ...]:
         """Return scores from highest to lowest, preserving input order on ties."""
-        return tuple(sorted(self.scores, key=lambda entry: entry.score, reverse=True))
+        return _ranked(self.scores)
 
 
 def _eligible_actions(actions, owner, other_id):
-    if (
-        type(actions) is not list
-        and type(actions) is not tuple
-        and isinstance(actions, (Set, str, bytes))
-    ):
-        raise TypeError("Supply actions in tie-breaking order")
+    _ordered(actions)
     eligible = []
     excluded = []
     seen = set()

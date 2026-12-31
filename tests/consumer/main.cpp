@@ -41,6 +41,10 @@ int main() {
     auto token = depot.learner()->record("rail");
     auto resumed = semblance::Agent::restore(depot.save());
     resumed.learner()->resolve(token, .5);
+    auto routes = semblance::evaluate_actions(
+        {{"rail", -5}, {"road", -4}, {"air", std::nullopt}}, resumed.learner());
+    if (routes.best != "road" || routes.ranked().front().utility != -4)
+        return 1;
     if (resumed.get("stock") != 2 || resumed.learner()->predict().feedback != .5)
         return 1;
     semblance::Character actor("Mira", {}, true);

@@ -28,6 +28,9 @@ assert set(semblance.__all__) == {
     "backend",
     "Agent",
     "Observation",
+    "evaluate_actions",
+    "Ranking",
+    "UtilityScore",
     "ActionRequest",
     "evaluate_batch",
     "Action",
@@ -64,6 +67,10 @@ for directory in (root, root / "learning"):
     assert all(file.read_bytes() for file in directory.iterdir() if file.name.endswith(".py"))
 (resource,) = (p for p in dist.files if p.as_posix().endswith(".dist-info/licenses/LICENSE"))
 assert resource.read_binary()
+
+ranking = semblance.evaluate_actions({"fast": -2, "slow": -3, "skip": None})
+assert isinstance(ranking, semblance.Ranking) and ranking.best == "fast"
+assert ranking.ranked[0] == semblance.UtilityScore("fast", -2, -2, 0, None)
 
 actor = Character("Mira", Personality(), learning=True)
 response = actor.respond(Experience(10, "river", -0.1, 0.2))

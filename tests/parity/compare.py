@@ -18,6 +18,7 @@ from semblance import (
     Profile,
     SocialSignal,
     backend,
+    evaluate_actions,
     evaluate_batch,
     performance,
 )
@@ -140,6 +141,21 @@ def expected():
                 *p.probabilities.values(),
                 *p.evidence.values(),
                 *(v or 0 for v in p.expected.values()),
+            )
+            result = evaluate_actions(
+                {"b": -2, "c": None, "a": -2},
+                learner=learner,
+                context=context,
+                influence=-3 if i % 2 else 2,
+            )
+            score = result.scores[0]
+            yield (
+                result.best,
+                result.ranked[-1].name,
+                result.excluded[0],
+                score.probability,
+                score.learned,
+                score.score,
             )
             if i % 9 == 3:
                 learner.resolve(i - 2, -0.75)

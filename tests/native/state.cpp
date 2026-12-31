@@ -47,6 +47,13 @@ static void check_agent() {
 
 void check_state(bool compare) {
     check_agent();
+    check(!evaluate_actions({}).best && !evaluate_actions({{"x", {}}}).best);
+    auto tie = evaluate_actions({{"b", -3}, {"a", -3}});
+    check(tie.best == "b" && tie.ranked().back().name == "a");
+    rejects([] { evaluate_actions({{"a", 1}, {"a", {}}}); });
+    rejects([] { evaluate_actions({{" ", 0}}); });
+    rejects([] { evaluate_actions({{"a", 0}}, nullptr, "", .5); });
+    rejects([] { evaluate_actions({{"a", std::numeric_limits<double>::infinity()}}); });
     Character repeated("guard", {}, false, 2);
     for (auto place : {"A", "B", "A"})
         repeated.observe({.time = 0, .label = "bell", .location = place});
@@ -88,6 +95,8 @@ void check_state(bool compare) {
         check(sessions.record("b") == dropped + 1);
 
         OutcomeLearner model({"a", "b", "c"}, 2, decay);
+        rejects([&] { evaluate_actions({{"x", 1}}, &model); });
+        rejects([&] { evaluate_actions({{"a", 1e308}}, &model, "", 1e308); });
         for (int i = 0; i < 120; ++i) {
             auto context = std::to_string(i % 2);
             auto p = model.predict(context);
@@ -101,6 +110,11 @@ void check_state(bool compare) {
                     p.entropy(), p.probabilities["a"], p.probabilities["b"], p.probabilities["c"],
                     p.evidence["a"], p.evidence["b"], p.evidence["c"], p.expected["a"].value_or(0),
                     p.expected["b"].value_or(0), p.expected["c"].value_or(0));
+                auto result = evaluate_actions({{"b", -2}, {"c", {}}, {"a", -2}}, &model,
+                                               context, i % 2 ? -3 : 2);
+                const auto &score = result.scores.front();
+                row(*result.best, result.ranked().back().name, result.excluded.front(),
+                    *score.probability, score.learned, score.score);
             }
             if (i % 9 == 3)
                 model.resolve(i - 2, -.75);

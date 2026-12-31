@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from .memory import Experience, SocialSignal
     from .personality import Personality
     from .physiology import Measurement, Physiology, Profile
+    from .ranking import Ranking, UtilityScore, evaluate_actions
     from .social import Interaction, Relationship
 
 backend = _select()
@@ -39,6 +40,9 @@ __all__ = [
     "backend",
     "Agent",
     "Observation",
+    "evaluate_actions",
+    "Ranking",
+    "UtilityScore",
     "ActionRequest",
     "evaluate_batch",
     "BodyState",
@@ -77,6 +81,8 @@ def __getattr__(name):
         raise AttributeError(name)
     if name in ("ActionRequest", "evaluate_batch"):
         from . import batch as module
+    elif name in ("evaluate_actions", "Ranking", "UtilityScore"):
+        from . import ranking as module
     elif backend == "native" and name in ("Character", "Action"):
         from . import _native as module
     elif name in ("BodyState", "Character", "CharacterState"):

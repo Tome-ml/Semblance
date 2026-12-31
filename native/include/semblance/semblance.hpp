@@ -286,6 +286,24 @@ public:
     static OutcomeLearner restore(std::string_view data);
 };
 
+struct UtilityScore {
+    std::string name;
+    double score, utility, learned;
+    std::optional<double> probability;
+};
+
+struct Ranking {
+    std::optional<std::string> best;
+    std::vector<UtilityScore> scores;
+    std::vector<std::string> excluded;
+    std::vector<UtilityScore> ranked() const;
+};
+
+// A missing utility excludes the action. Ties follow input order.
+using Utilities = std::vector<std::pair<std::string, std::optional<double>>>;
+Ranking evaluate_actions(const Utilities &utilities, const OutcomeLearner *learner = nullptr,
+                         const std::string &context = {}, double influence = 0);
+
 using NamedValues = std::vector<std::pair<std::string, double>>;
 
 struct Observation {

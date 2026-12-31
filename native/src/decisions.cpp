@@ -5,10 +5,72 @@ namespace semblance {
 using namespace detail;
 
 namespace {
+void check_name(std::string_view name, bool unique) {
+    bool named = false;
+    for (unsigned char c : name) {
+        require(c != 0);
+        named |= c != ' ' && (c < '\t' || c > '\r');
+    }
+    require(named, "Expected a nonblank action name");
+    require(unique, "Duplicate action name");
+}
+
+template <class Score>
+void apply_prediction(Score &row, const std::optional<Forecast> &forecast, double influence) {
+    if (forecast)
+        row.probability = forecast->probabilities.at(row.name);
+    row.learned = influence * row.probability.value_or(0);
+}
+
+template <class Score> std::vector<Score> ranked_scores(std::vector<Score> scores) {
+    std::ranges::stable_sort(scores, std::greater{}, &Score::score);
+    return scores;
+}
+
+template <class Score> std::optional<std::string> winner(const std::vector<Score> &scores) {
+    if (scores.empty())
+        return {};
+    return std::ranges::max_element(scores, {}, &Score::score)->name;
+}
+
 bool social_weights(const Action &a) {
     return a.trust || a.affinity || a.familiarity || a.threat;
 }
 } // namespace
+
+std::vector<UtilityScore> Ranking::ranked() const {
+    return ranked_scores(scores);
+}
+
+Ranking evaluate_actions(const Utilities &utilities, const OutcomeLearner *learner,
+                         const std::string &context, double influence) {
+    require(std::isfinite(influence) && (!influence || learner),
+            "Expected finite influence and a learner for nonzero influence");
+    Ranking result;
+    std::unordered_set<std::string_view> seen;
+    std::vector<std::string> available;
+    for (const auto &[name, utility] : utilities) {
+        check_name(name, seen.insert(name).second);
+        if (!utility) {
+            result.excluded.push_back(name);
+            continue;
+        }
+        require(std::isfinite(*utility), "Expected a finite utility");
+        result.scores.push_back({name, 0, *utility, 0, {}});
+        if (learner)
+            available.push_back(name);
+    }
+    std::optional<Forecast> forecast;
+    if (!available.empty())
+        forecast = learner->predict(context, available);
+    for (auto &row : result.scores) {
+        apply_prediction(row, forecast, influence);
+        row.score = row.utility + row.learned;
+        require(std::isfinite(row.score), "Action score overflow");
+    }
+    result.best = winner(result.scores);
+    return result;
+}
 
 void Character::set_goal(Goal goal) {
     require(objectives.size() < goal_limit && identifier(goal.name) && valid(goal.priority) &&
@@ -83,9 +145,7 @@ void Character::score_goals(const Action &action, ActionScore *score, bool expla
 }
 
 std::vector<ActionScore> ActionEvaluation::ranked() const {
-    auto ordered = scores;
-    std::ranges::stable_sort(ordered, std::greater{}, &ActionScore::score);
-    return ordered;
+    return ranked_scores(scores);
 }
 
 ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vector<Action> &actions,
@@ -114,13 +174,7 @@ ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vecto
         const bool unique =
             small ? std::ranges::find(actions.begin(), it, action.name, &Action::name) == it
                   : seen.insert(action.name).second;
-        bool named = false;
-        for (unsigned char c : action.name) {
-            require(c != 0);
-            named |= c != ' ' && (c < '\t' || c > '\r');
-        }
-        require(named, "Expected a nonblank action name");
-        require(unique, "Duplicate action name");
+        check_name(action.name, unique);
         for (double weight :
              {action.bias, action.self_preservation, action.cooperation, action.hesitation,
               action.avoidance, action.withdrawal, action.initiative, action.trust, action.affinity,
@@ -156,9 +210,7 @@ ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vecto
         row.avoidance = action.avoidance * d.avoidance;
         row.withdrawal = action.withdrawal * d.withdrawal;
         row.initiative = action.initiative * d.initiative;
-        if (forecast)
-            row.probability = forecast->probabilities.at(action.name);
-        row.learned = influence * row.probability.value_or(0);
+        apply_prediction(row, forecast, influence);
         row.score = row.behavioral() + row.learned;
         if (!action.goals.empty()) {
             score_goals(action, &row, explain);
@@ -191,8 +243,7 @@ ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vecto
                 relationship ? *relationship : Relationship{std::string(key), {}, {}, {}, {}},
                 trust, affinity, familiarity, threat);
     }
-    if (!result.scores.empty())
-        result.best = std::ranges::max_element(result.scores, {}, &ActionScore::score)->name;
+    result.best = winner(result.scores);
     return result;
 }
 
