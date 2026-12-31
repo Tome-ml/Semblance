@@ -1,9 +1,8 @@
-"""Write portable character snapshots in the field order used by native/src/state.cpp."""
+"""Portable binary snapshots in the field order used by native/src/state.cpp."""
 
+from math import isfinite
 from struct import Struct
-
-from .adaptation import _Adaptation
-from .emotion import _finite
+from sys import float_info, maxsize
 
 _UINT = Struct("<Q")
 _REALS = tuple(Struct(f"<{n}d") for n in range(8))
@@ -11,11 +10,76 @@ _REAL = _REALS[1]
 _REVISIONS = (b"SC01", b"SC02", b"SC03", b"SC04", b"SC05", b"SC06")
 
 
+def _finite(value):
+    # Committed values must fit the binary64 snapshot format
+    if type(value) is float:
+        return isfinite(value)
+    return type(value) is int and (
+        -(2**53) <= value <= 2**53 or (abs(value) <= float_info.max and float(value) == value)
+    )
+
+
 def _checksum(data):
     value = 14695981039346656037
     for byte in data:
         value = ((value ^ byte) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
     return _UINT.pack(value)
+
+
+def _check(ok):
+    if not ok:
+        raise ValueError("Invalid snapshot data")
+
+
+class _Reader:
+    def __init__(self, data, magic):
+        _check(len(data) >= 12 and data[:4] == magic)
+        if _checksum(memoryview(data)[:-8]) != data[-8:]:
+            raise ValueError("Snapshot checksum mismatch")
+        self.data = data
+        self.pos = 4
+        self.end = len(data) - 8
+
+    def number(self, maximum=2**64 - 1):
+        _check(self.pos + 8 <= self.end)
+        value = _UINT.unpack_from(self.data, self.pos)[0]
+        self.pos += 8
+        _check(value <= maximum)
+        return value
+
+    def rows(self, maximum=maxsize):
+        # Even the smallest record needs eight bytes
+        return range(self.number(min(maximum, (self.end - self.pos) // 8)))
+
+    def text(self):
+        size = self.number()
+        start = self.pos
+        self.pos += size
+        _check(self.pos <= self.end)
+        return self.data[start : self.pos].decode("utf8")
+
+    def flag(self):
+        _check(self.pos < self.end and self.data[self.pos] <= 1)
+        self.pos += 1
+        return bool(self.data[self.pos - 1])
+
+    def real(self):
+        _check(self.pos + 8 <= self.end)
+        x = _REAL.unpack_from(self.data, self.pos)[0]
+        self.pos += 8
+        _check(isfinite(x))
+        return x
+
+    def reals(self, n):
+        layout = _REALS[n]
+        _check(self.pos + layout.size <= self.end)
+        values = layout.unpack_from(self.data, self.pos)
+        self.pos += layout.size
+        _check(all(map(isfinite, values)))
+        return values
+
+    def optional(self):
+        return self.real() if self.flag() else None
 
 
 class _Writer(bytearray):
@@ -188,6 +252,8 @@ def save(c):
                 out.number(evidence.count)
                 out.reals(*evidence[1:])
     if adaptive:
+        from .adaptation import _Adaptation
+
         a = a or _Adaptation(False)
         out.append(a.enabled)
         out.reals(a.time)

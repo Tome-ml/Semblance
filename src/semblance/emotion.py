@@ -1,15 +1,6 @@
 from dataclasses import dataclass
-from math import isfinite
-from sys import float_info
 
-
-def _finite(value):
-    # Committed values must fit the binary64 snapshot format
-    if type(value) is float:
-        return isfinite(value)
-    return type(value) is int and (
-        -(2**53) <= value <= 2**53 or (abs(value) <= float_info.max and float(value) == value)
-    )
+from ._snapshot import _finite as _finite
 
 
 def _unit(value: float) -> float:

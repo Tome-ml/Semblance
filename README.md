@@ -15,14 +15,14 @@
 
 </div>
 
-Semblance is character simulation and machine learning middleware for video games.
-
-An NPC can face the same choice twice and respond differently because of what happened
-the first time. Your game supplies the available actions and decides whether to follow
-the NPC's recommendation.
+Semblance provides online learning and optional character simulation for games.
+You can predict choices directly or use an `Agent` to keep state in your game's units.
+Use `Character` for NPCs whose experiences shape their emotional responses.
+Your game sets objectives and decides which actions to execute.
 
 ## Features
 
+- Agents store named values and accept observations without interpreting them.
 - Personality shapes emotional responses. An optional physiology model tracks strain and recovery.
 - NPCs recall similar encounters and form relationships through events they experience or witness.
 - You can see how much each goal and relationship contributes to an action's score.
@@ -117,6 +117,54 @@ Supply a consequence in [−1, 1] when recording a choice or resolve its token o
 when the result arrives. The default memory limit keeps up to 32 contexts and
 32 pending tokens. Evicting a context also expires its tokens. Use `PreferenceLearner`
 for categorical counts without feedback (`Preferences` in C++ uses one table per context).
+
+### Generic agents
+
+An [`Agent`](src/semblance/agent.py) can start empty. It needs no identity or psychological
+configuration. Here the game counts a delivery against a depot's backlog. The observation
+and state both use the name `stock`. Only the explicit update changes the balance.
+
+```python
+from semblance import Agent, Observation, OutcomeLearner
+
+depot = Agent(
+    {"stock": -3, "orders": 2},
+    bounds={"orders": (0, 50)},
+    learner=OutcomeLearner(["rail", "road"]),
+)
+depot.observe(Observation("delivery", {"stock": 5}, position=7))
+assert depot.get("stock") == -3
+depot.update({"orders": 1}, increments={"stock": depot.latest.values["stock"]})
+assert depot.inspect() == {"orders": 1, "stock": 2}
+
+token = depot.learner.record("rail")
+resumed = Agent.restore(depot.save())
+resumed.learner.resolve(token, 0.5)
+```
+
+Define dimensions at construction. Use `set(name, value)` or `increment(name, delta)`
+for a single change. In `update`, each name may appear only once across assignments and
+increments. Pass a mapping or a sequence of pairs. Unknown names and duplicate entries
+raise an error. Bounds are optional inclusive pairs of finite endpoints. A reversed
+range or a value outside the range is invalid. If any change fails, including arithmetic
+overflow, the entire update leaves state unchanged. `inspect()` returns a copy sorted by name.
+
+Labels and value names use 1 to 64 printable ASCII characters and cannot be blank.
+Numbers must fit a finite double exactly. Python accepts built-in floats and integers,
+excluding booleans. An observation owns a copy of its values in name order. The agent
+retains only the latest observation. Optional positions can represent turns or another
+game clock. They may repeat in call order and cannot decrease. Omitting a position
+leaves the last explicit position intact.
+
+Observations never trigger learning or select actions. If supplied, the agent owns an
+independent copy of the learner. The game decides what outcome to report and keeps any
+token it needs to match later feedback. Agent snapshots (`AG01`) include the learner's
+pending feedback and preserve the observation position even across unpositioned events.
+Python and C++ can resume each other's snapshots. Use UTF-8 for learner text.
+
+The [SDK consumer](tests/consumer/main.cpp) shows the same API in C++20. Pass increments
+as the second argument to `update`. Copy `latest()` before another observation if you
+need to keep the previous one. The pointer from `learner()` belongs to the agent.
 
 ### Character simulation
 
@@ -216,8 +264,8 @@ consequence in [−1, 1] before the token or context expires.
 
 Save character snapshots with your game's world state. Python `bytes` and C++ binary
 `std::string` use the same [SC01 through SC06 formats](src/semblance/_snapshot.py).
-Keep the current character until the new one loads successfully. Python saves learners
-as text and C++ saves them as binary data.
+Keep the current character until the new one loads successfully. Save external learners
+separately. Standalone learner saves use text in Python and binary data in C++.
 
 [release]: https://github.com/Tome-ml/Semblance/releases/latest
 

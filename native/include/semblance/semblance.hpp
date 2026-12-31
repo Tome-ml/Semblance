@@ -238,6 +238,7 @@ struct Forecast {
 
 class OutcomeLearner {
     friend struct StateAccess;
+    friend class Agent;
     struct Trace {
         uint64_t count = 0, when = 0;
         std::map<std::string, uint64_t> transitions;
@@ -280,6 +281,44 @@ public:
     }
     std::string save() const;
     static OutcomeLearner restore(std::string_view data);
+};
+
+using NamedValues = std::vector<std::pair<std::string, double>>;
+
+struct Observation {
+    std::string label;
+    NamedValues values = {};
+    std::optional<double> position = {};
+};
+
+class Agent {
+public:
+    using Bounds = std::map<std::string, std::pair<double, double>>;
+    explicit Agent(const NamedValues &initial = {}, Bounds bounds = {},
+                   std::optional<OutcomeLearner> learner = {});
+    double get(const std::string &name) const;
+    void set(const std::string &name, double value) { update({{name, value}}); }
+    void increment(const std::string &name, double delta) { update({}, {{name, delta}}); }
+    // Each dimension may appear once across both lists. Rejection leaves all values intact.
+    void update(const NamedValues &assignments, const NamedValues &increments = {});
+    std::map<std::string, double> inspect() const { return state; }
+    // Missing positions leave the last explicit position in effect. Ties use call order.
+    void observe(Observation event);
+    const std::optional<Observation> &latest() const { return last; }
+    std::optional<double> position() const { return cursor; }
+    OutcomeLearner *learner() { return model ? &*model : nullptr; }
+    const OutcomeLearner *learner() const { return model ? &*model : nullptr; }
+    std::string save() const;
+    static Agent restore(std::string_view data);
+
+private:
+    std::map<std::string, double> state;
+    Bounds bounds;
+    std::optional<Observation> last;
+    std::optional<double> cursor;
+    std::optional<OutcomeLearner> model;
+    void validate(const std::string &name, double value) const;
+    void validate_learner() const;
 };
 
 // Detached state with times in simulation seconds

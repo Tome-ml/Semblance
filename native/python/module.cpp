@@ -14,6 +14,7 @@ NB_MODULE(_semblance_native, m) {
         .def("record", &OutcomeLearner::record)
         .def("resolve", &OutcomeLearner::resolve)
         .def("pending", &OutcomeLearner::pending_feedback)
+        .def("configuration", &StateAccess::configuration)
         .def("predict",
              [forecast_type](const OutcomeLearner &o, const std::string &context,
                              const std::vector<std::string> &keys) {
@@ -30,6 +31,39 @@ NB_MODULE(_semblance_native, m) {
              })
         .def("state", &StateAccess::outcomes)
         .def_static("restore", &StateAccess::learner);
+    nb::class_<Agent>(m, "Agent")
+        .def(nb::new_([](const NamedValues &initial, Agent::Bounds bounds,
+                         const OutcomeLearner *learner) {
+                 return Agent(initial, std::move(bounds), learner ? std::optional{*learner}
+                                                                 : std::nullopt);
+             }),
+             "initial"_a, "bounds"_a, "learner"_a.none())
+        .def("get", &Agent::get)
+        .def("inspect", &Agent::inspect)
+        .def("update", &Agent::update)
+        .def("observe",
+             [](Agent &agent, std::string label, NamedValues values, std::optional<double> pos) {
+                 agent.observe({std::move(label), std::move(values), pos});
+             })
+        .def_prop_ro("position", &Agent::position)
+        .def_prop_ro("latest",
+                     [](const Agent &agent) -> nb::object {
+                         const auto &e = agent.latest();
+                         if (!e)
+                             return nb::none();
+                         return nb::module_::import_("semblance").attr("Observation")(
+                             e->label, e->values, e->position);
+                     })
+        .def_prop_ro("learner", [](Agent &agent) { return agent.learner(); },
+                     nb::rv_policy::reference_internal)
+        .def("save",
+             [](const Agent &agent) {
+                 auto bytes = agent.save();
+                 return nb::bytes(bytes.data(), bytes.size());
+             })
+        .def_static("restore", [](nb::bytes data) {
+            return Agent::restore({data.c_str(), data.size()});
+        });
     m.def("bind_character", &bind_character);
 }
 

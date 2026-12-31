@@ -61,6 +61,7 @@ struct Records {
 
 namespace semblance {
 struct StateAccess {
+    static nb::tuple configuration(const OutcomeLearner &model);
     static nb::tuple outcomes(const OutcomeLearner &model);
     static OutcomeLearner learner(nb::handle o);
     static nb::tuple adaptation(const Character &c);

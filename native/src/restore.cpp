@@ -228,6 +228,47 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
     return model;
 }
 
+Agent Agent::restore(std::string_view data) {
+    Reader in(data, "AG01");
+    NamedValues initial;
+    Bounds bounds;
+    // A name needs a length and at least one byte, followed by a double and a bounds flag
+    for (auto n = in.number(in.data.size() / 18); n; --n) {
+        auto &[name, value] = initial.emplace_back();
+        bool bounded;
+        in(name, value, bounded);
+        check(identifier(name));
+        if (bounded) {
+            auto &range = bounds[name];
+            in(range.first, range.second);
+        }
+    }
+    Agent agent(initial, std::move(bounds));
+    bool observed, learning;
+    in(observed);
+    if (observed) {
+        Observation event;
+        bool positioned;
+        in(event.label, agent.cursor, positioned);
+        if (positioned) {
+            check(agent.cursor.has_value());
+            event.position = agent.cursor;
+        }
+        for (auto n = in.number(in.data.size() / 17); n; --n) {
+            auto &[key, value] = event.values.emplace_back();
+            in(key, value);
+        }
+        agent.observe(std::move(event));
+    }
+    in(learning);
+    if (learning) {
+        agent.model = OutcomeLearner::restore(in.data);
+        agent.validate_learner();
+    } else
+        check(in.data.empty());
+    return agent;
+}
+
 bool Character::valid_context(std::string_view key) {
     return !key.empty() && utf8(key, 64);
 }

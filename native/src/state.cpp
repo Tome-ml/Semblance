@@ -1,6 +1,7 @@
 #include "serialization.hpp"
 #include <algorithm>
 #include <bit>
+#include <limits>
 
 namespace semblance {
 using namespace serialization;
@@ -97,6 +98,40 @@ std::string OutcomeLearner::save() const {
         out.number(id);
         out(item.first, item.second);
     }
+    return out.finish();
+}
+
+void Agent::validate_learner() const {
+    if (!model)
+        return;
+    // Standalone SDK learners also accept byte strings and unsigned memory limits
+    check(model->limit <= size_t(std::numeric_limits<std::ptrdiff_t>::max()));
+    for (const auto &choice : model->choices)
+        check(utf8(choice));
+    for (const auto &[context, _] : model->contexts)
+        check(utf8(context));
+}
+
+std::string Agent::save() const {
+    validate_learner();
+    Writer out{"AG01"};
+    out.number(state.size());
+    for (const auto &[name, value] : state) {
+        auto it = bounds.find(name);
+        out(name, value, it != bounds.end());
+        if (it != bounds.end())
+            out(it->second.first, it->second.second);
+    }
+    out(last.has_value());
+    if (last) {
+        out(last->label, cursor, last->position.has_value());
+        out.number(last->values.size());
+        for (const auto &[key, value] : last->values)
+            out(key, value);
+    }
+    out(model.has_value());
+    if (model)
+        out.data += model->save();
     return out.finish();
 }
 

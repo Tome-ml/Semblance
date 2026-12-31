@@ -1,0 +1,146 @@
+import math
+import pickle
+import sys
+import unittest
+from struct import pack
+
+from semblance import Agent, Character, Observation, OutcomeLearner, backend
+from semblance._snapshot import _checksum
+from semblance.agent import Agent as Reference
+
+
+class Agents(unittest.TestCase):
+    def test_empty_and_independent(self):
+        agent = Agent()
+        self.assertEqual(agent.inspect(), {})
+        self.assertIsNone(agent.latest)
+        self.assertIsNone(agent.position)
+        self.assertIsNone(agent.learner)
+        agent.update()
+        self.assertRaises(ValueError, agent.set, "new", 1)
+        self.assertRaises(ValueError, agent.get, "new")
+        self.assertEqual(Agent.restore(agent.save()).save(), agent.save())
+        self.assertEqual(Agent is Reference, backend == "python")
+        if backend == "native":
+            import _semblance_native
+
+            self.assertIsInstance(agent._core, _semblance_native.Agent)
+
+        initial = {"z": -500, "a": 2.25}
+        first, second = Agent(initial), Agent(initial)
+        initial.clear()
+        first.set("z", 1e100)
+        first.increment("a", -10)
+        first.inspect().clear()
+        self.assertEqual(list(first.inspect().items()), [("a", -7.75), ("z", 1e100)])
+        self.assertEqual(second.get("z"), -500)
+        self.assertEqual(second.save(), Agent({"a": 2.25, "z": -500}).save())
+
+    def test_invalid_definitions(self):
+        for key in ("", " ", "x\t", "x\0", "x" * 65, "é", 3):
+            self.assertRaises(ValueError, Agent, {key: 0})
+            self.assertRaises(ValueError, Observation, key)
+            self.assertRaises(ValueError, Observation, "ok", {key: 1})
+        for bad in (math.nan, math.inf, -math.inf, True, "1", 2**53 + 1, 10**400):
+            self.assertRaises(ValueError, Agent, {"v": bad})
+            self.assertRaises(ValueError, Observation, "sample", {"v": bad})
+            self.assertRaises(ValueError, Observation, "sample", position=bad)
+        duplicate = [("x", 1), ("x", 2)]
+        self.assertRaises(ValueError, Agent, duplicate)
+        self.assertRaises(ValueError, Observation, "ok", duplicate)
+        for bounds in ({"z": (0, 1)}, {"v": (1, 0)}, {"v": (0, math.inf)}, {"v": (1, 2)}):
+            self.assertRaises(ValueError, Agent, {"v": 0}, bounds=bounds)
+        self.assertRaises(TypeError, Agent, learner=object())
+        self.assertEqual(Agent({"x" * 64: 2**53}).get("x" * 64), 2**53)
+
+    def test_atomic_update(self):
+        maximum = sys.float_info.max
+        agent = Agent({"x": 0, "y": -2, "z": maximum}, bounds={"y": (-2, 2)})
+        agent.update({"x": 4}, increments={"y": 4})
+        self.assertEqual(agent.get("y"), 2)
+        agent = Agent.restore(agent.save())
+        before = agent.save()
+        for changes in (
+            {"assignments": [("x", -1), ("y", -3)]},
+            {"assignments": [("x", 5), ("x", 4)]},
+            {"assignments": {"x": 1}, "increments": {"x": 1}},
+            {"assignments": {"x": -1}, "increments": {"unknown": 1}},
+            {"increments": {"x": 1, "z": maximum}},
+            {"increments": {"x": 1, "y": 0.1}},
+            {"increments": {"x": 1, "z": math.nan}},
+        ):
+            with self.subTest(changes=changes):
+                self.assertRaises(ValueError, agent.update, **changes)
+                self.assertEqual(agent.save(), before)
+        agent.update(increments={"x": 3, "y": -4})
+        self.assertEqual(agent.inspect(), {"x": 7, "y": -2, "z": maximum})
+
+    def test_observation_ownership_and_order(self):
+        values = {"reward": 27, "balance": -5}
+        event = Observation("trade", values, -1.5)
+        values.clear()
+        agent = Agent({"balance": 10}, learner=OutcomeLearner(["trade", "hold"]))
+        agent.observe(event)
+        self.assertEqual(list(agent.latest.values), ["balance", "reward"])
+        self.assertEqual(agent.latest.values["balance"], -5)
+        with self.assertRaises(TypeError):
+            agent.latest.values["balance"] = 0
+        self.assertEqual(agent.get("balance"), 10)
+        self.assertEqual(agent.learner.predict().observations, 0)
+        agent.observe(Observation("tick", position=-1.5))
+        self.assertEqual(agent.latest.label, "tick")
+        agent.observe(Observation("pause"))
+        agent = Agent.restore(agent.save())
+        self.assertEqual(agent.latest, Observation("pause"))
+        self.assertEqual(agent.position, -1.5)
+        self.assertRaises(TypeError, agent.observe, "event")
+        self.assertRaises(ValueError, agent.observe, Observation("late", position=-2))
+        self.assertEqual(agent.latest.label, "pause")
+        agent.observe(Observation("resume", position=0))
+        self.assertEqual(agent.position, 0)
+
+    def test_feedback_survives_exchange_and_owner_lifetime(self):
+        model = OutcomeLearner(["z", "a"], memory_limit=2, decay=True)
+        token = model.record("z", context="β")
+        agent = Agent(learner=model)
+        agent.learner.record("a", 0.25, "a")
+        agent.learner.record("a", -0.5, "β")
+        self.assertEqual(model.predict("β").observations, 1)
+        restored = Reference.restore(agent.save())
+        self.assertEqual(restored.save(), agent.save())
+        other = Agent.restore(restored.save())
+        for owner in (agent, other, restored):
+            owner.learner.resolve(token, 0.75)
+            owner.learner.record("z", context="new")
+            self.assertEqual(owner.learner.predict("a").observations, 0)
+            self.assertEqual(owner.learner.predict("β").observations, 2)
+        self.assertEqual(agent.save(), restored.save())
+        self.assertEqual(agent.save(), other.save())
+        self.assertEqual(model.pending_feedback(), ((token, "β", "z"),))
+        view = pickle.loads(pickle.dumps(agent)).learner
+        view.resolve(4, 1)
+        self.assertEqual(view.predict("new").feedback, 1)
+        self.assertIsNone(agent.learner.predict("new").feedback)
+
+    def test_corrupt_snapshots(self):
+        def sealed(payload):
+            return payload + _checksum(payload)
+
+        agent = Agent({"x": 1}, learner=OutcomeLearner("ab"))
+        agent.learner.record("a")
+        snapshot = agent.save()
+        self.assertRaises(TypeError, Agent.restore, "AG01")
+        self.assertRaises(ValueError, Character.restore, snapshot)
+        entry = pack("<Qcd?", 1, b"x", 0, False)
+        for data in (
+            Character("id").save(),
+            snapshot[:-1],
+            sealed(snapshot[:-8] + b"x"),
+            sealed(b"AG02" + snapshot[4:-8]),
+            sealed(b"AG01" + b"\xff" * 8),
+            sealed(b"AG01" + pack("<Q", 2) + entry * 2 + bytes(2)),
+            sealed(b"AG01" + bytes(8) + b"\x02\x00"),
+            sealed(b"AG01" + bytes(9) + b"\x01" + sealed(b"SO01" + bytes(17) + b"\xff" * 8)),
+        ):
+            self.assertRaises(ValueError, Agent.restore, data)
+        self.assertEqual(agent.save(), snapshot)

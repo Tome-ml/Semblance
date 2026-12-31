@@ -37,6 +37,10 @@ model = OutcomeLearner.restore(model.save())
 model.resolve(token, -0.25)
 assert model.predict().feedback == -0.25
 assert PreferenceLearner("ab").observe("one", "", "a").observations == 0
+from semblance import Agent, Observation
+agent = Agent(learner=model)
+agent.observe(Observation("sample"))
+assert Agent.restore(agent.save()).learner.predict() == model.predict()
 for name in ("character", "memory", "personality", "emotion", "social", "physiology"):
     assert "semblance." + name not in sys.modules, name
 from semblance import Character, Experience

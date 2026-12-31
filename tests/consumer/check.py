@@ -26,6 +26,8 @@ assert (root / "py.typed").is_file()
 assert not dist.requires and dist.version == version
 assert set(semblance.__all__) == {
     "backend",
+    "Agent",
+    "Observation",
     "ActionRequest",
     "evaluate_batch",
     "Action",

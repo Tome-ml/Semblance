@@ -7,12 +7,15 @@ from struct import pack
 
 from semblance import (
     Action,
+    Agent,
     Character,
     Expectation,
     Experience,
     Goal,
     Interaction,
     Measurement,
+    Observation,
+    OutcomeLearner,
     Personality,
     Profile,
     SocialSignal,
@@ -64,6 +67,22 @@ def exchange(program, steps):
                 reference = ReferenceCharacter.restore(data)
                 assert reference.save() == data and reference.inspect() == actor.inspect()
             return actor
+
+        model = OutcomeLearner(["road", "rail"], decay=True)
+        model.record("road", context="west")
+        depot = Agent({"stock": -7, "offset": 0}, bounds={"stock": (-7, 100)}, learner=model)
+        depot.observe(Observation("open", position=-1))
+        depot.observe(Observation("pause"))
+        for step in range(17):
+            send(depot.save(), step)
+            if step:
+                depot.update({"offset": -step * 0.25}, increments={"stock": 3})
+                depot.observe(Observation("delivery", {"stock": 3}, step))
+                depot.learner.resolve(step, -0.25)
+                depot.learner.record("rail" if step % 2 else "road", context="west")
+            data = bytes.fromhex(process.stdout.readline())
+            assert data == depot.save()
+            depot = Agent.restore(data)
 
         for rev, encoded in enumerate(historical, 1):
             data = zlib.decompress(base64.b64decode(encoded))

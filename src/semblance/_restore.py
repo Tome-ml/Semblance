@@ -1,7 +1,6 @@
-from math import isfinite
 from sys import maxsize
 
-from ._snapshot import _REAL, _REALS, _UINT, _check_revision, _checksum
+from ._snapshot import _check_revision, _Reader
 from .actions import Goal
 from .adaptation import _MAX_ID, _Adaptation, _Trace
 from .emotion import Emotion
@@ -17,56 +16,11 @@ def _check(ok):
         raise ValueError("Inconsistent character snapshot")
 
 
-class _Reader:
+class _CharacterReader(_Reader):
     def __init__(self, data):
         _check_revision(data)
-        if len(data) < 12 or _checksum(memoryview(data)[:-8]) != data[-8:]:
-            raise ValueError("Truncated character snapshot or checksum mismatch")
+        super().__init__(data, data[:4])
         self.revision = data[3] - ord("0")
-        self.data = data
-        self.pos = 4
-        self.end = len(data) - 8
-
-    def number(self, maximum=2**64 - 1):
-        _check(self.pos + 8 <= self.end)
-        value = _UINT.unpack_from(self.data, self.pos)[0]
-        self.pos += 8
-        _check(value <= maximum)
-        return value
-
-    def rows(self, maximum=maxsize):
-        # Even the smallest record needs eight bytes
-        return range(self.number(min(maximum, (self.end - self.pos) // 8)))
-
-    def text(self):
-        size = self.number()
-        start = self.pos
-        self.pos += size
-        _check(self.pos <= self.end)
-        return self.data[start : self.pos].decode("utf8")
-
-    def flag(self):
-        _check(self.pos < self.end and self.data[self.pos] <= 1)
-        self.pos += 1
-        return bool(self.data[self.pos - 1])
-
-    def real(self):
-        _check(self.pos + 8 <= self.end)
-        x = _REAL.unpack_from(self.data, self.pos)[0]
-        self.pos += 8
-        _check(isfinite(x))
-        return x
-
-    def reals(self, n):
-        layout = _REALS[n]
-        _check(self.pos + layout.size <= self.end)
-        values = layout.unpack_from(self.data, self.pos)
-        self.pos += layout.size
-        _check(all(map(isfinite, values)))
-        return values
-
-    def optional(self):
-        return self.real() if self.flag() else None
 
     def sample(self, body):
         s = Measurement(
@@ -196,7 +150,7 @@ class _Reader:
 
 
 def restore(cls, data):
-    r = _Reader(data)
+    r = _CharacterReader(data)
     owner, learning = r.text(), r.flag()
     _check(owner.strip(" \t\n\r\v\f") and "\0" not in owner)
     outcomes = r.revision == 1 or r.flag()

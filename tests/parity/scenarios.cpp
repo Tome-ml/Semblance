@@ -294,6 +294,19 @@ void exchange() {
         for (size_t i = 1; i < input.size(); i += 2)
             bytes += char(16 * hex.find(input[i - 1]) + hex.find(input[i]));
         try {
+            if (bytes.starts_with("AG01")) {
+                auto agent = Agent::restore(bytes);
+                if (step) {
+                    agent.update({{"offset", -step * .25}}, {{"stock", 3}});
+                    agent.observe({"delivery", {{"stock", 3}}, double(step)});
+                    agent.learner()->resolve(step, -.25);
+                    agent.learner()->record(step % 2 ? "rail" : "road", {}, "west");
+                }
+                for (unsigned char b : agent.save())
+                    std::cout << hex[b >> 4] << hex[b & 15];
+                std::cout << std::endl;
+                continue;
+            }
             auto g = input == "-"
                          ? Character("guard", {.caution = .7}, true, 6, Profile{}, true, 2, true)
                          : Character::restore(bytes);

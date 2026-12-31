@@ -5,6 +5,8 @@ from functools import cache
 from math import exp, log, log1p
 from sys import maxsize
 
+from .._snapshot import _check as _check_snapshot
+from .._snapshot import _checksum, _Reader, _Writer
 from .preferences import _choices
 
 
@@ -313,6 +315,80 @@ class OutcomeLearner:
     def save(self) -> str:
         return self._encode(self._token, list(self._contexts.items()), self._pending)
 
+    def _binary(self) -> bytes:
+        """Embed the SDK's SO01 representation in a portable agent snapshot."""
+        out = _Writer(b"SO01")
+        out.number(self.memory_limit)
+        out.append(self.decay)
+        out.number(self._token)
+        out.number(len(self.choices))
+        for choice in self.choices:
+            out.text(choice)
+        out.number(len(self._contexts))
+        for name, s in sorted(self._contexts.items()):
+            out.text(name)
+            out.text(s.previous)
+            out.optional(s.feedback)
+            for n in (s.n, s.repeats, s.run, s.token):
+                out.number(n)
+            out.number(len(s.traces))
+            for key, trace in sorted(s.traces.items()):
+                out.text(key)
+                out.reals(trace.support, trace.gain, trace.losses, trace.harm)
+                out.optional(trace.latest)
+                out.number(trace.count)
+                out.number(trace.when)
+                out.number(len(trace.transitions))
+                for target, count in sorted(trace.transitions.items()):
+                    out.text(target)
+                    out.number(count)
+        out.number(len(self._pending))
+        for token, (context, choice) in self._pending.items():
+            out.number(token)
+            out.text(context)
+            out.text(choice)
+        out.extend(_checksum(out))
+        return bytes(out)
+
+    @classmethod
+    def _from_binary(cls, data: bytes) -> "OutcomeLearner":
+        reader = _Reader(data, b"SO01")
+        limit, decay, token = reader.number(maxsize), reader.flag(), reader.number(2**53 - 1)
+        choices = [reader.text() for _ in reader.rows()]
+        contexts = []
+        for _ in reader.rows(limit):
+            name, previous, feedback = reader.text(), reader.text(), reader.optional()
+            state = dict(previous=previous, feedback=feedback, traces={})
+            for key in ("n", "repeats", "run", "token"):
+                state[key] = reader.number(token)
+            for _ in reader.rows(len(choices)):
+                key = reader.text()
+                _check_snapshot(key not in state["traces"])
+                support, gain, losses, harm = reader.reals(4)
+                trace = dict(
+                    support=support,
+                    gain=gain,
+                    losses=losses,
+                    harm=harm,
+                    latest=reader.optional(),
+                    count=reader.number(token),
+                    when=reader.number(token),
+                    transitions={},
+                )
+                for _ in reader.rows(len(choices)):
+                    target = reader.text()
+                    _check_snapshot(target not in trace["transitions"])
+                    trace["transitions"][target] = reader.number(token)
+                state["traces"][key] = trace
+            contexts.append((name, state))
+        pending = [
+            (reader.number(token), [reader.text(), reader.text()]) for _ in reader.rows(limit)
+        ]
+        _check_snapshot(reader.pos == reader.end)
+        # Native maps use key order. Python evicts by the last recording token.
+        contexts.sort(key=lambda item: item[1]["token"])
+        return cls._restore(("SO01", choices, limit, decay, token, contexts, pending))
+
     def _encode(self, token, contexts, pending):
         return json.dumps(
             [
@@ -332,7 +408,15 @@ class OutcomeLearner:
     @classmethod
     def restore(cls, data: str) -> "OutcomeLearner":
         try:
-            version, choices, limit, decay, token, contexts, pending = json.loads(data)
+            fields = json.loads(data)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Invalid outcome snapshot") from exc
+        return cls._restore(fields)
+
+    @classmethod
+    def _restore(cls, fields):
+        try:
+            version, choices, limit, decay, token, contexts, pending = fields
             if (
                 not isinstance(choices, list)
                 or not isinstance(contexts, list)

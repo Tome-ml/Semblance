@@ -1,0 +1,64 @@
+import _semblance_native as _core
+
+from .agent import Agent as _Agent
+from .agent import Bounds, NamedValues, Observation, _bounds, _identifier, _values
+from .learning._native import OutcomeLearner
+
+
+class Agent(_Agent):
+    __doc__ = _Agent.__doc__
+    latest = property(lambda self: self._core.latest)
+    position = property(lambda self: self._core.position, doc=_Agent.position.__doc__)
+
+    def __init__(
+        self,
+        initial: NamedValues = (),
+        *,
+        bounds: Bounds | None = None,
+        learner: OutcomeLearner | None = None,
+    ):
+        if learner is not None and not isinstance(learner, OutcomeLearner):
+            raise TypeError("Expected an OutcomeLearner")
+        self._attach(
+            _core.Agent(
+                list(_values(initial).items()),
+                _bounds(bounds),
+                learner._core if learner is not None else None,
+            )
+        )
+
+    def _attach(self, core):
+        self._core = core
+        learner = core.learner
+        self._learner = OutcomeLearner._from_core(learner) if learner is not None else None
+
+    def get(self, name: str) -> float:
+        _identifier(name)
+        return self._core.get(name)
+
+    def inspect(self) -> dict[str, float]:
+        return self._core.inspect()
+
+    def update(self, assignments: NamedValues = (), *, increments: NamedValues = ()) -> None:
+        self._core.update(list(_values(assignments).items()), list(_values(increments).items()))
+
+    def observe(self, event: Observation) -> None:
+        if type(event) is not Observation:
+            raise TypeError("Expected an Observation")
+        self._core.observe(event.label, list(event.values.items()), event.position)
+
+    def save(self) -> bytes:
+        return self._core.save()
+
+    @classmethod
+    def restore(cls, data: bytes) -> "Agent":
+        if not isinstance(data, bytes):
+            raise TypeError("Agent.restore expects snapshot bytes")
+        agent = cls.__new__(cls)
+        agent._attach(_core.Agent.restore(data))
+        return agent
+
+
+for _name, _method in vars(Agent).items():
+    if not _name.startswith("_") and callable(_method):
+        _method.__doc__ = getattr(_Agent, _name).__doc__

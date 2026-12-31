@@ -22,6 +22,9 @@ control. The addon has hot reload disabled, so close Godot before replacing it.
 Use the standard single-precision build of Godot 4.7.x on x86_64 Linux or Windows.
 The bindings target the 4.7 API. The export tests run on Godot 4.7.2 with matching templates.
 
+The addon exposes character simulation and independent choice prediction. The
+[generic agent API](../../README.md#generic-agents) is available in Python and C++ only.
+
 Windows requires the x64 Visual C++ 2015-2022 Redistributable. The Linux library is built
 on Ubuntu 24.04 with glibc 2.39. Compatibility with older Linux distributions is unverified.
 

@@ -9,6 +9,7 @@ project(Semblance VERSION ${CMAKE_MATCH_1} LANGUAGES CXX)
 include(CMakePackageConfigHelpers)
 
 add_library(semblance STATIC
+  native/src/agent.cpp
   native/src/character.cpp
   native/src/physiology.cpp
   native/src/decisions.cpp

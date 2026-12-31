@@ -35,6 +35,14 @@ static bool checkpoint() {
 int main() {
     if (!checkpoint())
         return 1;
+    semblance::Agent depot({{"stock", -3}}, {}, semblance::OutcomeLearner({"rail", "road"}));
+    depot.observe({"delivery", {{"stock", 5}}, 7});
+    depot.increment("stock", depot.latest()->values.front().second);
+    auto token = depot.learner()->record("rail");
+    auto resumed = semblance::Agent::restore(depot.save());
+    resumed.learner()->resolve(token, .5);
+    if (resumed.get("stock") != 2 || resumed.learner()->predict().feedback != .5)
+        return 1;
     semblance::Character actor("Mira", {}, true);
     const auto decision = actor.respond({10, "river", -0.1, 0.2});
     actor.learn("river", true);

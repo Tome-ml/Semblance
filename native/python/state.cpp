@@ -4,6 +4,10 @@ namespace semblance {
 using namespace nb::literals;
 using namespace binding;
 
+nb::tuple StateAccess::configuration(const OutcomeLearner &model) {
+    return nb::make_tuple(nb::tuple(nb::cast(model.choices)), model.limit, model.decay);
+}
+
 // Subsystem restores must leave unrelated character state intact
 // Validate replacements before modifying the live tables
 nb::tuple StateAccess::outcomes(const OutcomeLearner &model) {

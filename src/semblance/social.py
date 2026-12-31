@@ -4,24 +4,13 @@ from math import ceil
 from sys import float_info
 from typing import NamedTuple
 
+from .agent import _identifier as _identifier
 from .emotion import _unit
 from .memory import _SOCIAL_STIMULUS, Experience, _remember
 from .physiology import valid
 
 _LIMIT = 64
 _MAX_COUNT = 2**53 - 1
-
-
-def _identifier(name, owner=None):
-    if (
-        type(name) is not str
-        or not 1 <= len(name) <= 64
-        or not name.isascii()
-        or not name.isprintable()
-        or not name.strip()
-        or name == owner
-    ):
-        raise ValueError("Expected a distinct nonblank ID of up to 64 printable ASCII characters")
 
 
 @dataclass(frozen=True, slots=True)

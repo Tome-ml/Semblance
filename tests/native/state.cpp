@@ -1,6 +1,52 @@
 #include "checks.hpp"
 
+static void check_agent() {
+    Agent empty;
+    check(empty.inspect().empty() && !empty.latest() && !empty.position() && !empty.learner());
+    rejects([&] { empty.set("new", 1); });
+    rejects([] { Agent({{"x", 1}, {"x", 2}}); });
+    rejects([] { Agent({{" ", 1}}); });
+    rejects([] { Agent({{"a", 0}}, {{"a", {1, -1}}}); });
+    rejects([] { Agent({}, {{"a", {0, 1}}}); });
+    const double maximum = std::numeric_limits<double>::max();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    OutcomeLearner learner({"east", "west"});
+    Agent agent({{"x", -10}, {"z", maximum}}, {{"x", {-10, 10}}}, learner);
+    agent.update({{"z", -maximum}}, {{"x", 20}});
+    Observation event{"east", {{"z", 0}, {"x", -2}}, -1};
+    agent.observe(event);
+    event.values.clear();
+    check(agent.latest()->values.front().first == "x" && agent.get("x") == 10);
+    check(agent.learner()->predict().observations == 0);
+    auto token = agent.learner()->record("west");
+    check(learner.pending_feedback().empty());
+    agent.observe({"tie", {}, -1});
+    agent.observe({"gap"});
+    auto saved = agent.save();
+    auto copy = Agent::restore(saved);
+    check(copy.position() == -1 && !copy.latest()->position && copy.latest()->label == "gap");
+    rejects([&] { copy.observe({"early", {}, -2}); });
+    rejects([&] { copy.observe({"", {}, 4}); });
+    rejects([&] { copy.observe({"cue", {{"v", 0}, {"v", 1}}, 4}); });
+    rejects([&] { copy.observe({"cue", {{"v", nan}}, 4}); });
+    rejects([&] { copy.observe({"cue", {}, nan}); });
+    rejects([&] { copy.update({{"x", -1}}, {{"z", -maximum}}); });
+    rejects([&] { copy.update({{"x", -1}, {"z", nan}}); });
+    rejects([&] { copy.update({{"x", -1}}, {{"x", 1}}); });
+    rejects([&] { copy.update({{"z", 100}}, {{"x", 1}}); });
+    rejects([&] { copy.update({{"x", -1}, {"unknown", 0}}); });
+    check(copy.save() == saved);
+    copy.increment("x", -20);
+    copy.learner()->resolve(token, .5);
+    check(copy.get("x") == -10 && agent.save() == saved);
+    rejects([&] { Character::restore(saved); });
+    rejects([&] { Agent::restore(Character("actor").save()); });
+    set_number(saved, 4, UINT64_MAX);
+    rejects([&] { Agent::restore(saved); });
+}
+
 void check_state(bool compare) {
+    check_agent();
     Character repeated("guard", {}, false, 2);
     for (auto place : {"A", "B", "A"})
         repeated.observe({.time = 0, .label = "bell", .location = place});

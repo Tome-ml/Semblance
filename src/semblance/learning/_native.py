@@ -50,14 +50,13 @@ class OutcomeLearner(_Owner, _Outcomes):
 
     @classmethod
     def restore(cls, data: str) -> "OutcomeLearner":
-        state = _Outcomes.restore(data)
+        return cls._from_core(_core.Outcomes.restore(_Outcomes.restore(data)))
+
+    @classmethod
+    def _from_core(cls, core):
         model = cls.__new__(cls)
-        model._choices, model._limit, model._decay = (
-            state.choices,
-            state.memory_limit,
-            state.decay,
-        )
-        model._core = _core.Outcomes.restore(state)
+        model._choices, model._limit, model._decay = core.configuration()
+        model._core = core
         return model
 
 
