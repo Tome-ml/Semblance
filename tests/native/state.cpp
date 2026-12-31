@@ -252,6 +252,8 @@ void check_state(bool compare) {
     check(binary.probability() < 1 && binary.uncertainty() > 0);
     if (compare)
         row(binary.probability(), binary.uncertainty());
+    rejects([] { Preferences(SIZE_MAX); });
+    rejects([] { Preferences(2, -1); });
     auto full = Preferences(2).save();
     set_number(full, 12, max_count);
     set_number(full, 20, std::bit_cast<uint64_t>(double(max_count)));

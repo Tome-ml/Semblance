@@ -14,8 +14,10 @@ Expectation Expectation::updated(bool outcome, double retention, double weight) 
     return {adverse * retention + weight * outcome, support * retention + weight, observations + 1};
 }
 
-Preferences::Preferences(size_t categories, double r) : weights(categories), retention(r) {
-    require(categories >= 2 && valid(r));
+Preferences::Preferences(size_t categories, double r) : retention(r) {
+    require(categories >= 2 && categories <= weights.max_size() && valid(r),
+            "Expected a valid category count of at least two and retention in [0, 1]");
+    weights.resize(categories);
 }
 
 Preference Preferences::predict() const {
