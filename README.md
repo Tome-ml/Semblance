@@ -15,38 +15,17 @@
 
 </div>
 
-Semblance provides online learning and optional character simulation for games.
-You can predict choices directly or use an `Agent` to keep state in your game's units.
-Use `Character` for NPCs whose experiences shape their emotional responses.
-Your game sets objectives and decides which actions to execute.
+Semblance learns from choices as they happen. Give it a set of options and it can
+[predict the next choice](#independent-learning) from previous decisions and their
+consequences. Your game supplies the objective and decides what to execute.
 
-## Features
+The learners run locally in Python or C++20 without a game engine. Use an
+[agent](#generic-agents) to keep state in your own units. For NPCs whose reactions
+depend on personality and past encounters, use a [character](#character-simulation).
 
-- Agents store named values and accept observations without interpreting them.
-- Personality shapes emotional responses. An optional physiology model tracks strain and recovery.
-- NPCs recall similar encounters and form relationships through events they experience or witness.
-- You can see how much each goal and relationship contributes to an action's score.
-- Bayesian learning runs locally. Choice prediction and behavioral adaptation are experimental.
-
-## Example
-
-In the [court example](examples/court.py), Martin advises a duke who wants to collect a tax.
-Alice and Robert each offer to vote for Martin's nominee if he backs their petitions for
-tax relief. Martin wants more influence on the council, but he risks losing the duke's
-confidence by supporting either petition.
-
-| Courtier | Previous promise | Trust | Martin's recommendation |
-| --- | --- | ---: | --- |
-| Alice | Unknown | 0.000 | Support |
-| Robert | Unknown | 0.000 | Support |
-| Alice | Broken | −0.333 | Defer |
-| Alice | Kept | 0.000 | Support |
-
-Alice's broken promise has no effect on Martin's trust in Robert. Learning is off
-during the vote. Disabling recall changes the scores but leaves the relationships and
-recommendations intact.
-
-[Run the replay](#python) or add `--play` to petition Martin yourself.
+The examples here use the 0.10 API. For an earlier release, use the README at
+its tag. The [Godot addon](integrations/godot/README.md) targets Godot 4.7.x on
+Windows and Linux x86-64.
 
 ## Getting started
 
@@ -325,9 +304,10 @@ The [tax audit](examples/court.py) demonstrates two experimental features. With
 `adaptation=True`, give tagged cues strictly increasing positive `adaptation_id` values.
 Call `resolve_adaptation` before the next tagged cue with the same label.
 
-For [choice prediction](src/semblance/learning/outcomes.py), record the action actually
-taken. Save the learner and pending token separately. Resolve each token once with a
-consequence in [−1, 1] before the token or context expires.
+`respond_choice` uses the event label as the choice and its location as the context.
+With character learning enabled, it records the choice and adjusts initiative using
+the prediction from before the event. It returns a decision without a feedback
+token. For delayed feedback, call `respond` and `learner.record` separately.
 
 </details>
 
@@ -340,6 +320,46 @@ The learner writes `SO02` when forgetting leaves a gap in the recording sequence
 that `SO01` cannot represent. Older readers require `SO01`.
 
 [release]: https://github.com/Tome-ml/Semblance/releases/latest
+
+## Example
+
+In the [court example](examples/court.py), Martin advises a duke who wants to collect a tax.
+Alice and Robert each offer to vote for Martin's nominee if he backs their petitions for
+tax relief. Martin wants more influence on the council, but he risks losing the duke's
+confidence by supporting either petition.
+
+| Courtier | Previous promise | Trust | Martin's recommendation |
+| --- | --- | ---: | --- |
+| Alice | Unknown | 0.000 | Support |
+| Robert | Unknown | 0.000 | Support |
+| Alice | Broken | −0.333 | Defer |
+| Alice | Kept | 0.000 | Support |
+
+Alice's broken promise has no effect on Martin's trust in Robert. Learning is off
+during the vote. Disabling recall changes the scores but leaves the relationships and
+recommendations intact.
+
+[Run the replay](#python) or add `--play` to petition Martin yourself.
+
+## Design and limits
+
+Semblance originally modeled how past encounters affect an NPC's next response.
+A familiar cue can lose its impact, while a
+remembered injury can make it feel more dangerous. The [appraisal rules](src/semblance/appraisal.py)
+combine those effects with personality. Their weights are game design heuristics.
+The [continuity study](evaluation/protocols/continuity.json) compares predictions with
+recorded behavior and ratings. It cannot establish how a character ought to feel.
+
+In the [transfer evaluation](evaluation/results/learning.json), adding earlier outcomes
+improved mean next-choice accuracy over the immediate feedback model by about
+0.3 percentage points with and without decay. Both variants fell short of the
+[one-point requirement](evaluation/protocols/learning.json), and both adjusted
+intervals included zero. Choice prediction remains experimental.
+
+The host defines what counts as an observation and when time advances. A learner
+only sees the records you give it. Keep separate histories for unrelated decisions.
+The Python implementation serves as a reference for the C++ SDK. Godot translates
+engine values at the addon boundary and calls the SDK.
 
 ## Built with Semblance
 
