@@ -52,6 +52,16 @@ void SemblanceCharacter::_bind_methods() {
     ClassDB::bind_method(D_METHOD("restore", "snapshot"), &SemblanceCharacter::restore);
 }
 
+void SemblancePreferences::_bind_methods() {
+    ClassDB::bind_method(D_METHOD("get_last_error"), &SemblancePreferences::get_last_error);
+    ClassDB::bind_method(D_METHOD("configure", "categories", "retention"),
+                         &SemblancePreferences::configure, DEFVAL(1.0));
+    ClassDB::bind_method(D_METHOD("predict"), &SemblancePreferences::predict);
+    ClassDB::bind_method(D_METHOD("observe", "choice"), &SemblancePreferences::observe);
+    ClassDB::bind_method(D_METHOD("save"), &SemblancePreferences::save);
+    ClassDB::bind_method(D_METHOD("restore", "snapshot"), &SemblancePreferences::restore);
+}
+
 void SemblanceOutcomeLearner::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_last_error"), &SemblanceOutcomeLearner::get_last_error);
     ClassDB::bind_method(D_METHOD("configure", "choices", "memory_limit", "decay"),
@@ -62,6 +72,8 @@ void SemblanceOutcomeLearner::_bind_methods() {
                          &SemblanceOutcomeLearner::record, DEFVAL(Variant()), DEFVAL(""));
     ClassDB::bind_method(D_METHOD("resolve", "token", "consequence"),
                          &SemblanceOutcomeLearner::resolve);
+    ClassDB::bind_method(D_METHOD("forget", "context"), &SemblanceOutcomeLearner::forget,
+                         DEFVAL(""));
     ClassDB::bind_method(D_METHOD("pending_feedback"), &SemblanceOutcomeLearner::pending_feedback);
     ClassDB::bind_method(D_METHOD("save"), &SemblanceOutcomeLearner::save);
     ClassDB::bind_method(D_METHOD("restore", "snapshot"), &SemblanceOutcomeLearner::restore);
@@ -92,6 +104,7 @@ static void initialize(ModuleInitializationLevel level) try {
     GDREGISTER_CLASS(SemblanceProfile);
     GDREGISTER_CLASS(SemblanceAction);
     GDREGISTER_CLASS(SemblanceGoal);
+    GDREGISTER_CLASS(SemblancePreferences);
     GDREGISTER_CLASS(SemblanceOutcomeLearner);
     GDREGISTER_CLASS(SemblanceCharacter);
 } catch (...) {

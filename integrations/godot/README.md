@@ -1,8 +1,28 @@
 # Semblance for Godot
 
+Predict a player's next choice from earlier rounds. Call this code inside a method
+after [installing the addon](#installation). The learner is a `RefCounted` object.
+Keep it between calls. It needs no scene or simulation clock.
+
+```gdscript
+var routes := SemblanceOutcomeLearner.new()
+if not routes.configure(["bridge", "tunnel", "ferry"]):
+    push_error(routes.get_last_error())
+    return
+var forecast := routes.predict("rush", ["bridge", "tunnel"])
+print(forecast.probabilities)  # Each open route starts at 0.5
+var token := routes.record("tunnel", null, "rush")
+if token == 0:
+    push_error(routes.get_last_error())
+    return
+```
+
+The game recorded the player's actual route. It decides which routes are available
+and what the trip was worth. The prediction leaves the history unchanged.
+
 ## Installation
 
-Download `Semblance-<version>-Godot.zip` from
+Download `Semblance-<version>-Godot.zip` for Semblance 0.10.0 or later from
 [Releases](https://github.com/Tome-ml/Semblance/releases/latest). Close the editor and
 extract the ZIP beside `project.godot`. Godot loads the extension automatically when you
 reopen the project. To check the installation, look for `SemblanceProfile` in
@@ -22,19 +42,77 @@ control. The addon has hot reload disabled, so close Godot before replacing it.
 Use the standard single-precision build of Godot 4.7.x on x86_64 Linux or Windows.
 The bindings target the 4.7 API. The export tests run on Godot 4.7.2 with matching templates.
 
-The addon exposes character simulation and independent choice prediction. The
-[generic agent API](../../README.md#generic-agents) is available in Python and C++ only.
-
 Windows requires the x64 Visual C++ 2015-2022 Redistributable. The Linux library is built
 on Ubuntu 24.04 with glibc 2.39. Compatibility with older Linux distributions is unverified.
 
-## Configure the advisor
+## Independent learning
+
+Configure at least two distinct, nonempty choice names. Pass an `Array` or
+`PackedStringArray`. Omit the context to share one history, or use a string to keep
+histories separate. Omit the available list to predict over all configured choices.
+An explicit list must contain at least one known choice and no duplicates.
+
+The [choice model](../../README.md#independent-learning) predicts what the player
+will pick. Its `expected` values estimate past consequences, with `null` for a choice
+without evidence. A common choice can have a poor outcome.
+
+### Feedback and saves
+
+Continue the route example. Save the token alongside the bytes until the trip ends.
+Use `FileAccess.store_buffer` to write the bytes to a file and
+`FileAccess.get_file_as_bytes` to read them back.
+
+```gdscript
+var pending := routes.save()
+var resumed := SemblanceOutcomeLearner.new()
+if not resumed.restore(pending) or not resumed.resolve(token, 0.75):
+    push_error(resumed.get_last_error())
+    return
+if resumed.record("bridge", -0.25, "rush") == 0:
+    push_error(resumed.get_last_error())
+    return
+print(resumed.predict("rush").expected.tunnel)  # 0.375
+```
+
+Map consequences to [−1, 1]. Zero counts as feedback. Pass a known consequence
+directly to `record`. Otherwise pass `null` and resolve the token once on the same
+learner or its restored copy. `pending_feedback()` lists outstanding tokens in order.
+The latest consequence appears in `feedback` until another record in that context
+folds it into the estimate. Older feedback enters the estimate on arrival.
+
+`configure(choices, memory_limit, decay)` defaults to 32 contexts and 32 pending
+tokens. A new context at capacity displaces the least recently recorded one.
+A new pending token at capacity displaces the oldest token. Evicting a context or
+calling `forget(context)` expires its pending tokens. Set `decay` to true to retain
+95% of earlier evidence per update to an action's outcome history.
+
+### Counting choices without consequences
+
+Use one `SemblancePreferences` per context for categorical counts. Give it at least
+two categories, indexed from zero. Each starts with one permanent prior count.
+`observe` returns the prediction from before the observation. It multiplies previous
+observed counts by `retention` (0 to 1, default 1) before adding the new count.
+
+```gdscript
+var modes := SemblancePreferences.new()
+if not modes.configure(2, 0.5):
+    push_error(modes.get_last_error())
+    return
+var prior := modes.observe(1)
+print(prior.probabilities, modes.predict().probabilities)
+```
+
+The prediction includes the observation count and retained evidence. The arrays
+`uncertainty` and `majority_lower_bound` use the same indices as `probabilities`.
+Keep the index mapping with your game data when saving this table.
+
+## Optional character simulation
 
 For the [court example](../../README.md#example), create a `SemblanceProfile` in the
 inspector or in code. Each `SemblanceCharacter` copies its settings and keeps its own
 memories. Hold a reference to the character for as long as the NPC is active.
 
-Run the snippets in order on the main thread, inside a method such as `_ready()`.
+Run the following snippets in order on the main thread inside a method such as `_ready()`.
 A memory limit of zero keeps every experience. To track strain and recovery, set
 `profile.physiology_enabled` before you configure the character.
 
@@ -155,35 +233,17 @@ positive `adaptation_id` greater than the last one. Tagged outcomes train this m
 If feedback arrives later, call `resolve_adaptation(id, time, adverse)` before the next tagged
 cue with the same label.
 
-For experimental choice prediction, enable learning and pass `learner` and `context`
-in the evaluation options. Set `influence` in [0, 1] to weight the prediction.
-
-In the tax audit, the duke orders a hearing. Record the executed action and keep its
-token with the learner's save until the outcome is known.
-
-```gdscript
-var learner := SemblanceOutcomeLearner.new()
-if not learner.configure(["support", "defer"]):
-    push_error(learner.get_last_error())
-    return
-var token := learner.record("support", null, "audit")
-if token == 0:
-    push_error(learner.get_last_error())
-    return
-var saved := learner.save()
-var resumed := SemblanceOutcomeLearner.new()
-if not resumed.restore(saved) or not resumed.resolve(token, 0.5):
-    push_error(resumed.get_last_error())
-    return
-```
-
-Resolve each token once with a consequence in [−1, 1] before the learner evicts it or its context.
+To use choice prediction in a character's evaluation, enable learning on the profile
+and pass a `SemblanceOutcomeLearner` and `context` in the evaluation options. Configure
+the learner with the available action names. Character influence is limited to [0, 1].
+Record the executed action as in [Feedback and saves](#feedback-and-saves).
 
 ## Saving and restoring
 
 Save the character's `PackedByteArray` separately from the learner's. Godot uses the
-same character snapshot format as Python and C++. For learner saves, Godot uses the
-SDK's binary format.
+same character snapshot format as Python and C++. Learners use the SDK's binary
+formats. Python's `OutcomeLearner.restore` accepts the route learner's bytes directly.
+Use `save_bytes()` in Python for the return trip.
 
 ```gdscript
 var snapshot := martin.save()

@@ -97,6 +97,20 @@ Dictionary decision(const sim::Decision &d) {
                    {"initiative", d.initiative}});
 }
 
+Dictionary preference(const sim::Preference &prediction) {
+    PackedFloat64Array probabilities, uncertainty, lower_bound;
+    for (size_t i = 0; i < prediction.probabilities.size(); ++i) {
+        probabilities.append(prediction.probabilities[i]);
+        uncertainty.append(prediction.uncertainty(i));
+        lower_bound.append(prediction.majority_lower_bound(i));
+    }
+    return fields({{"probabilities", probabilities},
+                   {"observations", prediction.observations},
+                   {"evidence", prediction.evidence},
+                   {"uncertainty", uncertainty},
+                   {"majority_lower_bound", lower_bound}});
+}
+
 Dictionary expectation(const sim::Expectation &e) {
     return fields({{"adverse", e.adverse},
                    {"observations", e.observations},

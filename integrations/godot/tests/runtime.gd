@@ -17,14 +17,67 @@ func round_trip(resource: Resource) -> Resource:
     return ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
 
 
+func independent_learning(reference: PackedStringArray):
+    var routes := SemblanceOutcomeLearner.new()
+    check(routes.configure(["bridge", "tunnel", "ferry"], 2, true))
+    var open := PackedStringArray(["bridge", "tunnel"])
+    var forecast := routes.predict("rush", open)
+    check(forecast.probabilities.bridge == 0.5 and forecast.expected.bridge == null)
+    check(routes.predict("rush", []).is_empty() and not routes.get_last_error().is_empty())
+    var token := routes.record("tunnel", null, "rush")
+    var expired := routes.record("bridge", null, "practice")
+    check(routes.forget("practice") and not routes.forget("practice"))
+    check(routes.get_last_error().is_empty())
+    var pending := FileAccess.get_file_as_bytes("res://routes.bin")
+    check(routes.save() == pending)
+    check(not routes.resolve(expired, 1) and routes.save() == pending)
+    check(routes.pending_feedback() == [{"token": token, "choice": "tunnel", "context": "rush"}])
+    var copy := SemblanceOutcomeLearner.new()
+    check(copy.restore(pending))
+    check(copy.record("tunnel", 1.01, "rush") == 0 and copy.save() == pending)
+    check(copy.resolve(token, 0.75))
+    check(copy.predict("rush").feedback == 0.75)
+    check(copy.record("bridge", -0.25, "rush") == 3)
+    forecast = copy.predict("rush", open)
+    check(abs(forecast.probabilities.tunnel - reference[3].to_float()) < 1e-12)
+    check(forecast.expected.tunnel == reference[4].to_float() and forecast.evidence.tunnel == 1)
+    check(copy.save() == FileAccess.get_file_as_bytes("res://resolved.bin"))
+    check(routes.save() == pending)
+    check(routes.configure(["a", " "]) and routes.record(" ") == 1 and routes.forget())
+
+    var modes := SemblancePreferences.new()
+    check(modes.predict().is_empty() and not modes.get_last_error().is_empty())
+    check(modes.configure(2, 0.5))
+    var prior := modes.observe(1)
+    check(prior.observations == 0 and prior.probabilities == PackedFloat64Array([0.5, 0.5]))
+    var saved := FileAccess.get_file_as_bytes("res://modes.bin")
+    check(modes.save() == saved)
+    check(not modes.configure(1) and not modes.configure(2, NAN))
+    check(modes.observe(true).is_empty() and modes.observe(2).is_empty())
+    check(not modes.restore(pending) and modes.save() == saved)
+    modes = SemblancePreferences.new()
+    check(modes.restore(saved))
+    var prediction := modes.predict()
+    check(prediction.observations == 1 and prediction.probabilities[1] == 2.0 / 3)
+    check(prediction.uncertainty[1] > 0 and prediction.majority_lower_bound[0] == 0)
+    check(modes.observe(0) == prediction and modes.predict().evidence == 1.5)
+    check(modes.save() == FileAccess.get_file_as_bytes("res://discounted.bin"))
+
+
 func _ready():
     var reference := FileAccess.get_file_as_string("res://reference.txt").strip_edges().split("\n")
-    if reference.size() != 3 or not reference[1].is_valid_float() or not reference[2].is_valid_float():
+    if reference.size() != 5:
         push_error("Missing or invalid native reference")
         get_tree().quit(1)
         return
+    for value in reference.slice(1):
+        if not value.is_valid_float():
+            push_error("Invalid native reference value")
+            get_tree().quit(1)
+            return
+    independent_learning(reference)
     for type in ["SemblanceProfile", "SemblanceAction", "SemblanceGoal",
-                 "SemblanceOutcomeLearner", "SemblanceCharacter"]:
+                 "SemblanceOutcomeLearner", "SemblancePreferences", "SemblanceCharacter"]:
         check(ClassDB.can_instantiate(type))
     var saved_profile: SemblanceProfile = get_meta("profile")
     check(saved_profile.caution == 0.7 and saved_profile.half_life == 60.0)

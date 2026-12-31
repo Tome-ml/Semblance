@@ -61,6 +61,26 @@ public:
     sim::Goal goal() const;
 };
 
+class SemblancePreferences : public RefCounted {
+    GDCLASS(SemblancePreferences, RefCounted)
+
+protected:
+    static void _bind_methods();
+
+private:
+    std::unique_ptr<sim::Preferences> model;
+    String error;
+    sim::Preferences &preferences() const;
+
+public:
+    String get_last_error() const { return error; }
+    bool configure(const Variant &categories, const Variant &retention);
+    Dictionary predict();
+    Dictionary observe(const Variant &choice);
+    PackedByteArray save();
+    bool restore(const Variant &data);
+};
+
 class SemblanceOutcomeLearner : public RefCounted {
     GDCLASS(SemblanceOutcomeLearner, RefCounted)
 
@@ -78,6 +98,7 @@ public:
     Dictionary predict(const Variant &context, const Variant &available);
     int64_t record(const Variant &choice, const Variant &consequence, const Variant &context);
     bool resolve(const Variant &token, const Variant &consequence);
+    bool forget(const Variant &context);
     Array pending_feedback();
     PackedByteArray save();
     bool restore(const Variant &data);
@@ -147,6 +168,7 @@ Dictionary personality(const sim::Personality &p);
 Dictionary physiology(const sim::Profile &p);
 Dictionary emotion(const sim::Emotion &e);
 Dictionary decision(const sim::Decision &d);
+Dictionary preference(const sim::Preference &prediction);
 Dictionary evaluation(const sim::ActionEvaluation &result);
 Dictionary relationship(const sim::Relationship &r);
 Dictionary expectation(const sim::Expectation &e);

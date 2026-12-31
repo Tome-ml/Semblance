@@ -43,7 +43,7 @@ std::vector<std::string> choices(const Variant &v) {
     std::vector<std::string> result;
     result.reserve(items.size());
     for (const Variant &choice : items)
-        result.push_back(text(choice, "choice"));
+        result.push_back(text(choice, "choice", true));
     return result;
 }
 
@@ -105,6 +105,37 @@ sim::ActionEvaluation evaluate(const sim::Character &character, const Variant &d
 }
 } // namespace
 
+sim::Preferences &SemblancePreferences::preferences() const {
+    if (!model)
+        throw std::logic_error("Configure or restore the preferences first");
+    return *model;
+}
+
+bool SemblancePreferences::configure(const Variant &categories, const Variant &retention) {
+    return checked(error, "configure", [&] {
+        model = std::make_unique<sim::Preferences>(integer(categories, "categories"),
+                                                   number(retention, "retention"));
+        return true;
+    });
+}
+
+Dictionary SemblancePreferences::predict() {
+    return checked(error, "predict", [&] { return preference(preferences().predict()); });
+}
+
+Dictionary SemblancePreferences::observe(const Variant &choice) {
+    return checked(error, "observe",
+                   [&] { return preference(preferences().observe(integer(choice, "choice"))); });
+}
+
+PackedByteArray SemblancePreferences::save() {
+    return checked(error, "save", [&] { return bytes(preferences().save()); });
+}
+
+bool SemblancePreferences::restore(const Variant &data) {
+    return checked(error, "restore", [&] { return restore_state(data, model); });
+}
+
 sim::OutcomeLearner &SemblanceOutcomeLearner::learner() const {
     if (!model)
         throw std::logic_error("Configure or restore the learner first");
@@ -127,12 +158,13 @@ Dictionary SemblanceOutcomeLearner::predict(const Variant &context, const Varian
                             ? learner().predict(key)
                             : learner().predict(key, choices(available));
         Dictionary probabilities, evidence, expected;
-        for (const auto &[name, p] : forecast.probabilities)
-            probabilities[string(name)] = p;
-        for (const auto &[name, x] : forecast.evidence)
-            evidence[string(name)] = x;
-        for (const auto &[name, x] : forecast.expected)
-            expected[string(name)] = x ? Variant(*x) : Variant();
+        for (const auto &[name, p] : forecast.probabilities) {
+            const String choice = string(name);
+            probabilities[choice] = p;
+            evidence[choice] = forecast.evidence.at(name);
+            const auto &estimate = forecast.expected.at(name);
+            expected[choice] = estimate ? Variant(*estimate) : Variant();
+        }
         return fields(
             {{"probabilities", probabilities},
              {"expected", expected},
@@ -147,7 +179,7 @@ Dictionary SemblanceOutcomeLearner::predict(const Variant &context, const Varian
 int64_t SemblanceOutcomeLearner::record(const Variant &choice, const Variant &consequence,
                                         const Variant &context) {
     return checked(error, "record", [&] {
-        return learner().record(text(choice, "choice"), optional(consequence, "consequence"),
+        return learner().record(text(choice, "choice", true), optional(consequence, "consequence"),
                                 text(context, "context", true));
     });
 }
@@ -157,6 +189,10 @@ bool SemblanceOutcomeLearner::resolve(const Variant &token, const Variant &conse
         learner().resolve(integer(token, "token"), number(consequence, "consequence"));
         return true;
     });
+}
+
+bool SemblanceOutcomeLearner::forget(const Variant &context) {
+    return checked(error, "forget", [&] { return learner().forget(text(context, "context", true)); });
 }
 
 Array SemblanceOutcomeLearner::pending_feedback() {

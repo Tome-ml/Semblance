@@ -36,4 +36,22 @@ int main() {
     std::ofstream("continued.bin", std::ios::binary) << guard.save();
     guard.observe({7, std::string("a\0b", 3), 0, 0});
     std::ofstream("embedded-null.bin", std::ios::binary) << guard.save();
+
+    OutcomeLearner routes({"bridge", "tunnel", "ferry"}, 2, true);
+    auto token = routes.record("tunnel", {}, "rush");
+    routes.record("bridge", {}, "practice");
+    routes.forget("practice");
+    std::ofstream("routes.bin", std::ios::binary) << routes.save();
+    routes.resolve(token, .75);
+    routes.record("bridge", -.25, "rush");
+    const auto forecast = routes.predict("rush", {"bridge", "tunnel"});
+    std::cout << forecast.probabilities.at("tunnel") << '\n'
+              << *forecast.expected.at("tunnel") << '\n';
+    std::ofstream("resolved.bin", std::ios::binary) << routes.save();
+
+    Preferences modes(2, .5);
+    modes.observe(1);
+    std::ofstream("modes.bin", std::ios::binary) << modes.save();
+    modes.observe(0);
+    std::ofstream("discounted.bin", std::ios::binary) << modes.save();
 }
