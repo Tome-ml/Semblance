@@ -16,7 +16,8 @@ Agent::Agent(const NamedValues &initial, Bounds limits, std::optional<OutcomeLea
     for (const auto &[key, range] : bounds)
         require(state.contains(key) && std::isfinite(range.first) && std::isfinite(range.second),
                 "Expected finite bounds for an existing dimension");
-    validate_learner();
+    if (model)
+        model->validate_portable();
 }
 
 void Agent::validate(const std::string &name, double value) const {

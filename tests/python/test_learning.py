@@ -3,6 +3,7 @@ import math
 import unittest
 from dataclasses import replace
 from decimal import Decimal
+from struct import pack
 
 from semblance import (
     Character,
@@ -11,6 +12,7 @@ from semblance import (
     Personality,
     Profile,
 )
+from semblance._snapshot import _checksum
 
 
 class OutcomeLearning(unittest.TestCase):
@@ -149,6 +151,29 @@ class OutcomeLearning(unittest.TestCase):
         )
         self.assertEqual(full.save(), before)
         self.assertEqual((actor.experience_count, actor.physiology.time), (0, 1))
+
+    def test_snapshot_cannot_assign_feedback_before_the_choice(self):
+        model = OutcomeLearner("ab")
+        model.record("a", 1)
+        model.record("b")
+        model.record("a", 0)
+        saved = model.save()
+        fields = json.loads(saved)
+        fields[-1][0][0] = 1
+        self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(fields))
+        repeated = saved.replace('"n":3', '"n":0,"n":3')
+        self.assertRaises(ValueError, OutcomeLearner.restore, repeated)
+        binary = model.save_bytes()
+        for payload in (
+            binary[:-33] + pack("<Q", 1) + binary[-25:-8],
+            binary[:4] + pack("<Q", 2**63) + binary[12:-8],
+            binary[:-8].replace(b"a", b"\xff"),
+        ):
+            self.assertRaises(ValueError, OutcomeLearner.restore, payload + _checksum(payload))
+        for data in (binary, saved.encode()):
+            restored = OutcomeLearner.restore(data)
+            restored.resolve(2, 1)
+            self.assertEqual(restored.predict().expected["b"], 0.5)
 
     def test_invalid_snapshot_cannot_reopen_completed_feedback(self):
         for decay in (False, True):

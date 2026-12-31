@@ -260,6 +260,7 @@ class OutcomeLearner {
     std::map<uint64_t, std::pair<std::string, std::string>> pending;
     friend class Character;
     double max_support(uint64_t count) const;
+    void validate_portable() const;
     std::string_view snapshot_revision() const;
     Forecast forecast(const std::string &context, const std::vector<std::string> &available,
                       bool details) const;
@@ -345,7 +346,6 @@ private:
     std::optional<double> cursor;
     std::optional<OutcomeLearner> model;
     void validate(const std::string &name, double value) const;
-    void validate_learner() const;
 };
 
 // Detached state with times in simulation seconds

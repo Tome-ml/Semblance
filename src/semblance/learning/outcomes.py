@@ -194,6 +194,13 @@ def _check(value):
         raise ValueError("Expected a consequence in [-1, 1]")
 
 
+def _snapshot_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate field in outcome snapshot")
+    return fields
+
+
 def _context(name):
     if not isinstance(name, str):
         raise ValueError("Expected a named context")
@@ -462,8 +469,8 @@ class OutcomeLearner(_Owner):
         if isinstance(data, bytes) and data.startswith(b"SO"):
             return cls._from_binary(data)
         try:
-            fields = json.loads(data)
-        except (TypeError, ValueError) as exc:
+            fields = json.loads(data, object_pairs_hook=_snapshot_fields)
+        except (TypeError, ValueError, RecursionError) as exc:
             raise ValueError("Invalid outcome snapshot") from exc
         return cls._restore(fields)
 
@@ -531,6 +538,7 @@ class OutcomeLearner(_Owner):
                     eligible = trace.count - (choice == s.previous) - count
                     if (
                         t in clocks
+                        or (count == trace.count and t < trace.when)
                         or t > s.token - (s.n - trace.when)
                         or trace.support > _max_support(eligible, decay)
                     ):

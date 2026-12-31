@@ -217,6 +217,9 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
             const auto &t = trace->second;
             auto outgoing = t.count - (key == s.previous);
             auto pending = ++unresolved[&t];
+            // If every occurrence is pending, the last token must reach the last local visit
+            if (pending == t.count)
+                check(id >= t.when);
             check(id <= s.token - (s.n - t.when) && pending <= outgoing &&
                   t.support <= model.max_support(outgoing - pending));
         }
@@ -278,7 +281,7 @@ Agent Agent::restore(std::string_view data) {
     in(learning);
     if (learning) {
         agent.model = OutcomeLearner::restore(in.data);
-        agent.validate_learner();
+        agent.model->validate_portable();
     } else
         check(in.data.empty());
     return agent;

@@ -212,6 +212,14 @@ void check_state(bool compare) {
         set_number(invalid, 105, 4);
         rejects([&] { OutcomeLearner::restore(invalid); });
 
+        OutcomeLearner delayed({"a", "b"}, 2, decay);
+        delayed.record("a", 1);
+        delayed.record("b");
+        delayed.record("a", 0);
+        auto early = delayed.save();
+        set_number(early, early.size() - 33, 1);
+        rejects([&] { OutcomeLearner::restore(early); });
+
         OutcomeLearner feedback({"a", "b"}, 2, decay);
         auto completed = feedback.record("a");
         feedback.resolve(completed, 1);

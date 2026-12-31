@@ -111,19 +111,18 @@ std::string OutcomeLearner::save() const {
     return out.finish();
 }
 
-void Agent::validate_learner() const {
-    if (!model)
-        return;
+void OutcomeLearner::validate_portable() const {
     // Standalone SDK learners also accept byte strings and unsigned memory limits
-    check(model->limit <= size_t(std::numeric_limits<std::ptrdiff_t>::max()));
-    for (const auto &choice : model->choices)
+    check(limit <= size_t(std::numeric_limits<std::ptrdiff_t>::max()));
+    for (const auto &choice : choices)
         check(utf8(choice));
-    for (const auto &[context, _] : model->contexts)
+    for (const auto &[context, _] : contexts)
         check(utf8(context));
 }
 
 std::string Agent::save() const {
-    validate_learner();
+    if (model)
+        model->validate_portable();
     const bool history = limit != 1 || (!last && cursor);
     Writer out{history ? "AG02" : "AG01"};
     out.number(state.size());

@@ -8,8 +8,6 @@ nb::tuple StateAccess::configuration(const OutcomeLearner &model) {
     return nb::make_tuple(nb::tuple(nb::cast(model.choices)), model.limit, model.decay);
 }
 
-// Subsystem restores must leave unrelated character state intact
-// Validate replacements before modifying the live tables
 nb::tuple StateAccess::outcomes(const OutcomeLearner &model) {
     nb::object dict = nb::module_::import_("builtins").attr("dict");
     nb::dict contexts;
@@ -27,6 +25,12 @@ nb::tuple StateAccess::outcomes(const OutcomeLearner &model) {
     return nb::make_tuple(model.snapshot_revision(), model.token, contexts, model.pending);
 }
 OutcomeLearner StateAccess::learner(nb::handle o) {
+    if (nb::isinstance<nb::bytes>(o)) {
+        const auto data = nb::borrow<nb::bytes>(o);
+        auto model = OutcomeLearner::restore({data.c_str(), data.size()});
+        model.validate_portable();
+        return model;
+    }
     OutcomeLearner model(field<std::vector<std::string>>(o, "choices"),
                          field<size_t>(o, "memory_limit"), field<bool>(o, "decay"));
     model.token = field<uint64_t>(o, "_token");

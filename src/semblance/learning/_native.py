@@ -47,7 +47,9 @@ class OutcomeLearner(_Outcomes):
 
     @classmethod
     def restore(cls, data: str | bytes) -> "OutcomeLearner":
-        return cls._from_core(_core.Outcomes.restore(_Outcomes.restore(data)))
+        if not isinstance(data, bytes) or not data.startswith(b"SO"):
+            data = _Outcomes.restore(data)
+        return cls._from_core(_core.Outcomes.restore(data))
 
     @classmethod
     def _from_core(cls, core):
