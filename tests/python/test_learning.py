@@ -14,6 +14,21 @@ from semblance import (
 
 
 class OutcomeLearning(unittest.TestCase):
+    def test_unencodable_names_cannot_displace_pending_feedback(self):
+        self.assertRaises(ValueError, OutcomeLearner, ["a", "\ud800"])
+        model = OutcomeLearner("ab", memory_limit=1)
+        token = model.record("a", context="夜")
+        before = model.save_bytes()
+        self.assertRaises(ValueError, model.record, "b", context="\ud800")
+        for enabled in (False, True):
+            actor = Character("guard", learning=enabled)
+            event = Experience(0, "a", 0, 0)
+            self.assertRaises(TypeError, actor.respond_choice, event, None, influence=0)
+            self.assertRaises(TypeError, actor.respond_choice, None, model, influence=0)
+            self.assertEqual(actor.experience_count, 0)
+        self.assertEqual(model.save_bytes(), before)
+        model.resolve(token, 1)
+
     def test_forget_expires_only_matching_feedback_and_never_reuses_tokens(self):
         for decay in (False, True):
             model = OutcomeLearner(["fast", "slow"], decay=decay)

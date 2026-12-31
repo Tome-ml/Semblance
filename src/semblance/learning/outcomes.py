@@ -5,6 +5,7 @@ from functools import cache
 from math import exp, log, log1p
 from sys import maxsize
 
+from .._backend import _Owner
 from .._snapshot import _check as _check_snapshot
 from .._snapshot import _checksum, _Reader, _Writer
 from .preferences import _choices
@@ -193,25 +194,42 @@ def _check(value):
         raise ValueError("Expected a consequence in [-1, 1]")
 
 
-def _outcome_choices(choices, memory_limit, decay):
-    if type(memory_limit) is not int or not 1 <= memory_limit <= maxsize or type(decay) is not bool:
-        raise ValueError("Invalid memory limit or decay flag")
-    return _choices(choices)
+def _context(name):
+    if not isinstance(name, str):
+        raise ValueError("Expected a named context")
+    if not name.isascii():
+        name.encode("utf8")
 
 
-class OutcomeLearner:
+class OutcomeLearner(_Owner):
     """Predict the next choice from records in the same context.
 
     The memory limit applies separately to contexts and pending feedback tokens.
     """
 
+    choices = property(lambda self: self._choices)
+    memory_limit = property(lambda self: self._limit)
+    decay = property(lambda self: self._decay)
+
+    def _configure(self, choices, limit, decay):
+        if type(limit) is not int or not 1 <= limit <= maxsize or type(decay) is not bool:
+            raise ValueError("Invalid memory limit or decay flag")
+        self._choices = _choices(choices)
+        for name in self._choices:
+            name.encode("utf8")
+        self._limit = limit
+        self._decay = decay
+
     def __init__(self, choices: Iterable[str], *, memory_limit: int = 32, decay: bool = False):
-        self.choices = _outcome_choices(choices, memory_limit, decay)
-        self.memory_limit = memory_limit
-        self.decay = decay
+        self._configure(choices, memory_limit, decay)
         self._contexts: dict[str, _Context] = {}
         self._pending: dict[int, tuple[str, str]] = {}
         self._token = 0
+
+    def __setstate__(self, state):
+        # Python pickles through 0.9.1 stored the configuration under public names
+        self._configure(state.pop("choices"), state.pop("memory_limit"), state.pop("decay"))
+        self.__dict__.update(state)
 
     def _distribution(self, context, keys):
         state = self._contexts.get(context)
@@ -241,12 +259,17 @@ class OutcomeLearner:
             mass[key] /= total
         return mass, state
 
-    def predict(self, context: str = "", available=None) -> Forecast:
-        if not isinstance(context, str):
-            raise ValueError("Expected a named context")
-        keys = self.choices if available is None else tuple(available)
-        if available is not None and (not keys or any(not isinstance(key, str) for key in keys)):
+    def _available(self, context, available):
+        _context(context)
+        if available is None:
+            return self._choices
+        keys = tuple(available)
+        if not keys or any(not isinstance(key, str) for key in keys):
             raise ValueError("Expected named available choices")
+        return keys
+
+    def predict(self, context: str = "", available=None) -> Forecast:
+        keys = self._available(context, available)
         probabilities, state = self._distribution(context, keys)
         if state is None:
             return Forecast(
@@ -283,10 +306,10 @@ class OutcomeLearner:
         return self._token
 
     def _validate_record(self, choice, consequence, context):
+        _context(context)
         if (
             not isinstance(choice, str)
-            or choice not in self.choices
-            or not isinstance(context, str)
+            or choice not in self._choices
             or self._token >= 2**53 - 1
         ):
             raise ValueError("Invalid choice, context or observation count")
@@ -305,8 +328,7 @@ class OutcomeLearner:
 
     def forget(self, context: str = "") -> bool:
         """Discard one context and its pending feedback. Return whether it existed."""
-        if not isinstance(context, str):
-            raise ValueError("Expected a named context")
+        _context(context)
         if self._contexts.pop(context, None) is None:
             return False
         if self._pending:
@@ -468,13 +490,13 @@ class OutcomeLearner:
             clocks = set()
             observations = 0
             for key, values in contexts:
+                _context(key)
                 if len(values) != len(_Context.__slots__):
                     raise ValueError("Incomplete context")
                 state = _Context(**values)
                 observations += state.n
                 if (
-                    not isinstance(key, str)
-                    or key in model._contexts
+                    key in model._contexts
                     or not prior < state.token <= token
                     or observations > state.token
                 ):

@@ -101,8 +101,9 @@ target_link_libraries(game PRIVATE Semblance::semblance)
 ### Independent learning
 
 Use `OutcomeLearner` to predict the next choice in a context. Give it at least two
-distinct, nonempty choice names. A context is a string your game defines. Omit it
-to use one history for all choices. The learner needs no character or clock.
+distinct, nonempty choice names. Use UTF-8 text for choices and contexts. Omit the
+context to use one history for all choices. The learner needs no character or clock.
+Its configuration is fixed at construction. A copy has independent feedback tokens.
 
 ```python
 from semblance import OutcomeLearner
@@ -139,10 +140,13 @@ evidence by 0.95 and the predictor uses the corresponding fitted coefficients.
 The default `memory_limit` keeps up to 32 contexts and 32 pending tokens separately.
 Recording in a new context at capacity evicts the least recently recorded context.
 Eviction and `forget(context)` expire that context's tokens. When the pending list
-fills, the next pending record displaces the oldest token. For categorical counts
-without feedback, `PreferenceLearner` starts with one prior count per choice and
-discounts observed counts by `retention` on each update (`Preferences` in C++ uses
-one table per context).
+fills, the next pending record displaces the oldest token.
+
+For categorical counts without feedback, `PreferenceLearner` keeps a table for
+each pair of agent and context strings. Use `""` for both to share one table.
+Each choice starts with one permanent prior count. `observe` returns the prediction
+before discounting observed counts by `retention` and adding the new choice.
+One C++ `Preferences` instance holds one table, indexed from zero.
 
 ### Ranking actions
 

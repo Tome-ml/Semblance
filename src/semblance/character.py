@@ -403,6 +403,8 @@ class Character:
         """
         if not valid(influence, 0, 1):
             raise ValueError("Influence must be an int or float between zero and one")
+        if not isinstance(event, Experience) or not isinstance(learner, OutcomeLearner):
+            raise TypeError("Expected an Experience and OutcomeLearner")
         if not self.learning:
             if event.label not in learner.choices:
                 raise ValueError("Invalid choice")

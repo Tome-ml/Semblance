@@ -4,7 +4,7 @@ import pickle
 import subprocess
 import sys
 import unittest
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -16,6 +16,7 @@ from semblance import (
     Goal,
     Measurement,
     OutcomeLearner,
+    PreferenceLearner,
     Profile,
     SocialSignal,
 )
@@ -133,9 +134,29 @@ assert Character("one").respond(Experience(0, "cue", 0, 0)).emotion.arousal == 0
             for owner, name, value in (
                 (actor, "character_id", "other"),
                 (actor.physiology, "acute", 0.4),
-                (OutcomeLearner("ab"), "decay", True),
             ):
                 self.assertRaises(AttributeError, setattr, owner, name, value)
+
+    def test_copy_keeps_pending_feedback_private(self):
+        model = OutcomeLearner("ab", memory_limit=1)
+        token = model.record("a")
+        other = copy(model)
+        other.resolve(token, 1)
+        model.resolve(token, -1)
+        self.assertEqual(other.predict().feedback, 1)
+        self.assertEqual(model.predict().feedback, -1)
+        for field, value in (("decay", True), ("memory_limit", 0), ("choices", ("b", "c"))):
+            self.assertRaises(AttributeError, setattr, other, field, value)
+
+    def test_preference_tables_belong_to_one_copy_and_one_pair_of_names(self):
+        model = PreferenceLearner("ab")
+        model.observe("", "", "a")
+        before = model.state("", "")
+        copy(model).observe("", "", "b")
+        self.assertRaises(ValueError, model.observe, False, "", "a")
+        self.assertRaises(ValueError, model.restore, 0, "", before)
+        self.assertRaises(ValueError, model.state, "", None)
+        self.assertEqual(model.state("", ""), before)
 
     def test_owner_copy_and_independent_feedback(self):
         c = Character("owner", learning=True, physiology=Profile(), adaptation=True)

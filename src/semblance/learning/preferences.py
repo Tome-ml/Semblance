@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from copy import deepcopy
 from dataclasses import dataclass
 
 
@@ -30,6 +31,12 @@ def _choices(choices):
     return choices
 
 
+def _key(agent, context):
+    if not isinstance(agent, str) or not isinstance(context, str):
+        raise ValueError("Use string keys for the agent and context")
+    return agent, context
+
+
 class PreferenceLearner:
     """Each agent starts with one permanent Dirichlet count per choice in each context."""
 
@@ -40,8 +47,11 @@ class PreferenceLearner:
         self.retention = retention
         self._counts: dict[tuple[str, str], tuple[int, dict[str, float]]] = {}
 
+    def __copy__(self):
+        return deepcopy(self)
+
     def predict(self, agent: str, context: str) -> Preference:
-        state = self._counts.get((agent, context))
+        state = self._counts.get(_key(agent, context))
         if state is None:
             return Preference(dict.fromkeys(self.choices, 1 / len(self.choices)), 0, 0)
         n, weights = state
@@ -74,7 +84,7 @@ class PreferenceLearner:
         return prediction
 
     def state(self, agent: str, context: str) -> dict:
-        n, weights = self._counts.get((agent, context), (0, {}))
+        n, weights = self._counts.get(_key(agent, context), (0, {}))
         return {
             "observations": n,
             "weights": weights.copy() if weights else dict.fromkeys(self.choices, 0),
@@ -94,7 +104,7 @@ class PreferenceLearner:
             or (n and max(weights.values()) < 1)
         ):
             raise ValueError("Invalid preference counts")
-        self._counts[agent, context] = n, {c: weights[c] for c in self.choices}
+        self._counts[_key(agent, context)] = n, {c: weights[c] for c in self.choices}
 
     def replay(self, observations: Iterable[tuple[str, str, str]]) -> list[Preference]:
         fresh = PreferenceLearner(self.choices, retention=self.retention)
