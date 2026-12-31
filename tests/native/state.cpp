@@ -43,6 +43,23 @@ static void check_agent() {
     rejects([&] { Agent::restore(Character("actor").save()); });
     set_number(saved, 4, UINT64_MAX);
     rejects([&] { Agent::restore(saved); });
+
+    rejects([] { Agent({}, {}, {}, 0); });
+    Agent queue({}, {}, {}, 3);
+    queue.observe({"old"});
+    queue.observe({"x", {}, 1});
+    queue.observe({"y", {}, 2});
+    queue.observe({"x", {}, 3});
+    check(queue.recall("old").empty() && queue.recall("x").size() == 2);
+    queue = Agent::restore(queue.save());
+    check(queue.memory_limit() == 3 && queue.recall().front().position == 1);
+    check(queue.forget("x") == 2 && queue.latest()->position == 2);
+    auto retained = Agent::restore(queue.save());
+    rejects([&] { retained.observe({"late", {}, 2}); });
+    check(retained.forget("y") == 1 && !retained.latest() && retained.position() == 3);
+    auto malformed = retained.save();
+    set_number(malformed, 12, 0);
+    rejects([&] { Agent::restore(malformed); });
 }
 
 void check_state(bool compare) {

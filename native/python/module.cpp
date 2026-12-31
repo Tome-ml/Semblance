@@ -50,13 +50,16 @@ NB_MODULE(_semblance_native, m) {
             return api.attr("Ranking")(result.best, scores, nb::tuple(nb::cast(result.excluded)));
         },
         "utilities"_a, "learner"_a.none(), "context"_a, "influence"_a);
+    auto observation = [](const Observation &e) {
+        return nb::module_::import_("semblance").attr("Observation")(e.label, e.values, e.position);
+    };
     nb::class_<Agent>(m, "Agent")
         .def(nb::new_([](const NamedValues &initial, Agent::Bounds bounds,
-                         const OutcomeLearner *learner) {
+                         const OutcomeLearner *learner, size_t limit) {
                  return Agent(initial, std::move(bounds),
-                              learner ? std::optional{*learner} : std::nullopt);
+                              learner ? std::optional{*learner} : std::nullopt, limit);
              }),
-             "initial"_a, "bounds"_a, "learner"_a.none())
+             "initial"_a, "bounds"_a, "learner"_a.none(), "limit"_a)
         .def("get", &Agent::get)
         .def("inspect", &Agent::inspect)
         .def("update", &Agent::update)
@@ -65,14 +68,16 @@ NB_MODULE(_semblance_native, m) {
                  agent.observe({std::move(label), std::move(values), pos});
              })
         .def_prop_ro("position", &Agent::position)
-        .def_prop_ro("latest",
-                     [](const Agent &agent) -> nb::object {
-                         const auto &e = agent.latest();
-                         if (!e)
-                             return nb::none();
-                         return nb::module_::import_("semblance")
-                             .attr("Observation")(e->label, e->values, e->position);
-                     })
+        .def_prop_ro("memory_limit", &Agent::memory_limit)
+        .def_prop_ro("latest", [observation](const Agent &agent) -> nb::object {
+            return agent.latest() ? observation(*agent.latest()) : nb::none();
+        })
+        .def("recall",
+             [observation](const Agent &agent, std::optional<std::string_view> label) {
+                 return records(agent.recall(label), observation);
+             },
+             "label"_a.none())
+        .def("forget", &Agent::forget)
         .def_prop_ro(
             "learner", [](Agent &agent) { return agent.learner(); },
             nb::rv_policy::reference_internal)

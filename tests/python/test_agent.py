@@ -99,6 +99,48 @@ class Agents(unittest.TestCase):
         agent.observe(Observation("resume", position=0))
         self.assertEqual(agent.position, 0)
 
+    def test_bounded_recall_and_forgetting(self):
+        for limit in (0, -1, False, 1.5, None, sys.maxsize + 1):
+            self.assertRaises(ValueError, Agent, memory_limit=limit)
+        agent = Agent(memory_limit=3, learner=OutcomeLearner("ab"))
+        token = agent.learner.record("a", context="count")
+        agent.observe(Observation("old"))
+        first = Observation("count", {"delta": -9}, 2)
+        gap = Observation("pause")
+        last = Observation("count", {"delta": 7}, 4)
+        for event in (first, gap, last):
+            agent.observe(event)
+        self.assertEqual(agent.recall(), (first, gap, last))
+        self.assertEqual(agent.recall("count"), (first, last))
+        self.assertEqual(agent.recall("old"), ())
+        before = agent.save()
+        self.assertRaises(ValueError, agent.observe, Observation("early", position=3))
+        self.assertRaises(ValueError, agent.forget, "")
+        self.assertEqual(agent.save(), before)
+        resumed = Agent.restore(before)
+        self.assertEqual(resumed.memory_limit, 3)
+        self.assertEqual(resumed.forget("count"), 2)
+        self.assertEqual(resumed.forget("count"), 0)
+        self.assertEqual(resumed.latest, gap)
+        self.assertEqual(agent.latest, last)
+        resumed.learner.resolve(token, -1)
+        self.assertEqual(resumed.learner.predict("count").feedback, -1)
+        self.assertEqual(resumed.forget("pause"), 1)
+        resumed = Agent.restore(resumed.save())
+        self.assertEqual(resumed.recall(), ())
+        self.assertIsNone(resumed.latest)
+        self.assertEqual(resumed.position, 4)
+        self.assertRaises(ValueError, resumed.observe, first)
+
+    def test_default_history_preserves_legacy_layout_and_position(self):
+        agent = Agent()
+        agent.observe(Observation("x", position=2))
+        agent.observe(Observation("y"))
+        self.assertEqual(agent.recall(), (Observation("y"),))
+        self.assertTrue(agent.save().startswith(b"AG01"))
+        agent.forget("y")
+        self.assertEqual(Agent.restore(agent.save()).position, 2)
+
     def test_feedback_survives_exchange_and_owner_lifetime(self):
         model = OutcomeLearner(["z", "a"], memory_limit=2, decay=True)
         token = model.record("z", context="β")
@@ -132,12 +174,16 @@ class Agents(unittest.TestCase):
         self.assertRaises(TypeError, Agent.restore, "AG01")
         self.assertRaises(ValueError, Character.restore, snapshot)
         entry = pack("<Qcd?", 1, b"x", 0, False)
+        history = b"AG02" + pack("<QQ?d", 0, 2, True, 1)
+        event = pack("<Qc?dQ", 1, b"x", True, 2, 0)
         for data in (
             Character("id").save(),
             snapshot[:-1],
             sealed(snapshot[:-8] + b"x"),
             sealed(b"AG02" + snapshot[4:-8]),
             sealed(b"AG01" + b"\xff" * 8),
+            sealed(history + pack("<Q", 3) + event * 3 + b"\0"),
+            sealed(history + pack("<Q", 1) + event + b"\0"),
             sealed(b"AG01" + pack("<Q", 2) + entry * 2 + bytes(2)),
             sealed(b"AG01" + bytes(8) + b"\x02\x00"),
             sealed(b"AG01" + bytes(9) + b"\x01" + sealed(b"SO01" + bytes(17) + b"\xff" * 8)),

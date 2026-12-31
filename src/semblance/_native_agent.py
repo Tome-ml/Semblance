@@ -1,13 +1,14 @@
 import _semblance_native as _core
 
 from .agent import Agent as _Agent
-from .agent import Bounds, NamedValues, Observation, _bounds, _identifier, _values
+from .agent import Bounds, NamedValues, Observation, _bounds, _identifier, _memory_limit, _values
 from .learning._native import OutcomeLearner
 
 
 class Agent(_Agent):
     __doc__ = _Agent.__doc__
     latest = property(lambda self: self._core.latest)
+    memory_limit = property(lambda self: self._core.memory_limit)
     position = property(lambda self: self._core.position, doc=_Agent.position.__doc__)
 
     def __init__(
@@ -16,6 +17,7 @@ class Agent(_Agent):
         *,
         bounds: Bounds | None = None,
         learner: OutcomeLearner | None = None,
+        memory_limit: int = 1,
     ):
         if learner is not None and not isinstance(learner, OutcomeLearner):
             raise TypeError("Expected an OutcomeLearner")
@@ -24,6 +26,7 @@ class Agent(_Agent):
                 list(_values(initial).items()),
                 _bounds(bounds),
                 learner._core if learner is not None else None,
+                _memory_limit(memory_limit),
             )
         )
 
@@ -46,6 +49,15 @@ class Agent(_Agent):
         if type(event) is not Observation:
             raise TypeError("Expected an Observation")
         self._core.observe(event.label, list(event.values.items()), event.position)
+
+    def recall(self, label: str | None = None) -> tuple[Observation, ...]:
+        if label is not None:
+            _identifier(label)
+        return self._core.recall(label)
+
+    def forget(self, label: str) -> int:
+        _identifier(label)
+        return self._core.forget(label)
 
     def save(self) -> bytes:
         return self._core.save()

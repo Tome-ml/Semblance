@@ -306,7 +306,7 @@ void exchange() {
                 std::cout << std::endl;
                 continue;
             }
-            if (bytes.starts_with("AG01")) {
+            if (bytes.starts_with("AG")) {
                 auto agent = Agent::restore(bytes);
                 if (step) {
                     agent.update({{"offset", -step * .25}}, {{"stock", 3}});

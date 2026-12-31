@@ -316,7 +316,7 @@ class Agent {
 public:
     using Bounds = std::map<std::string, std::pair<double, double>>;
     explicit Agent(const NamedValues &initial = {}, Bounds bounds = {},
-                   std::optional<OutcomeLearner> learner = {});
+                   std::optional<OutcomeLearner> learner = {}, size_t memory_limit = 1);
     double get(const std::string &name) const;
     void set(const std::string &name, double value) { update({{name, value}}); }
     void increment(const std::string &name, double delta) { update({}, {{name, delta}}); }
@@ -326,6 +326,10 @@ public:
     // Missing positions leave the last explicit position in effect. Ties use call order.
     void observe(Observation event);
     const std::optional<Observation> &latest() const { return last; }
+    size_t memory_limit() const { return limit; }
+    std::vector<Observation> recall(std::optional<std::string_view> label = {}) const;
+    // Removing observations leaves the last explicit position and learner intact
+    size_t forget(std::string label);
     std::optional<double> position() const { return cursor; }
     OutcomeLearner *learner() { return model ? &*model : nullptr; }
     const OutcomeLearner *learner() const { return model ? &*model : nullptr; }
@@ -335,6 +339,8 @@ public:
 private:
     std::map<std::string, double> state;
     Bounds bounds;
+    size_t limit;
+    std::vector<Observation> earlier;
     std::optional<Observation> last;
     std::optional<double> cursor;
     std::optional<OutcomeLearner> model;

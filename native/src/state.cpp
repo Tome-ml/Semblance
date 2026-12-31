@@ -124,7 +124,8 @@ void Agent::validate_learner() const {
 
 std::string Agent::save() const {
     validate_learner();
-    Writer out{"AG01"};
+    const bool history = limit != 1 || (!last && cursor);
+    Writer out{history ? "AG02" : "AG01"};
     out.number(state.size());
     for (const auto &[name, value] : state) {
         auto it = bounds.find(name);
@@ -132,13 +133,25 @@ std::string Agent::save() const {
         if (it != bounds.end())
             out(it->second.first, it->second.second);
     }
-    out(last.has_value());
-    if (last) {
-        out(last->label, cursor, last->position.has_value());
-        out.number(last->values.size());
-        for (const auto &[key, value] : last->values)
+    auto write = [&](const Observation &event) {
+        if (history)
+            out(event.label, event.position);
+        else
+            out(event.label, cursor, event.position.has_value());
+        out.number(event.values.size());
+        for (const auto &[key, value] : event.values)
             out(key, value);
-    }
+    };
+    if (history) {
+        out.number(limit);
+        out(cursor);
+        out.number(earlier.size() + last.has_value());
+        for (const auto &event : earlier)
+            write(event);
+    } else
+        out(last.has_value());
+    if (last)
+        write(*last);
     out(model.has_value());
     if (model)
         out.data += model->save();

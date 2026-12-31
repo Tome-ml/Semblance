@@ -188,6 +188,7 @@ depot = Agent(
     {"stock": -3, "orders": 2},
     bounds={"orders": (0, 50)},
     learner=OutcomeLearner(["rail", "road"]),
+    memory_limit=4,
 )
 depot.observe(Observation("delivery", {"stock": 5}, position=7))
 assert depot.get("stock") == -3
@@ -196,6 +197,7 @@ assert depot.inspect() == {"orders": 1, "stock": 2}
 
 token = depot.learner.record("rail")
 resumed = Agent.restore(depot.save())
+assert resumed.recall("delivery")[0].position == 7
 resumed.learner.resolve(token, 0.5)
 ```
 
@@ -208,16 +210,22 @@ overflow, the entire update leaves state unchanged. `inspect()` returns a copy s
 
 Labels and value names use 1 to 64 printable ASCII characters and cannot be blank.
 Numbers must fit a finite double exactly. Python accepts built-in floats and integers,
-excluding booleans. An observation owns a copy of its values in name order. The agent
-retains only the latest observation. Optional positions can represent turns or another
-game clock. They may repeat in call order and cannot decrease. Omitting a position
-leaves the last explicit position intact.
+excluding booleans. An observation owns a copy of its values in name order.
+Optional positions can represent turns or another game clock. They may repeat
+in call order and cannot decrease.
+
+An agent retains only the latest observation by default. Set `memory_limit` to
+keep more. `recall()` returns retained observations oldest first. Pass a label
+to retrieve just those events. `forget(label)` removes matching observations
+and returns the number removed. Neither forgetting nor omitting a position
+rewinds the last explicit position. The learner has its own independent limit.
 
 Observations never trigger learning or select actions. If supplied, the agent owns an
 independent copy of the learner. The game decides what outcome to report and keeps any
-token it needs to match later feedback. Agent snapshots (`AG01`) include the learner's
-pending feedback and preserve the observation position even across unpositioned events.
-Python and C++ can resume each other's snapshots. Use UTF-8 for learner text.
+token it needs to match later feedback. Agent snapshots include retained observations
+and pending feedback. The default uses `AG01`. A larger history or a position retained
+after forgetting the last observation requires `AG02`. Python and C++ can resume
+each other's snapshots. Use UTF-8 for learner text.
 
 The [SDK consumer](tests/consumer/main.cpp) shows the same API in C++20. Pass increments
 as the second argument to `update`. Copy `latest()` before another observation if you

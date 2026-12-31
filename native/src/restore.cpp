@@ -228,7 +228,8 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
 }
 
 Agent Agent::restore(std::string_view data) {
-    Reader in(data, "AG01");
+    const bool history = data.starts_with("AG02");
+    Reader in(data, history ? "AG02" : "AG01");
     NamedValues initial;
     Bounds bounds;
     // A name needs a length and at least one byte, followed by a double and a bounds flag
@@ -242,16 +243,28 @@ Agent Agent::restore(std::string_view data) {
             in(range.first, range.second);
         }
     }
-    Agent agent(initial, std::move(bounds));
-    bool observed, learning;
-    in(observed);
-    if (observed) {
+    Agent agent(initial, std::move(bounds), {}, history ? in.number(SIZE_MAX) : 1);
+    std::optional<double> cursor;
+    size_t count;
+    if (history) {
+        in(cursor);
+        count = in.number(std::min(agent.limit, in.data.size() / 18));
+        check(agent.limit > 1 || (!count && cursor));
+    } else {
+        bool observed;
+        in(observed);
+        count = observed;
+    }
+    for (size_t i = 0; i < count; ++i) {
         Observation event;
-        bool positioned;
-        in(event.label, agent.cursor, positioned);
-        if (positioned) {
-            check(agent.cursor.has_value());
-            event.position = agent.cursor;
+        in(event.label, event.position);
+        if (!history) {
+            cursor = event.position;
+            bool positioned;
+            in(positioned);
+            check(!positioned || cursor);
+            if (!positioned)
+                event.position.reset();
         }
         for (auto n = in.number(in.data.size() / 17); n; --n) {
             auto &[key, value] = event.values.emplace_back();
@@ -259,6 +272,9 @@ Agent Agent::restore(std::string_view data) {
         }
         agent.observe(std::move(event));
     }
+    check(!agent.cursor || (cursor && *cursor >= *agent.cursor));
+    agent.cursor = cursor;
+    bool learning;
     in(learning);
     if (learning) {
         agent.model = OutcomeLearner::restore(in.data);
