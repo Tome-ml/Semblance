@@ -69,14 +69,16 @@ NB_MODULE(_semblance_native, m) {
              })
         .def_prop_ro("position", &Agent::position)
         .def_prop_ro("memory_limit", &Agent::memory_limit)
-        .def_prop_ro("latest", [observation](const Agent &agent) -> nb::object {
-            return agent.latest() ? observation(*agent.latest()) : nb::none();
-        })
-        .def("recall",
-             [observation](const Agent &agent, std::optional<std::string_view> label) {
-                 return records(agent.recall(label), observation);
-             },
-             "label"_a.none())
+        .def_prop_ro("latest",
+                     [observation](const Agent &agent) -> nb::object {
+                         return agent.latest() ? observation(*agent.latest()) : nb::none();
+                     })
+        .def(
+            "recall",
+            [observation](const Agent &agent, std::optional<std::string_view> label) {
+                return records(agent.recall(label), observation);
+            },
+            "label"_a.none())
         .def("forget", &Agent::forget)
         .def_prop_ro(
             "learner", [](Agent &agent) { return agent.learner(); },

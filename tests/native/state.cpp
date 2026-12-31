@@ -127,8 +127,8 @@ void check_state(bool compare) {
                     p.entropy(), p.probabilities["a"], p.probabilities["b"], p.probabilities["c"],
                     p.evidence["a"], p.evidence["b"], p.evidence["c"], p.expected["a"].value_or(0),
                     p.expected["b"].value_or(0), p.expected["c"].value_or(0));
-                auto result = evaluate_actions({{"b", -2}, {"c", {}}, {"a", -2}}, &model,
-                                               context, i % 2 ? -3 : 2);
+                auto result = evaluate_actions({{"b", -2}, {"c", {}}, {"a", -2}}, &model, context,
+                                               i % 2 ? -3 : 2);
                 const auto &score = result.scores.front();
                 row(*result.best, result.ranked().back().name, result.excluded.front(),
                     *score.probability, score.learned, score.score);

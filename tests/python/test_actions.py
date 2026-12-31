@@ -62,8 +62,12 @@ class HostUtilities(unittest.TestCase):
             self.assertRaises(ValueError, evaluate_actions, actions, learner=model)
         for value in (True, math.inf, math.nan, 2**53 + 1):
             self.assertRaises(ValueError, evaluate_actions, {"a": value})
-            self.assertRaises(ValueError, evaluate_actions, {"a": 0}, learner=model, influence=value)
-        self.assertRaises(ValueError, evaluate_actions, {"a": 1e308}, learner=model, influence=1e308)
+            self.assertRaises(
+                ValueError, evaluate_actions, {"a": 0}, learner=model, influence=value
+            )
+        self.assertRaises(
+            ValueError, evaluate_actions, {"a": 1e308}, learner=model, influence=1e308
+        )
         result = evaluate_actions({"a": 10, "q": None}, learner=model, influence=-2)
         self.assertEqual(result.scores[0].score, 8)
         self.assertEqual(model.save_bytes(), before)

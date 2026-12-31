@@ -27,7 +27,9 @@ class OutcomeLearning(unittest.TestCase):
             binary = model.save_bytes()
             self.assertTrue(binary.startswith(b"SO02"))
             self.assertRaises(ValueError, OutcomeLearner.restore, binary[:-1])
-            self.assertRaises(ValueError, OutcomeLearner.restore, model.save().replace("SO02", "SO01"))
+            self.assertRaises(
+                ValueError, OutcomeLearner.restore, model.save().replace("SO02", "SO01")
+            )
             for data in (model.save(), binary):
                 saved = OutcomeLearner.restore(data)
                 self.assertEqual(saved.save_bytes(), binary)

@@ -140,7 +140,9 @@ class Agent:
         """Remove matching observations without rewinding position or changing learning."""
         _identifier(label)
         count = len(self._events)
-        self._events = deque((e for e in self._events if e.label != label), maxlen=self.memory_limit)
+        self._events = deque(
+            (e for e in self._events if e.label != label), maxlen=self.memory_limit
+        )
         return count - len(self._events)
 
     def inspect(self) -> dict[str, float]:
