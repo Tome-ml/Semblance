@@ -16,8 +16,8 @@ from .character import Character as _Character
 from .character import CharacterState
 from .decisions import Decision
 from .emotion import Emotion
-from .learning.expectations import Expectation
 from .learning._native import OutcomeLearner
+from .learning.expectations import Expectation
 from .memory import Experience, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile, valid

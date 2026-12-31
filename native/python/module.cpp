@@ -34,8 +34,8 @@ NB_MODULE(_semblance_native, m) {
     nb::class_<Agent>(m, "Agent")
         .def(nb::new_([](const NamedValues &initial, Agent::Bounds bounds,
                          const OutcomeLearner *learner) {
-                 return Agent(initial, std::move(bounds), learner ? std::optional{*learner}
-                                                                 : std::nullopt);
+                 return Agent(initial, std::move(bounds),
+                              learner ? std::optional{*learner} : std::nullopt);
              }),
              "initial"_a, "bounds"_a, "learner"_a.none())
         .def("get", &Agent::get)
@@ -51,19 +51,19 @@ NB_MODULE(_semblance_native, m) {
                          const auto &e = agent.latest();
                          if (!e)
                              return nb::none();
-                         return nb::module_::import_("semblance").attr("Observation")(
-                             e->label, e->values, e->position);
+                         return nb::module_::import_("semblance")
+                             .attr("Observation")(e->label, e->values, e->position);
                      })
-        .def_prop_ro("learner", [](Agent &agent) { return agent.learner(); },
-                     nb::rv_policy::reference_internal)
+        .def_prop_ro(
+            "learner", [](Agent &agent) { return agent.learner(); },
+            nb::rv_policy::reference_internal)
         .def("save",
              [](const Agent &agent) {
                  auto bytes = agent.save();
                  return nb::bytes(bytes.data(), bytes.size());
              })
-        .def_static("restore", [](nb::bytes data) {
-            return Agent::restore({data.c_str(), data.size()});
-        });
+        .def_static("restore",
+                    [](nb::bytes data) { return Agent::restore({data.c_str(), data.size()}); });
     m.def("bind_character", &bind_character);
 }
 
