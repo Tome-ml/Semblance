@@ -79,6 +79,28 @@ void SemblanceOutcomeLearner::_bind_methods() {
     ClassDB::bind_method(D_METHOD("restore", "snapshot"), &SemblanceOutcomeLearner::restore);
 }
 
+void SemblanceAgent::_bind_methods() {
+    ClassDB::bind_method(D_METHOD("get_last_error"), &SemblanceAgent::get_last_error);
+    ClassDB::bind_method(D_METHOD("configure", "initial", "options"), &SemblanceAgent::configure,
+                         DEFVAL(Dictionary()), DEFVAL(Dictionary()));
+    ClassDB::bind_method(D_METHOD("get_learner"), &SemblanceAgent::get_learner);
+    ClassDB::bind_method(D_METHOD("inspect"), &SemblanceAgent::inspect);
+    ClassDB::bind_method(D_METHOD("get_value", "name"), &SemblanceAgent::get_value);
+    ClassDB::bind_method(D_METHOD("set_value", "name", "value"), &SemblanceAgent::set_value);
+    ClassDB::bind_method(D_METHOD("increment", "name", "delta"), &SemblanceAgent::increment);
+    ClassDB::bind_method(D_METHOD("update", "assignments", "increments"), &SemblanceAgent::update,
+                         DEFVAL(Dictionary()), DEFVAL(Dictionary()));
+    ClassDB::bind_method(D_METHOD("observe", "label", "values", "position"),
+                         &SemblanceAgent::observe, DEFVAL(Dictionary()), DEFVAL(Variant()));
+    ClassDB::bind_method(D_METHOD("latest"), &SemblanceAgent::latest);
+    ClassDB::bind_method(D_METHOD("get_position"), &SemblanceAgent::get_position);
+    ClassDB::bind_method(D_METHOD("get_memory_limit"), &SemblanceAgent::get_memory_limit);
+    ClassDB::bind_method(D_METHOD("recall", "label"), &SemblanceAgent::recall, DEFVAL(Variant()));
+    ClassDB::bind_method(D_METHOD("forget", "label"), &SemblanceAgent::forget);
+    ClassDB::bind_method(D_METHOD("save"), &SemblanceAgent::save);
+    ClassDB::bind_method(D_METHOD("restore", "snapshot"), &SemblanceAgent::restore);
+}
+
 static void sync_import_docs() {
     if (!Engine::get_singleton()->is_editor_hint() ||
         !Engine::get_singleton()->has_singleton("EditorInterface"))
@@ -106,6 +128,7 @@ static void initialize(ModuleInitializationLevel level) try {
     GDREGISTER_CLASS(SemblanceGoal);
     GDREGISTER_CLASS(SemblancePreferences);
     GDREGISTER_CLASS(SemblanceOutcomeLearner);
+    GDREGISTER_CLASS(SemblanceAgent);
     GDREGISTER_CLASS(SemblanceCharacter);
 } catch (...) {
     ERR_PRINT("Could not register Semblance classes");

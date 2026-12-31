@@ -64,6 +64,81 @@ func independent_learning(reference: PackedStringArray):
     check(modes.save() == FileAccess.get_file_as_bytes("res://discounted.bin"))
 
 
+func generic_agent():
+    var depot := SemblanceAgent.new()
+    check(not depot.observe("early") and not depot.get_last_error().is_empty())
+    check(depot.configure() and depot.get_learner() == null)
+    check(depot.get_memory_limit() == 1 and depot.latest().is_empty())
+    check(depot.get_position() == null and depot.get_last_error().is_empty())
+    check(depot.observe("pause") and depot.save() == FileAccess.get_file_as_bytes("res://idle.bin"))
+    check(depot.restore(depot.save()) and depot.latest().label == "pause")
+
+    var source := SemblanceOutcomeLearner.new()
+    var original := FileAccess.get_file_as_bytes("res://resolved.bin")
+    check(source.restore(original))
+    var initial := {"credit": -8, "stock": 2}
+    var options := {"bounds": {"stock": [0, 10]}, "memory_limit": 2, "learner": source}
+    check(depot.configure(initial, options))
+    initial.stock = 0
+    options.bounds.stock[1] = 3
+    var model := depot.get_learner()
+    check(model == depot.get_learner() and model != source)
+    check(not model.configure(["x", "y"]) and not model.restore(original))
+    var token := model.record("ferry", null, "night")
+    check(source.save() == original and token > 0)
+    var values := {"stock": 5}
+    check(depot.observe("order", values, 7))
+    values.stock = 9
+    check(depot.get_value("stock") == 2 and depot.latest()["values"].stock == 5)
+    check(depot.observe("arrival", {"cost": -4}))
+    check(depot.latest().position == null and depot.get_position() == 7)
+    var history := depot.recall("order")
+    check(history.size() == 1 and history[0].position == 7)
+    history[0]["values"].clear()
+    check(depot.update({"stock": 7}, {"credit": -4}))
+    var state := depot.inspect()
+    check(state.stock == 7 and state.credit == -12)
+    state.clear()
+    var stored := FileAccess.get_file_as_bytes("res://depot.bin")
+    check(depot.save() == stored)
+    check(depot.get_value("missing") == null and not depot.get_last_error().is_empty())
+    check(not depot.update({"credit": 1}, {"stock": 4}))
+    check(not depot.update({"credit": 1}, {"credit": 1}))
+    check(not depot.increment("stock", true) and not depot.set_value("stock", INF))
+    check(not depot.update({"stock": 3, "unknown": 0}) and not depot.update([], {}))
+    check(not depot.observe("late", {}, 6) and not depot.observe("bad", {}, NAN))
+    check(not depot.observe("", {}) and not depot.observe("bad", {"x": false}))
+    check(not depot.observe("bad", {1: 2}) and not depot.observe("bad", {"x": 9007199254740993}))
+    check(not depot.configure({"x": 1}, {"bounds": {"x": [0]}}))
+    check(not depot.configure({"x": 1}, {"bounds": {"x": [0, true]}}))
+    check(not depot.configure({"x": 1}, {"bounds": {"y": [0, 1]}}))
+    check(not depot.configure({"ä": 1}) and not depot.configure({"x": "1"}))
+    check(not depot.configure({}, {"learner": null}) and not depot.configure({}, {"extra": 0}))
+    check(not depot.configure({}, {"memory_limit": 0}) and not depot.restore(stored.slice(1)))
+    check(not depot.restore(original) and depot.save() == stored and depot.get_learner() == model)
+
+    check(depot.restore(stored) and depot.get_learner() != model)
+    check(model.resolve(token, 1) and depot.save() == stored)
+    model = depot.get_learner()
+    check(model.resolve(token, -0.5) and not model.resolve(token, -0.5))
+    check(depot.observe("order", {}, 7) and depot.increment("stock", -1))
+    check(depot.save() == FileAccess.get_file_as_bytes("res://delivered.bin"))
+    check(depot.recall().size() == 2 and depot.recall("order").size() == 1)
+    check(depot.forget("order") == 1 and depot.latest().label == "arrival")
+    check(depot.forget("arrival") == 1 and depot.latest().is_empty())
+    check(depot.restore(depot.save()) and depot.get_position() == 7)
+    check(not depot.observe("late", {}, 6) and depot.set_value("stock", 10))
+    check(depot.get_value("stock") == 10 and not depot.increment("stock", 1))
+    model = depot.get_learner()
+    var weak: WeakRef = weakref(depot)
+    depot = null
+    check(weak.get_ref() == null and model.predict("night").feedback == -0.5)
+    for i in range(25):
+        var instance := SemblanceAgent.new()
+        check(instance.restore(stored) and instance.get_learner().resolve(token, 0))
+        check(instance.configure() and instance.get_learner() == null)
+
+
 func _ready():
     var reference := FileAccess.get_file_as_string("res://reference.txt").strip_edges().split("\n")
     if reference.size() != 5:
@@ -76,8 +151,10 @@ func _ready():
             get_tree().quit(1)
             return
     independent_learning(reference)
+    generic_agent()
     for type in ["SemblanceProfile", "SemblanceAction", "SemblanceGoal",
-                 "SemblanceOutcomeLearner", "SemblancePreferences", "SemblanceCharacter"]:
+                 "SemblanceOutcomeLearner", "SemblancePreferences", "SemblanceCharacter",
+                 "SemblanceAgent"]:
         check(ClassDB.can_instantiate(type))
     var saved_profile: SemblanceProfile = get_meta("profile")
     check(saved_profile.caution == 0.7 and saved_profile.half_life == 60.0)

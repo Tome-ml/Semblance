@@ -54,4 +54,20 @@ int main() {
     std::ofstream("modes.bin", std::ios::binary) << modes.save();
     modes.observe(0);
     std::ofstream("discounted.bin", std::ios::binary) << modes.save();
+
+    Agent idle;
+    idle.observe({"pause"});
+    std::ofstream("idle.bin", std::ios::binary) << idle.save();
+    Agent depot({{"stock", 2}, {"credit", -8}}, {{"stock", {0, 10}}}, routes, 2);
+    depot.observe({"order", {{"stock", 5}}, 7});
+    depot.observe({"arrival", {{"cost", -4}}});
+    depot.update({{"stock", 7}}, {{"credit", -4}});
+    auto delivery = depot.learner()->record("ferry", {}, "night");
+    auto stored = depot.save();
+    std::ofstream("depot.bin", std::ios::binary) << stored;
+    auto restored = Agent::restore(stored);
+    restored.learner()->resolve(delivery, -.5);
+    restored.observe({"order", {}, 7});
+    restored.increment("stock", -1);
+    std::ofstream("delivered.bin", std::ios::binary) << restored.save();
 }

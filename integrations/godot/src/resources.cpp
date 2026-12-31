@@ -44,10 +44,14 @@ Array array(const Variant &v, const char *key) {
     return v;
 }
 
-Dictionary input(const Variant &v, std::initializer_list<const char *> keys) {
+Dictionary dictionary(const Variant &v) {
     if (v.get_type() != Variant::DICTIONARY)
         throw std::invalid_argument("Expected a Dictionary");
-    Dictionary data = v;
+    return v;
+}
+
+Dictionary input(const Variant &v, std::initializer_list<const char *> keys) {
+    Dictionary data = dictionary(v);
     for (const Variant &key : data.keys()) {
         if (key.get_type() != Variant::STRING && key.get_type() != Variant::STRING_NAME)
             throw std::invalid_argument("Expected string keys");

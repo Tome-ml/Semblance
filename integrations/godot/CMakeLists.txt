@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   project(SemblanceGodot LANGUAGES CXX)
-  find_package(Semblance CONFIG REQUIRED)
+  find_package(Semblance 0.10 CONFIG REQUIRED)
   set(runtime_license "${Semblance_DIR}/LICENSE")
   if(NOT EXISTS "${runtime_license}")
     set(runtime_license "${Semblance_DIR}/../../../LICENSE")

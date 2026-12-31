@@ -88,6 +88,8 @@ protected:
     static void _bind_methods();
 
 private:
+    friend class SemblanceAgent;
+    std::shared_ptr<sim::Agent> owner;
     std::unique_ptr<sim::OutcomeLearner> model;
     String error;
 
@@ -100,6 +102,37 @@ public:
     bool resolve(const Variant &token, const Variant &consequence);
     bool forget(const Variant &context);
     Array pending_feedback();
+    PackedByteArray save();
+    bool restore(const Variant &data);
+};
+
+class SemblanceAgent : public RefCounted {
+    GDCLASS(SemblanceAgent, RefCounted)
+
+protected:
+    static void _bind_methods();
+
+private:
+    std::shared_ptr<sim::Agent> state;
+    Ref<SemblanceOutcomeLearner> attached;
+    String error;
+    sim::Agent &agent() const;
+
+public:
+    String get_last_error() const { return error; }
+    bool configure(const Variant &initial, const Variant &options);
+    Ref<SemblanceOutcomeLearner> get_learner();
+    Dictionary inspect();
+    Variant get_value(const Variant &name);
+    bool set_value(const Variant &name, const Variant &value);
+    bool increment(const Variant &name, const Variant &delta);
+    bool update(const Variant &assignments, const Variant &increments);
+    bool observe(const Variant &label, const Variant &values, const Variant &position);
+    Dictionary latest();
+    Variant get_position();
+    int64_t get_memory_limit();
+    Array recall(const Variant &label);
+    int64_t forget(const Variant &label);
     PackedByteArray save();
     bool restore(const Variant &data);
 };
@@ -152,6 +185,7 @@ double number(const Variant &v, const char *key);
 int64_t integer(const Variant &v, const char *key);
 bool flag(const Variant &v, const char *key);
 Array array(const Variant &v, const char *key);
+Dictionary dictionary(const Variant &v);
 Dictionary input(const Variant &v, std::initializer_list<const char *> keys);
 std::optional<double> optional(const Variant &v, const char *key);
 
@@ -169,6 +203,7 @@ Dictionary physiology(const sim::Profile &p);
 Dictionary emotion(const sim::Emotion &e);
 Dictionary decision(const sim::Decision &d);
 Dictionary preference(const sim::Preference &prediction);
+Dictionary observation(const sim::Observation &event);
 Dictionary evaluation(const sim::ActionEvaluation &result);
 Dictionary relationship(const sim::Relationship &r);
 Dictionary expectation(const sim::Expectation &e);

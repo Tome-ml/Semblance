@@ -26,7 +26,8 @@ PackedByteArray bytes(const std::string &data) {
     return result;
 }
 
-template <class T> bool restore_state(const Variant &data, std::unique_ptr<T> &target) {
+template <class Pointer> bool restore_state(const Variant &data, Pointer &target) {
+    using T = typename Pointer::element_type;
     if (data.get_type() != Variant::PACKED_BYTE_ARRAY)
         throw std::invalid_argument("Expected a PackedByteArray snapshot");
     const PackedByteArray snapshot = data;
@@ -44,6 +45,29 @@ std::vector<std::string> choices(const Variant &v) {
     result.reserve(items.size());
     for (const Variant &choice : items)
         result.push_back(text(choice, "choice", true));
+    return result;
+}
+
+sim::NamedValues named_values(const Variant &values) {
+    const auto data = dictionary(values);
+    sim::NamedValues result;
+    result.reserve(data.size());
+    for (const Variant &key : data.keys())
+        result.emplace_back(text(key, "name"), number(data[key], "value"));
+    return result;
+}
+
+sim::Agent::Bounds bounds(const Variant &limits) {
+    const auto data = dictionary(limits);
+    sim::Agent::Bounds result;
+    for (const Variant &key : data.keys()) {
+        const Array range = array(data[key], "bounds");
+        if (range.size() != 2)
+            throw std::invalid_argument("Supply [minimum, maximum] for each bound");
+        if (!result.try_emplace(text(key, "name"), number(range[0], "minimum"),
+                                number(range[1], "maximum")).second)
+            throw std::invalid_argument("Duplicate bound");
+    }
     return result;
 }
 
@@ -137,6 +161,8 @@ bool SemblancePreferences::restore(const Variant &data) {
 }
 
 sim::OutcomeLearner &SemblanceOutcomeLearner::learner() const {
+    if (owner)
+        return *owner->learner();
     if (!model)
         throw std::logic_error("Configure or restore the learner first");
     return *model;
@@ -145,6 +171,8 @@ sim::OutcomeLearner &SemblanceOutcomeLearner::learner() const {
 bool SemblanceOutcomeLearner::configure(const Variant &names, const Variant &limit,
                                         const Variant &decay) {
     return checked(error, "configure", [&] {
+        if (owner)
+            throw std::logic_error("Configure the owning agent to replace its learner");
         model = std::make_unique<sim::OutcomeLearner>(
             choices(names), integer(limit, "memory_limit"), flag(decay, "decay"));
         return true;
@@ -211,7 +239,130 @@ PackedByteArray SemblanceOutcomeLearner::save() {
 }
 
 bool SemblanceOutcomeLearner::restore(const Variant &data) {
-    return checked(error, "restore", [&] { return restore_state(data, model); });
+    return checked(error, "restore", [&] {
+        if (owner)
+            throw std::logic_error("Restore the owning agent or use a standalone learner");
+        return restore_state(data, model);
+    });
+}
+
+sim::Agent &SemblanceAgent::agent() const {
+    if (!state)
+        throw std::logic_error("Configure or restore the agent first");
+    return *state;
+}
+
+bool SemblanceAgent::configure(const Variant &initial, const Variant &options) {
+    return checked(error, "configure", [&] {
+        const auto opts = input(options, {"bounds", "learner", "memory_limit"});
+        auto values = named_values(initial);
+        auto limits = opts.has("bounds") ? bounds(opts["bounds"]) : sim::Agent::Bounds{};
+        auto limit = integer(opts.get("memory_limit", 1), "memory_limit");
+        std::optional<sim::OutcomeLearner> model;
+        if (opts.has("learner"))
+            model = object<SemblanceOutcomeLearner>(opts["learner"]).learner();
+        state = std::make_shared<sim::Agent>(values, std::move(limits), std::move(model), limit);
+        attached.unref();
+        return true;
+    });
+}
+
+Ref<SemblanceOutcomeLearner> SemblanceAgent::get_learner() {
+    return checked(error, "get_learner", [&] {
+        if (agent().learner() && attached.is_null()) {
+            attached.instantiate();
+            // A retained handle keeps its original SDK state alive across agent replacement
+            attached->owner = state;
+        }
+        return attached;
+    });
+}
+
+Dictionary SemblanceAgent::inspect() {
+    return checked(error, "inspect", [&] {
+        Dictionary result;
+        for (const auto &[key, value] : agent().inspect())
+            result[string(key)] = value;
+        return result;
+    });
+}
+
+Variant SemblanceAgent::get_value(const Variant &name) {
+    return checked(error, "get_value", [&] { return Variant(agent().get(text(name, "name"))); });
+}
+
+bool SemblanceAgent::set_value(const Variant &name, const Variant &value) {
+    return checked(error, "set_value", [&] {
+        agent().set(text(name, "name"), number(value, "value"));
+        return true;
+    });
+}
+
+bool SemblanceAgent::increment(const Variant &name, const Variant &delta) {
+    return checked(error, "increment", [&] {
+        agent().increment(text(name, "name"), number(delta, "delta"));
+        return true;
+    });
+}
+
+bool SemblanceAgent::update(const Variant &assignments, const Variant &increments) {
+    return checked(error, "update", [&] {
+        agent().update(named_values(assignments), named_values(increments));
+        return true;
+    });
+}
+
+bool SemblanceAgent::observe(const Variant &label, const Variant &values, const Variant &position) {
+    return checked(error, "observe", [&] {
+        agent().observe({text(label, "label"), named_values(values), optional(position, "position")});
+        return true;
+    });
+}
+
+Dictionary SemblanceAgent::latest() {
+    return checked(error, "latest", [&] {
+        const auto &event = agent().latest();
+        return event ? observation(*event) : Dictionary();
+    });
+}
+
+Variant SemblanceAgent::get_position() {
+    return checked(error, "get_position", [&] {
+        const auto position = agent().position();
+        return position ? Variant(*position) : Variant();
+    });
+}
+
+int64_t SemblanceAgent::get_memory_limit() {
+    return checked(error, "get_memory_limit", [&] { return agent().memory_limit(); });
+}
+
+Array SemblanceAgent::recall(const Variant &label) {
+    return checked(error, "recall", [&] {
+        std::optional<std::string> key;
+        if (label.get_type() != Variant::NIL)
+            key = text(label, "label");
+        Array result;
+        for (const auto &event : agent().recall(key))
+            result.append(observation(event));
+        return result;
+    });
+}
+
+int64_t SemblanceAgent::forget(const Variant &label) {
+    return checked(error, "forget", [&] { return agent().forget(text(label, "label")); });
+}
+
+PackedByteArray SemblanceAgent::save() {
+    return checked(error, "save", [&] { return bytes(agent().save()); });
+}
+
+bool SemblanceAgent::restore(const Variant &data) {
+    return checked(error, "restore", [&] {
+        restore_state(data, state);
+        attached.unref();
+        return true;
+    });
 }
 
 sim::Character &SemblanceCharacter::character() const {

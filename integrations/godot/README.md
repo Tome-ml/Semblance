@@ -106,6 +106,77 @@ The prediction includes the observation count and retained evidence. The arrays
 `uncertainty` and `majority_lower_bound` use the same indices as `probabilities`.
 Keep the index mapping with your game data when saving this table.
 
+## Generic agents
+
+Use a `SemblanceAgent` when you want to keep named values and observations together.
+Here a depot records a delivery. Only the explicit update changes its stock.
+
+```gdscript
+var depot := SemblanceAgent.new()
+var limits := {"bounds": {"stock": [0, 10]}, "memory_limit": 2}
+if not depot.configure({"stock": 2, "credit": -8}, limits):
+    push_error(depot.get_last_error())
+    return
+if not depot.observe("delivery", {"stock": 5}, 7):
+    push_error(depot.get_last_error())
+    return
+if not depot.update({"stock": 7}, {"credit": -4}):
+    push_error(depot.get_last_error())
+    return
+print(depot.inspect())  # stock is 7 and credit is -12
+print(depot.recall("delivery"))
+```
+
+Call `configure()` for an empty agent. Declare state names in the initial dictionary.
+Use `get_value(name)` for one value, `set_value(name, value)` to assign it or
+`increment(name, delta)` to add to it. In `update(assignments, increments)`, each
+name can appear only once. If any change fails, the entire update is rejected.
+Bounds are optional inclusive pairs. State and observation names, including labels,
+must be nonblank and contain 1 to 64 printable ASCII characters. Use finite numbers
+that fit a double exactly. Booleans are rejected.
+
+`observe(label, values, position)` needs only a label. The optional position uses
+your game's units and cannot decrease. Equal positions keep call order. Omitting a
+position leaves `get_position()` unchanged. No frame callbacks advance the agent.
+
+By default only the latest observation survives. Set a positive `memory_limit` to
+keep more. `get_memory_limit()` reports the capacity. `latest()` returns an empty
+dictionary without a retained observation. `recall()` returns detached records,
+oldest first. Pass a label to filter them. `forget(label)` returns the number removed
+and leaves the last position and learned information intact.
+
+### Keeping a learner with an agent
+
+Pass a configured outcome learner in the options to give an agent its own copy.
+Continue the route example with the restored learner.
+
+```gdscript
+var dispatcher := SemblanceAgent.new()
+if not dispatcher.configure({}, {"learner": resumed}):
+    push_error(dispatcher.get_last_error())
+    return
+var model := dispatcher.get_learner()
+var delivery := model.record("ferry", null, "night")
+var backup := dispatcher.save()
+var loaded := SemblanceAgent.new()
+if not loaded.restore(backup):
+    push_error(loaded.get_last_error())
+    return
+var loaded_model := loaded.get_learner()
+if not loaded_model.resolve(delivery, -0.5):
+    push_error(loaded_model.get_last_error())
+    return
+```
+
+An observation never trains the learner. Use `get_learner()` to record choices on
+the agent's copy. It returns `null` if learning was omitted. The agent's portable
+`PackedByteArray` includes its state and observation history along with the learner
+and any pending tokens. Python and C++ `Agent` can restore it directly.
+
+Keep a reference to an agent across scene changes if you need its state. An attached
+learner can outlive the agent. Replace it by configuring or restoring the agent,
+then call `get_learner()` again. Earlier references still use the original state.
+
 ## Optional character simulation
 
 For the [court example](../../README.md#example), create a `SemblanceProfile` in the
@@ -284,8 +355,9 @@ cmake --install build/godot --config Release --component godot --prefix /path/to
 Each build targets one platform. For a debug library, use a separate build directory and
 replace `Release` with `Debug` in the commands above. Distribute the Release build.
 
-To link against an installed SDK, use `-S integrations/godot -DCMAKE_PREFIX_PATH=/path/to/sdk`
-in place of `-S . -DSEMBLANCE_BUILD_GODOT=ON`. Match the SDK's build configuration.
+To link against an installed Semblance 0.10 SDK, use
+`-S integrations/godot -DCMAKE_PREFIX_PATH=/path/to/sdk` in place of
+`-S . -DSEMBLANCE_BUILD_GODOT=ON`. Match the SDK's build configuration.
 
 To run the headless test, add `-DGODOT_EXECUTABLE=/absolute/path/to/godot` when you
 configure CMake. Build the native reference alongside the addon, then test the addon in
@@ -303,7 +375,8 @@ to the project root. Check that the library for your platform is present. Open t
 in the editor once so Godot can generate its metadata before you run it from the command line.
 
 Most instance methods signal failure by returning false or an empty collection. The learner's
-`record()` method returns a token of zero on failure.
+`record()` method returns a token of zero on failure. An unknown agent state
+name makes `get_value()` return `null`.
 
 Check `get_last_error()` before the next operation. An empty error can mean the character
 ignored a duplicate interaction or signal. The [headless test](tests/runtime.gd) shows how
