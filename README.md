@@ -15,12 +15,11 @@
 
 </div>
 
-Semblance is game AI middleware that gives NPCs psychological continuity.
+Semblance is character simulation and machine learning middleware for video games.
 
 An NPC can face the same choice twice and respond differently because of what happened
-the first time. Optional online learning lets the NPC update its expectations as outcomes
-become known. Your game supplies the available actions and decides when to ask for a
-recommendation. You choose which action to carry out.
+the first time. Your game supplies the available actions and decides whether to follow
+the NPC's recommendation.
 
 ## Features
 
@@ -43,19 +42,18 @@ confidence by supporting either petition.
 | Alice | Broken | −0.333 | Defer |
 | Alice | Kept | 0.000 | Support |
 
-Martin tracks trust separately for each courtier. Alice's broken promise has no effect on
-his trust in Robert. Learning is off in this replay. Turning off recall changes the scores
-but leaves the relationships and recommendations intact.
+Alice's broken promise has no effect on Martin's trust in Robert. Learning is off
+during the vote. Disabling recall changes the scores but leaves the relationships and
+recommendations intact.
 
-[Run the replay](#python) or add `--play` to cast the vote yourself.
+[Run the replay](#python) or add `--play` to petition Martin yourself.
 
 ## Getting started
 
 ### Godot
 
-For [Godot 4.7.x](integrations/godot/README.md) on Windows or Linux x86-64, download
-`Semblance-<version>-Godot.zip` from [Releases][release]. Close the editor and extract
-the ZIP beside `project.godot`.
+For Godot 4.7.x on Windows or Linux x86-64, follow the [addon installation and export
+guide](integrations/godot/README.md) for `Semblance-<version>-Godot.zip`.
 
 ### Python
 
@@ -66,9 +64,10 @@ python -m pip install .
 python examples/court.py
 ```
 
-If you only need the library, download the dependency-free `*-py3-none-any.whl` from
-[Releases][release] and pass its filename to `python -m pip install`. On Windows x64 with
-CPython 3.12, you can also install the native wheel from the SDK's `python/` directory.
+For a wheel installation, download `*-py3-none-any.whl` from [Releases][release] and
+pass its filename to `python -m pip install`. On Windows x64 with CPython 3.12, you can
+also install the matching native wheel from the SDK's `python/` directory. The native
+wheel requires the base package.
 
 To build the extension from source, install the Python development headers and the C++ tools
 listed below, then run `python -m pip install ./native/python`.
@@ -99,16 +98,16 @@ target_link_libraries(game PRIVATE Semblance::semblance)
 
 ## Using Semblance
 
-Keep one [`Character`](src/semblance/__init__.py) per NPC. Send events in chronological
-order using absolute simulation time in seconds. Events can share a timestamp.
-Idle NPCs need no per-frame updates. Call `advance(time)` for recovery between events
-and stop the simulation clock to pause.
+Keep one [`Character`](src/semblance/character.py) per NPC. Send events in chronological
+order using absolute simulation time in seconds. Timestamps can repeat. Idle NPCs need
+no per-frame updates. Call `advance(time)` for recovery and stop the clock to pause.
 
-`respond` records an experience and returns a decision you can use to score actions.
-Call `observe` when you only need to record the experience and update the NPC's emotions.
+`respond` records an experience and returns a decision for scoring actions. Use `observe`
+to update memory and emotion without a decision.
 
-Set `available` to false to exclude an action. The first action with the highest score
-wins. If none are available, `best` is `None` in Python or an empty `std::optional` in C++.
+`evaluate_actions` skips actions with `available` set to false. The first action with
+the highest score wins. If none are available, `best` is `None` in Python or an empty
+`std::optional` in C++.
 
 <details>
 <summary>Python · Evaluate a petition and restore the advisor</summary>
@@ -169,37 +168,27 @@ See the [public header](native/include/semblance/semblance.hpp) and
 <details>
 <summary>How past votes affect later decisions</summary>
 
-Give each courtier a stable `other_id`. Set it on an action or pass it to the evaluation
-to tell Semblance which [relationship](src/semblance/social.py) to use. When Alice breaks
-her promise, call `interact` with her ID and `reliability=0`. Reuse the event ID on retries.
-For the clerk who witnessed the vote, set `recipient_id` to Martin's ID.
+Give each courtier a stable `other_id`. Pass it to `evaluate_actions` or set it on the
+action. When Alice breaks her promise, call `interact` with her ID and `reliability=0`.
+Reuse the event ID on retries. For a [witness](src/semblance/social.py), set `recipient_id`
+to Martin's ID. Set `memory_limit` to bound experience history. Relationships default
+to 64 contacts, evicting the least recently updated first.
 
-[Recall](src/semblance/memory.py) matches the label and location for that courtier.
-The weight of the evidence halves every 120 seconds. Set `memory_limit` to cap the number
-of experiences an NPC keeps. Relationships have a separate limit of 64 contacts by default.
-At that limit, a new contact replaces the least recently updated one.
+Use `explain` for the [score breakdown](src/semblance/actions.py). In the court replay,
+Martin's ambition adds 0.60 for supporting Alice. His concern for the duke's confidence
+subtracts 0.15.
 
-Use `explain` to inspect the [score breakdown](src/semblance/actions.py). Each active goal
-adds `alignment × priority × motivation × (1 − progress)`. For supporting Alice, Martin's
-ambition adds 0.60 to the score and his concern for the duke's confidence subtracts 0.15.
+With `learning=True`, an untagged [experience](src/semblance/memory.py) with an
+`adverse_outcome` updates expectations. A signed `consequence` affects recall instead.
+Omit both fields for unknown outcomes.
 
-With `learning=True`, an untagged experience with an `adverse_outcome` updates the NPC's
-expectations. A signed `consequence` affects recall instead. Omit both fields if the outcome
-is unknown.
+The [tax audit](examples/court.py) demonstrates two experimental features. With
+`adaptation=True`, give tagged cues strictly increasing positive `adaptation_id` values.
+Call `resolve_adaptation` before the next tagged cue with the same label.
 
-For experimental [adaptation](src/semblance/adaptation.py), assign strictly increasing
-`adaptation_id` values. If feedback arrives later, call `resolve_adaptation` before the next
-tagged cue with the same label.
-
-The experimental [OutcomeLearner](src/semblance/learning/outcomes.py) estimates how likely
-Martin is to take each action. With learning enabled, set `influence` in [0, 1] to control
-how much that probability contributes to the score.
-
-During the tax audit, the duke overrides Martin's advice and orders a hearing. Pass the
-action Martin takes to `record`. Save the learner and the returned token separately
-from the character. Call `resolve(token, consequence)` once with feedback in [−1, 1] before
-the learner evicts the token or its context. By default it keeps up to 32 contexts and
-32 pending tokens.
+For [choice prediction](src/semblance/learning/outcomes.py), record the action actually
+taken. Save the learner and pending token separately. Resolve each token once with a
+consequence in [−1, 1] before the token or context expires.
 
 </details>
 
@@ -207,11 +196,6 @@ Save character snapshots with your game's world state. Python `bytes` and C++ bi
 `std::string` use the same [SC01 through SC06 formats](src/semblance/_snapshot.py).
 Keep the current character until the new one loads successfully. Python saves learners
 as text and C++ saves them as binary data.
-
-## Performance
-
-The [benchmarks](benchmarks/README.md) measure how long it takes to update NPCs and score
-actions as the population grows. They time the C++ SDK separately from calls through Python.
 
 [release]: https://github.com/Tome-ml/Semblance/releases/latest
 
@@ -225,7 +209,7 @@ officer. That history can affect how the NPC responds at the next encounter.
 
 ## License
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](LICENSE) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 <p align="center">
   <a href="https://tome.ml">

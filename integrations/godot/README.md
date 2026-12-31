@@ -27,10 +27,9 @@ on Ubuntu 24.04 with glibc 2.39. Compatibility with older Linux distributions is
 
 ## Configure the advisor
 
-In the [court example](../../README.md#a-vote-at-court), Martin wants to gain influence
-on the council without losing the duke's confidence. Create a `SemblanceProfile` in the
-inspector or in code. Each `SemblanceCharacter` copies the profile settings and keeps its
-own memories. Hold a reference to the character for as long as the NPC is active.
+For the [court example](../../README.md#example), create a `SemblanceProfile` in the
+inspector or in code. Each `SemblanceCharacter` copies its settings and keeps its own
+memories. Hold a reference to the character for as long as the NPC is active.
 
 Run the snippets in order on the main thread, inside a method such as `_ready()`.
 A memory limit of zero keeps every experience. To track strain and recovery, set
@@ -58,9 +57,8 @@ for key in priorities:
 
 ## Evaluate a petition
 
-Martin can support Alice's petition or defer it. Only the duke can grant tax relief,
-so the game marks that action as unavailable. Identify Alice in the evaluation options
-or on the action itself. Give the time in absolute simulation seconds.
+Only the duke can grant tax relief, so mark that action unavailable. Identify Alice in
+the evaluation options or on the action itself. Give time in absolute simulation seconds.
 
 ```gdscript
 var request := {"time": 0, "label": "petition", "arousal": 0.1, "danger": 0.4, "other_id": "Alice"}
@@ -154,13 +152,11 @@ positive `adaptation_id` greater than the last one. Tagged outcomes train this m
 If feedback arrives later, call `resolve_adaptation(id, time, adverse)` before the next tagged
 cue with the same label.
 
-Your game manages the experimental outcome learner. To use its predictions when scoring
-actions, enable learning on the character and pass the learner as `learner` in the evaluation
-options. Name the situation with `context` and set `influence` in [0, 1] to weight the prediction.
+For experimental choice prediction, enable learning and pass `learner` and `context`
+in the evaluation options. Set `influence` in [0, 1] to weight the prediction.
 
-During the tax audit, the duke orders a hearing even though Martin recommends a delay.
-Record that Martin supported the hearing. Keep the returned token with the learner's save
-until you know the result of the audit.
+In the tax audit, the duke orders a hearing. Record the executed action and keep its
+token with the learner's save until the outcome is known.
 
 ```gdscript
 var learner := SemblanceOutcomeLearner.new()
