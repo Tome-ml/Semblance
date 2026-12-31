@@ -135,15 +135,22 @@ class _Context:
             or not 1 <= self.run <= self.repeats + 1 <= self.n <= self.token
             or self.traces[self.previous].when != self.n
             or self.run > self.traces[self.previous].transitions.get(self.previous, 0) + 1
-            or len({t.when for t in self.traces.values()}) != len(self.traces)
-            or sum(t.count for t in self.traces.values()) != self.n
-            or sum(t.transitions.get(k, 0) for k, t in self.traces.items()) != self.repeats
         ):
             raise ValueError("Invalid choice history")
-        last_other = max((t.when for k, t in self.traces.items() if k != self.previous), default=0)
+        incoming = {}
+        visits = set()
+        last_other = total = repeats = 0
+        for key, trace in self.traces.items():
+            incoming[key] = trace.count
+            total += trace.count
+            repeats += trace.transitions.get(key, 0)
+            visits.add(trace.when)
+            if key != self.previous and trace.when > last_other:
+                last_other = trace.when
+        if total != self.n or repeats != self.repeats or len(visits) != len(self.traces):
+            raise ValueError("Invalid choice history")
         if self.run != self.n - last_other:
             raise ValueError("Invalid final run")
-        incoming = {key: t.count for key, t in self.traces.items()}
         for key, t in self.traces.items():
             if t.latest is not None:
                 _check(t.latest)
@@ -201,6 +208,9 @@ def _snapshot_fields(pairs):
     return fields
 
 
+_SNAPSHOT_DECODER = json.JSONDecoder(object_pairs_hook=_snapshot_fields)
+
+
 def _context(name):
     if not isinstance(name, str):
         raise ValueError("Expected a named context")
@@ -222,8 +232,6 @@ class OutcomeLearner(_Owner):
         if type(limit) is not int or not 1 <= limit <= maxsize or type(decay) is not bool:
             raise ValueError("Invalid memory limit or decay flag")
         self._choices = _choices(choices)
-        for name in self._choices:
-            name.encode("utf8")
         self._limit = limit
         self._decay = decay
 
@@ -241,14 +249,14 @@ class OutcomeLearner(_Owner):
     def _distribution(self, context, keys):
         state = self._contexts.get(context)
         # Only validated choices can have traces
-        if keys is not self.choices:
+        if keys is not self._choices:
             unique = set(keys)
             known = state and unique <= state.traces.keys()
-            if len(unique) != len(keys) or not (known or unique.issubset(self.choices)):
+            if len(unique) != len(keys) or not (known or unique.issubset(self._choices)):
                 raise ValueError("Expected distinct available choices")
         if state is None or len(keys) == 1:
             return dict.fromkeys(keys, 1 / len(keys)), state
-        weights = _PARAMETERS[self.decay][1]
+        weights = _PARAMETERS[self._decay][1]
         mass = {}
         # Match C++ summation order to preserve ties
         for key in keys:
@@ -307,7 +315,7 @@ class OutcomeLearner(_Owner):
         self._validate_record(choice, consequence, context)
         self._commit(choice, consequence, context)
         if consequence is None:
-            if len(self._pending) == self.memory_limit:
+            if len(self._pending) == self._limit:
                 del self._pending[next(iter(self._pending))]
             self._pending[self._token] = context, choice
         return self._token
@@ -322,11 +330,11 @@ class OutcomeLearner(_Owner):
     def _commit(self, choice, consequence, context):
         state = self._contexts.pop(context, None)
         if state is None:
-            if len(self._contexts) == self.memory_limit:
+            if len(self._contexts) == self._limit:
                 self.forget(next(iter(self._contexts)))
             state = _Context()
         self._token += 1
-        state.record(choice, consequence, self._token, _PARAMETERS[self.decay][0])
+        state.record(choice, consequence, self._token, _PARAMETERS[self._decay][0])
         self._contexts[context] = state
 
     def forget(self, context: str = "") -> bool:
@@ -352,14 +360,14 @@ class OutcomeLearner(_Owner):
         if token == state.token:
             state.feedback = consequence
         else:
-            state.traces[choice].update(consequence, _PARAMETERS[self.decay][0])
+            state.traces[choice].update(consequence, _PARAMETERS[self._decay][0])
 
     def _revision(self):
         # Forgetting can leave gaps in the original clock. Never recycle a feedback token.
         states = self._contexts.values()
         latest = next(reversed(states)).token if states else 0
         if latest != self._token or (
-            len(states) < self.memory_limit and sum(s.n for s in states) != self._token
+            len(states) < self._limit and sum(s.n for s in states) != self._token
         ):
             return "SO02"
         return "SO01"
@@ -371,11 +379,11 @@ class OutcomeLearner(_Owner):
     def save_bytes(self) -> bytes:
         """Return the SDK's binary snapshot, including unresolved feedback."""
         out = _Writer(self._revision().encode())
-        out.number(self.memory_limit)
-        out.append(self.decay)
+        out.number(self._limit)
+        out.append(self._decay)
         out.number(self._token)
-        out.number(len(self.choices))
-        for choice in self.choices:
+        out.number(len(self._choices))
+        for choice in self._choices:
             out.text(choice)
         out.number(len(self._contexts))
         for name, s in sorted(self._contexts.items()):
@@ -447,9 +455,9 @@ class OutcomeLearner(_Owner):
         return json.dumps(
             [
                 version,
-                self.choices,
-                self.memory_limit,
-                self.decay,
+                self._choices,
+                self._limit,
+                self._decay,
                 token,
                 contexts,
                 list(pending.items()),
@@ -465,7 +473,10 @@ class OutcomeLearner(_Owner):
         if isinstance(data, bytes) and data.startswith(b"SO"):
             return cls._from_binary(data)
         try:
-            fields = json.loads(data, object_pairs_hook=_snapshot_fields)
+            if isinstance(data, str):
+                fields = _SNAPSHOT_DECODER.decode(data)
+            else:
+                fields = json.loads(data, object_pairs_hook=_snapshot_fields)
         except (TypeError, ValueError, RecursionError) as exc:
             raise ValueError("Invalid outcome snapshot") from exc
         return cls._restore(fields)

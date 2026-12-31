@@ -22,12 +22,13 @@ class Preference:
 
 def _choices(choices):
     choices = tuple(choices)
-    if (
-        len(choices) < 2
-        or any(not isinstance(c, str) or not c for c in choices)
-        or len(set(choices)) != len(choices)
-    ):
-        raise ValueError("Provide at least two distinct choices without duplicates")
+    for name in choices:
+        if not isinstance(name, str) or not name:
+            raise ValueError("Expected nonempty choice names")
+        if not name.isascii():
+            name.encode("utf8")
+    if len(choices) < 2 or len(set(choices)) != len(choices):
+        raise ValueError("Provide at least two distinct choices")
     return choices
 
 
