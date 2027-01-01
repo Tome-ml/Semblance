@@ -139,7 +139,9 @@ each pair of agent and context strings. Use `""` for both to share one table.
 Each choice starts with one permanent prior count. `observe` returns the prediction
 before discounting observed counts by `retention` and adding the new choice.
 Choices stay fixed. You can change `retention` within [0, 1] between observations.
-It defaults to 1. Tables persist for the lifetime of the learner.
+It defaults to 1. Tables persist until you call `forget(agent, context)` or discard
+the learner. The method returns `True` if it removed a table. The next prediction
+for that pair starts from the prior.
 One C++ `Preferences` instance holds one table, indexed from zero.
 
 ### Ranking actions

@@ -69,11 +69,17 @@ class PreferenceLearner:
     def __copy__(self):
         return deepcopy(self)
 
+    def forget(self, agent: str, context: str) -> bool:
+        """Discard one preference table and return whether it existed."""
+        return self._counts.pop(self._key(agent, context), None) is not None
+
     def predict(self, agent: str, context: str) -> Preference:
-        state = self._counts.get(self._key(agent, context))
-        if state is None:
+        n, weights = self._counts.get(self._key(agent, context), (0, None))
+        return self._prediction(n, weights)
+
+    def _prediction(self, n, weights):
+        if weights is None:
             return Preference(dict.fromkeys(self.choices, 1 / len(self.choices)), 0, 0)
-        n, weights = state
         evidence = sum(weights.values())
         total = evidence + len(self.choices)
         probabilities = {c: (w + 1) / total for c, w in weights.items()}
@@ -87,24 +93,23 @@ class PreferenceLearner:
         """Count the choice and return the prediction made before the update."""
         if type(choice) is not str or choice not in self.choices:
             raise ValueError("Unknown choice")
-        prediction = self.predict(agent, context)
-        if prediction.observations >= _MAX_COUNT:
+        key = self._key(agent, context)
+        n, weights = self._counts.get(key, (0, None))
+        if n >= _MAX_COUNT:
             raise ValueError("Preference count limit reached")
-        weights = (
-            self._counts[agent, context][1]
-            if prediction.observations
-            else dict.fromkeys(self.choices, 0.0)
-        )
+        prediction = self._prediction(n, weights)
+        if not n:
+            weights = dict.fromkeys(self.choices, 0.0)
         retention = self.retention
         if retention != 1:
             for category in weights:
                 weights[category] *= retention
         weights[choice] += 1
-        self._counts[agent, context] = prediction.observations + 1, weights
+        self._counts[key] = n + 1, weights
         return prediction
 
     def state(self, agent: str, context: str) -> dict:
-        n, weights = self._counts.get(self._key(agent, context), (0, {}))
+        n, weights = self._counts.get(self._key(agent, context), (0, None))
         return {
             "observations": n,
             "weights": weights.copy() if weights else dict.fromkeys(self.choices, 0),

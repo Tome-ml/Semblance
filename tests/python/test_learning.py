@@ -33,6 +33,21 @@ class OutcomeLearning(unittest.TestCase):
         model.observe("", "", "b")
         self.assertEqual(model.state("", "")["weights"], {"a": 0.5, "b": 1})
 
+    def test_forget_one_preference_table(self):
+        model = PreferenceLearner(["a", "b"], retention=0.5)
+        prior = model.predict("player", "north")
+        model.observe("player", "north", "a")
+        model.observe("player", "south", "b")
+        model.observe("other", "north", "a")
+        self.assertRaises(ValueError, model.forget, "player", None)
+        self.assertTrue(model.forget("player", "north"))
+        self.assertFalse(model.forget("player", "north"))
+        self.assertEqual(model.predict("player", "south").probabilities["b"], 2 / 3)
+        self.assertEqual(model.predict("other", "north").probabilities["a"], 2 / 3)
+        self.assertEqual(model.observe("player", "north", "b"), prior)
+        model.restore("player", "north", {"observations": 0, "weights": {"a": 0, "b": 0}})
+        self.assertTrue(model.forget("player", "north"))
+
     def test_preference_pickle_keeps_existing_keys(self):
         model = PreferenceLearner.__new__(PreferenceLearner)
         model.__setstate__(
@@ -45,6 +60,8 @@ class OutcomeLearning(unittest.TestCase):
         self.assertEqual(model.observe(" ", "a\0", "b").observations, 1)
         self.assertEqual(model.state(" ", "a\0")["weights"], {"a": 0.5, "b": 1})
         self.assertRaises(ValueError, model.observe, " ", "new", "b")
+        self.assertTrue(model.forget(" ", "a\0"))
+        self.assertRaises(ValueError, model.predict, " ", "a\0")
 
     def test_choice_collections_keep_explicit_order(self):
         options = {"b": 1, "a": 1}
