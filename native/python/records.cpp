@@ -75,8 +75,9 @@ nb::object Records::inspect(const Character &c) const {
                                   s.last_sample, s.pending ? measurement(*s.pending) : nb::none());
     }
     return api.attr("CharacterState")(
-        s.character_id, personality(s.personality), s.time, mood(s.emotion), body, s.learning, s.recall_outcomes,
-        s.experience_count, s.retained, s.memory_limit ? nb::cast(s.memory_limit) : nb::none(),
+        s.character_id, personality(s.personality), s.time, mood(s.emotion), body, s.learning,
+        s.recall_outcomes, s.experience_count, s.retained,
+        s.memory_limit ? nb::cast(s.memory_limit) : nb::none(),
         s.latest ? event(*s.latest) : nb::none(), nb::tuple(nb::cast(s.contexts)), goals(s.goals),
         records(s.relationships, [&](auto &r) { return relation(r); }), s.relationship_limit,
         s.last_interaction, s.last_signal,

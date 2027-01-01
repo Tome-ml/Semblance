@@ -122,24 +122,29 @@ void StateAccess::bind(nb::class_<Character> &cls, const Records &r) {
         .def_prop_ro("body_strain", [](const Character &c) { return c.physiology.value().strain; })
         .def_prop_ro("body_peak", [](const Character &c) { return c.physiology.value().peak; })
         .def_prop_ro("body_demand", [](const Character &c) { return c.physiology.value().demand; })
-        .def_prop_ro("body_exertion", [](const Character &c) { return c.physiology.value().exertion; })
-        .def_prop_ro("body_context", [](const Character &c) {
-            return c.body_context.empty() ? nb::none() : nb::cast(c.body_context);
-        })
+        .def_prop_ro("body_exertion",
+                     [](const Character &c) { return c.physiology.value().exertion; })
+        .def_prop_ro("body_context",
+                     [](const Character &c) {
+                         return c.body_context.empty() ? nb::none() : nb::cast(c.body_context);
+                     })
         .def_prop_ro("body_last_sample", [](const Character &c) { return c.last_sample; })
-        .def_prop_ro("body_pending", [r](const Character &c) {
-            return c.pending ? r.measurement(*c.pending) : nb::none();
-        })
-        .def_prop_ro("body_previous", [r](const Character &c) {
-            nb::dict previous;
-            for (const auto &m : c.samples)
-                previous[nb::cast(m.context)] = r.measurement(m);
-            return previous;
-        })
-        .def("configuration", [r](const Character &c) {
-            return nb::make_tuple(c.id(), r.personality(c.traits()),
-                                  c.physiology ? r.body_profile(c.physiology->profile) : nb::none());
-        })
+        .def_prop_ro(
+            "body_pending",
+            [r](const Character &c) { return c.pending ? r.measurement(*c.pending) : nb::none(); })
+        .def_prop_ro("body_previous",
+                     [r](const Character &c) {
+                         nb::dict previous;
+                         for (const auto &m : c.samples)
+                             previous[nb::cast(m.context)] = r.measurement(m);
+                         return previous;
+                     })
+        .def("configuration",
+             [r](const Character &c) {
+                 return nb::make_tuple(c.id(), r.personality(c.traits()),
+                                       c.physiology ? r.body_profile(c.physiology->profile)
+                                                    : nb::none());
+             })
         .def("replay_options",
              [](const Character &c) {
                  return nb::make_tuple(c.limit ? nb::cast(c.limit) : nb::none(), c.capacity,

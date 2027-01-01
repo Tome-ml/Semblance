@@ -6,41 +6,41 @@ from ._backend import _restore_owner as _restore_owner
 from ._backend import _select
 
 if TYPE_CHECKING:
+    from .adaptation import Adaptation as Adaptation
     from .agent import Agent as Agent
     from .agent import Observation as Observation
-    from .ranking import evaluate_actions as evaluate_actions
-    from .ranking import Ranking as Ranking
-    from .ranking import UtilityScore as UtilityScore
+    from .appraisal import Appraisal as Appraisal
     from .batch import ActionRequest as ActionRequest
     from .batch import evaluate_batch as evaluate_batch
     from .character import BodyState as BodyState
     from .character import Character as Character
     from .character import CharacterState as CharacterState
-    from .adaptation import Adaptation as Adaptation
-    from .personality import Personality as Personality
-    from .memory import Experience as Experience
-    from .emotion import Emotion as Emotion
-    from .appraisal import Appraisal as Appraisal
+    from .decisions import Action as Action
+    from .decisions import ActionEvaluation as ActionEvaluation
+    from .decisions import ActionScore as ActionScore
     from .decisions import Decision as Decision
     from .decisions import Goal as Goal
     from .decisions import GoalContribution as GoalContribution
-    from .decisions import Action as Action
-    from .decisions import ActionScore as ActionScore
-    from .decisions import ActionEvaluation as ActionEvaluation
-    from .memory import SocialSignal as SocialSignal
-    from .social import Interaction as Interaction
-    from .social import Relationship as Relationship
+    from .decisions import Performance as Performance
     from .decisions import SocialContribution as SocialContribution
+    from .decisions import performance as performance
+    from .emotion import Emotion as Emotion
     from .learning.expectations import Expectation as Expectation
-    from .learning.preferences import Preference as Preference
-    from .learning.preferences import PreferenceLearner as PreferenceLearner
     from .learning.outcomes import Forecast as Forecast
     from .learning.outcomes import OutcomeLearner as OutcomeLearner
+    from .learning.preferences import Preference as Preference
+    from .learning.preferences import PreferenceLearner as PreferenceLearner
+    from .memory import Experience as Experience
+    from .memory import SocialSignal as SocialSignal
+    from .personality import Personality as Personality
     from .physiology import Measurement as Measurement
     from .physiology import Physiology as Physiology
     from .physiology import Profile as Profile
-    from .decisions import Performance as Performance
-    from .decisions import performance as performance
+    from .ranking import Ranking as Ranking
+    from .ranking import UtilityScore as UtilityScore
+    from .ranking import evaluate_actions as evaluate_actions
+    from .social import Interaction as Interaction
+    from .social import Relationship as Relationship
 
 # Keep the published pickle paths independent of the selected backend.
 _restore_action.__module__ = _restore_owner.__module__ = __name__

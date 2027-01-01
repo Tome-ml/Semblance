@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import _semblance_native as _core
 
-from ._backend import _Owner, _copy_docs
+from ._backend import _copy_docs, _Owner
 from ._snapshot import (
     _MAX_COUNT,
     _check_revision,
@@ -66,8 +66,16 @@ class _Body(Physiology):
 
     def __reduce__(self):
         fields = (
-            "time", "acute", "strain", "peak", "demand", "exertion", "context",
-            "last_sample", "pending", "previous",
+            "time",
+            "acute",
+            "strain",
+            "peak",
+            "demand",
+            "exertion",
+            "context",
+            "last_sample",
+            "pending",
+            "previous",
         )
         return Physiology, (self.profile,), {key: getattr(self, key) for key in fields}
 
