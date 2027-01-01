@@ -6,7 +6,10 @@ namespace godot::binding {
 std::string text(const Variant &v, const char *key, bool allow_empty) {
     if (v.get_type() != Variant::STRING && v.get_type() != Variant::STRING_NAME)
         throw std::invalid_argument(std::string(key) + " must be a string");
-    const String value = v;
+    return text(String(v), key, allow_empty);
+}
+
+std::string text(const String &value, const char *key, bool allow_empty) {
     if (!allow_empty && value.strip_edges().is_empty())
         throw std::invalid_argument(std::string(key) + " cannot be blank");
     for (char32_t c : std::u32string_view(value.ptr(), value.length()))

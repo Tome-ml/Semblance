@@ -105,6 +105,23 @@ Dictionary observation(const sim::Observation &event) {
         {{"label", string(event.label)}, {"values", values}, {"position", value(event.position)}});
 }
 
+Dictionary forecast(const sim::Forecast &prediction) {
+    Dictionary probabilities, evidence, expected;
+    for (const auto &[name, p] : prediction.probabilities) {
+        const String choice = string(name);
+        probabilities[choice] = p;
+        evidence[choice] = prediction.evidence.at(name);
+        expected[choice] = value(prediction.expected.at(name));
+    }
+    return fields({{"probabilities", probabilities},
+                   {"expected", expected},
+                   {"evidence", evidence},
+                   {"observations", prediction.observations},
+                   {"previous", value(prediction.previous)},
+                   {"feedback", value(prediction.feedback)},
+                   {"entropy", prediction.entropy()}});
+}
+
 Dictionary preference(const sim::Preference &prediction) {
     PackedFloat64Array probabilities, uncertainty, lower_bound;
     for (size_t i = 0; i < prediction.probabilities.size(); ++i) {

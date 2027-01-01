@@ -181,6 +181,7 @@ public:
 namespace binding {
 Dictionary fields(std::initializer_list<std::pair<const char *, Variant>> entries);
 String string(const std::string &s);
+std::string text(const String &value, const char *key, bool allow_empty);
 std::string text(const Variant &v, const char *key, bool allow_empty = false);
 double number(const Variant &v, const char *key);
 int64_t integer(const Variant &v, const char *key);
@@ -203,6 +204,7 @@ Dictionary personality(const sim::Personality &p);
 Dictionary physiology(const sim::Profile &p);
 Dictionary emotion(const sim::Emotion &e);
 Dictionary decision(const sim::Decision &d);
+Dictionary forecast(const sim::Forecast &prediction);
 Dictionary preference(const sim::Preference &prediction);
 Dictionary observation(const sim::Observation &event);
 Dictionary evaluation(const sim::ActionEvaluation &result);

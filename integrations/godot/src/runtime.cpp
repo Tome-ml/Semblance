@@ -39,12 +39,16 @@ template <class Pointer> bool restore_state(const Variant &data, Pointer &target
 }
 
 std::vector<std::string> choices(const Variant &v) {
-    const Array items =
-        v.get_type() == Variant::PACKED_STRING_ARRAY ? Array(v) : array(v, "choices");
     std::vector<std::string> result;
-    result.reserve(items.size());
-    for (const Variant &choice : items)
-        result.push_back(text(choice, "choice", true));
+    auto convert = [&](const auto &items) {
+        result.reserve(items.size());
+        for (const auto &choice : items)
+            result.push_back(text(choice, "choice", true));
+    };
+    if (v.get_type() == Variant::PACKED_STRING_ARRAY)
+        convert(PackedStringArray(v));
+    else
+        convert(array(v, "choices"));
     return result;
 }
 
@@ -188,25 +192,9 @@ bool SemblanceOutcomeLearner::configure(const Variant &names, const Variant &lim
 Dictionary SemblanceOutcomeLearner::predict(const Variant &context, const Variant &available) {
     return checked(error, "predict", [&] {
         auto key = text(context, "context", true);
-        auto forecast = available.get_type() == Variant::NIL
+        return forecast(available.get_type() == Variant::NIL
                             ? learner().predict(key)
-                            : learner().predict(key, choices(available));
-        Dictionary probabilities, evidence, expected;
-        for (const auto &[name, p] : forecast.probabilities) {
-            const String choice = string(name);
-            probabilities[choice] = p;
-            evidence[choice] = forecast.evidence.at(name);
-            const auto &estimate = forecast.expected.at(name);
-            expected[choice] = estimate ? Variant(*estimate) : Variant();
-        }
-        return fields(
-            {{"probabilities", probabilities},
-             {"expected", expected},
-             {"evidence", evidence},
-             {"observations", forecast.observations},
-             {"previous", forecast.previous ? Variant(string(*forecast.previous)) : Variant()},
-             {"feedback", forecast.feedback ? Variant(*forecast.feedback) : Variant()},
-             {"entropy", forecast.entropy()}});
+                            : learner().predict(key, choices(available)));
     });
 }
 

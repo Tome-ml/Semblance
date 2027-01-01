@@ -19,7 +19,10 @@ func round_trip(resource: Resource) -> Resource:
 
 func independent_learning(reference: PackedStringArray):
     var routes := SemblanceOutcomeLearner.new()
-    check(routes.configure(["bridge", "tunnel", "ferry"], 2, true))
+    var packed := PackedStringArray(["bridge", "tunnel", "ferry"])
+    check(routes.configure(packed, 2, true))
+    packed[0] = "changed"
+    check(routes.predict().probabilities.has("bridge"))
     var open := PackedStringArray(["bridge", "tunnel"])
     var forecast := routes.predict("rush", open)
     check(forecast.probabilities.bridge == 0.5 and forecast.expected.bridge == null)
@@ -161,6 +164,10 @@ func generic_agent():
     check(not depot.configure({}, {"memory_limit": 0}) and not depot.restore(stored.slice(1)))
     check(not depot.restore(original) and depot.save() == stored and depot.get_learner() == model)
 
+    var damaged := stored.duplicate()
+    damaged[-1] ^= 1
+    check(not depot.restore(damaged) and depot.get_learner() == model)
+    check(model.pending_feedback().back().token == token and depot.save() == stored)
     check(depot.restore(stored) and depot.get_learner() != model)
     check(model.resolve(token, 1) and depot.save() == stored)
     model = depot.get_learner()
