@@ -82,25 +82,35 @@ def performance(
     return Performance(load, 1 - _unit(motor), 1 - attention, latency)
 
 
+_PRESERVATION_DANGER = 0.5
+_PRESERVATION_FEAR = 0.3
+_PRESERVATION_CAUTION = 0.2
+_ANGER_PENALTY = 0.3
+_AVOIDANCE_PRESERVATION = 0.6
+_WITHDRAWAL_PRESERVATION = 0.4
+_INITIATIVE_RISK = 0.3
+_INITIATIVE_UNCERTAINTY = 0.2
+
+
 def tendencies(traits, appraisal: Appraisal, e: Emotion) -> Decision:
     control, uncertainty = appraisal.control, appraisal.uncertainty
     composure = e.composure
-    preserve = _unit(0.5 * appraisal.danger + 0.3 * e.fear + 0.2 * traits.caution)
+    preserve = _unit(_PRESERVATION_DANGER * appraisal.danger + _PRESERVATION_FEAR * e.fear + _PRESERVATION_CAUTION * traits.caution)
     return Decision(
         appraisal,
         e,
         preserve,
         cooperation=_unit(
-            0.55 * traits.affiliation + 0.3 * composure + 0.15 * max(e.valence, 0) - 0.3 * e.anger
+            0.55 * traits.affiliation + 0.3 * composure + 0.15 * max(e.valence, 0) - _ANGER_PENALTY * e.anger
         ),
         hesitation=_unit(0.4 * uncertainty + 0.3 * e.fear + 0.3 * (1 - control)),
-        avoidance=_unit(0.6 * preserve + 0.25 * e.fear + 0.15 * uncertainty),
-        withdrawal=_unit(0.4 * preserve + 0.4 * e.distress + 0.2 * (1 - control)),
+        avoidance=_unit(_AVOIDANCE_PRESERVATION * preserve + 0.25 * e.fear + 0.15 * uncertainty),
+        withdrawal=_unit(_WITHDRAWAL_PRESERVATION * preserve + 0.4 * e.distress + 0.2 * (1 - control)),
         initiative=_unit(
             0.4 * traits.agency
             + 0.3 * control
             + 0.3 * composure
-            - 0.3 * preserve
-            - 0.2 * uncertainty
+            - _INITIATIVE_RISK * preserve
+            - _INITIATIVE_UNCERTAINTY * uncertainty
         ),
     )

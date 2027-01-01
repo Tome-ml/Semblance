@@ -34,7 +34,8 @@ struct Appraisal {
             if (habituation < 0)
                 habituation = 0;
         }
-        return 1 + .3 * danger + .2 * uncertainty - .25 * (habituation - remembered_adversity);
+        constexpr double danger_gain = .3, uncertainty_gain = .2, habituation_discount = .25;
+        return 1 + danger_gain * danger + uncertainty_gain * uncertainty - habituation_discount * (habituation - remembered_adversity);
     }
 };
 

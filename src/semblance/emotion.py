@@ -2,6 +2,17 @@ from dataclasses import dataclass
 
 from ._snapshot import _finite
 
+_DEMAND_HALF_LIFE = 12
+_VALENCE_LOAD = 0.45
+_MAX_VALENCE_LOAD = 0.8
+_AROUSAL_LOAD = 0.85
+_FEAR_LOAD = 0.22
+_FEAR_VULNERABILITY = 0.55
+_DISTRESS_LOAD = 0.18
+_DISTRESS_VULNERABILITY = 0.52
+_PRIOR_GAIN = 0.4
+_RESPONSE_RATE = 0.4
+
 
 def _unit(value: float) -> float:
     if value <= 0.0:
@@ -54,7 +65,7 @@ class EmotionalState:
 
     def advance(self, time_seconds, recovery_rate, demand, state):
         traits = self.personality
-        drive = demand * traits.arousal_sensitivity / 12
+        drive = demand * traits.arousal_sensitivity / _DEMAND_HALF_LIFE
         if drive and self._emotion_time is not None and time_seconds > self._emotion_time:
             dt = time_seconds - self._emotion_time
             rate = recovery_rate / traits.recovery_half_life_seconds + drive
@@ -63,11 +74,11 @@ class EmotionalState:
             e = self._emotion
             vulnerability = (1 + traits.caution - traits.agency) / 2
             state = Emotion(
-                e.valence * retained - load * min(0.8, 0.45 * traits.valence_sensitivity),
-                e.arousal * retained + load * 0.85,
-                e.fear * retained + load * (0.22 + 0.55 * vulnerability),
+                e.valence * retained - load * min(_MAX_VALENCE_LOAD, _VALENCE_LOAD * traits.valence_sensitivity),
+                e.arousal * retained + load * _AROUSAL_LOAD,
+                e.fear * retained + load * (_FEAR_LOAD + _FEAR_VULNERABILITY * vulnerability),
                 state.anger,
-                e.distress * retained + load * (0.18 + 0.52 * vulnerability),
+                e.distress * retained + load * (_DISTRESS_LOAD + _DISTRESS_VULNERABILITY * vulnerability),
             )
         self._emotion = state
         self._emotion_time = time_seconds
@@ -79,7 +90,7 @@ class EmotionalState:
         return _unit(current + impulse)
 
     def respond(self, experience, before, appraisal, prior):
-        scale = 1 + 0.4 * (prior.probability - 0.5) if prior is not None else 1.0
+        scale = 1 + _PRIOR_GAIN * (prior.probability - 0.5) if prior is not None else 1.0
         scale *= experience.weight
         gain = appraisal.gain() if appraisal else 1.0
         valence = (
@@ -97,7 +108,7 @@ class EmotionalState:
         if appraisal:
             negative = max(0.0, -valence)
             control = appraisal.control
-            blend = 0.4 * experience.weight
+            blend = _RESPONSE_RATE * experience.weight
             fear = (1 - blend) * fear + blend * appraisal.danger * (
                 1 - control + arousal + appraisal.uncertainty
             ) / 3

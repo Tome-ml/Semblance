@@ -102,6 +102,16 @@ class Runtime(unittest.TestCase):
 
 
 class Simulation(unittest.TestCase):
+    def test_first_response_to_danger(self):
+        decision = Character("a").respond(Experience(0, "cue", -0.2, 0.1, danger=0.5))
+        self.assertAlmostEqual(decision.appraisal.control, 0.5)
+        self.assertAlmostEqual(decision.appraisal.uncertainty, 0.75)
+        self.assertAlmostEqual(decision.appraisal.danger, 0.5)
+        self.assertAlmostEqual(decision.emotion.valence, -0.26)
+        self.assertAlmostEqual(decision.emotion.arousal, 0.13)
+        self.assertAlmostEqual(decision.emotion.fear, 0.092)
+        self.assertAlmostEqual(decision.self_preservation, 0.3776)
+
     def test_impulses_pressure_and_recovery(self):
         actor = Character("a")
         actor.advance(0)

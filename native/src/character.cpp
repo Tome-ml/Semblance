@@ -91,16 +91,20 @@ void Character::advance(double now, double rate, double demand, std::optional<do
     auto next = emotion_at(now, rate);
     advance_body(now, body_demand.value_or(demand), exertion);
     const auto &p = personality;
-    double drive = demand * p.arousal_sensitivity / 12;
+    constexpr double demand_half_life = 12;
+    constexpr double valence_load = .45, max_valence_load = .8, arousal_load = .85;
+    constexpr double fear_load = .22, fear_vulnerability = .55;
+    constexpr double distress_load = .18, distress_vulnerability = .52;
+    double drive = demand * p.arousal_sensitivity / demand_half_life;
     if (drive && time && now > *time) {
         double total = rate / p.half_life + drive;
         double keep = std::pow(.5, (now - *time) * total);
         double load = (1 - keep) * drive / total;
         double vulnerability = (1 + p.caution - p.agency) / 2;
-        next.valence = emotion.valence * keep - load * std::min(.8, .45 * p.valence_sensitivity);
-        next.arousal = emotion.arousal * keep + load * .85;
-        next.fear = emotion.fear * keep + load * (.22 + .55 * vulnerability);
-        next.distress = emotion.distress * keep + load * (.18 + .52 * vulnerability);
+        next.valence = emotion.valence * keep - load * std::min(max_valence_load, valence_load * p.valence_sensitivity);
+        next.arousal = emotion.arousal * keep + load * arousal_load;
+        next.fear = emotion.fear * keep + load * (fear_load + fear_vulnerability * vulnerability);
+        next.distress = emotion.distress * keep + load * (distress_load + distress_vulnerability * vulnerability);
     }
     emotion = next;
     time = now;
@@ -108,12 +112,15 @@ void Character::advance(double now, double rate, double demand, std::optional<do
 
 Appraisal Character::appraise(const Experience &e, const Expectation &prior, double mass,
                               double impact, double evidence, double feeling) {
+    constexpr double cue_control = .65, agency_control = .35, harm_penalty = .2;
+    constexpr double cue_uncertainty = .5, prior_uncertainty = .3, novelty_uncertainty = .2;
+    constexpr double caution_effect = .4, prior_danger = .5, remembered_danger = .35;
     double familiarity = mass / (1 + mass);
     double remembered = (impact + feeling / (1 + mass)) / (1 + evidence);
     double control =
-        unit(.65 * e.control + .35 * personality.agency - .2 * (impact / (1 + evidence)));
-    double uncertainty = unit(.5 * e.uncertainty + .3 * prior.uncertainty() * std::sqrt(12.) +
-                              .2 * (1 - familiarity));
+        unit(cue_control * e.control + agency_control * personality.agency - harm_penalty * (impact / (1 + evidence)));
+    double uncertainty = unit(cue_uncertainty * e.uncertainty + prior_uncertainty * prior.uncertainty() * std::sqrt(12.) +
+                              novelty_uncertainty * (1 - familiarity));
     if (physiology) {
         const double stimulus = stimulus_for(e);
         double load = .5 * (physiology->acute + physiology->strain);
@@ -129,8 +136,8 @@ Appraisal Character::appraise(const Experience &e, const Expectation &prior, dou
     if (const auto *trace = adapting ? response(e.label) : nullptr)
         cue_danger = adjusted(cue_danger, trace->tendency * trace->retention(e.time));
     double danger = unit(
-        cue_danger * (1 + .4 * (personality.caution - control) + .5 * (prior.probability() - .5)) +
-        .35 * remembered);
+        cue_danger * (1 + caution_effect * (personality.caution - control) + prior_danger * (prior.probability() - .5)) +
+        remembered_danger * remembered);
     return {control,
             uncertainty,
             familiarity,
@@ -175,7 +182,8 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
     } else if (physiology)
         cue(stimulus_for(e), 0, 0);
 
-    double scale = learning ? 1 + .4 * (prior.probability() - .5) : 1;
+    constexpr double prior_gain = .4, response_rate = .4;
+    double scale = learning ? 1 + prior_gain * (prior.probability() - .5) : 1;
     scale *= e.weight;
     double gain = a ? a->gain() : 1;
     state.valence = std::clamp(
@@ -187,7 +195,7 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
         impulse = std::min(1., impulse) * (1 - state.arousal);
     state.arousal = unit(state.arousal + impulse);
     if (a) {
-        double negative = std::max(0., -state.valence), blend = .4 * e.weight;
+        double negative = std::max(0., -state.valence), blend = response_rate * e.weight;
         state.fear = (1 - blend) * state.fear +
                      blend * a->danger * (1 - a->control + state.arousal + a->uncertainty) / 3;
         state.anger = (1 - blend) * state.anger + blend * negative * a->control * state.arousal;

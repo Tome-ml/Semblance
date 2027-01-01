@@ -269,15 +269,19 @@ Performance performance(const Personality &traits, const Appraisal &a, const Emo
 Decision Character::tendencies(const Appraisal &a, const Emotion &e) const {
     const auto &p = personality;
     const double composure = e.composure();
-    const double preserve = unit(.5 * a.danger + .3 * e.fear + .2 * p.caution);
+    constexpr double preservation_danger = .5, preservation_fear = .3, preservation_caution = .2;
+    constexpr double anger_penalty = .3;
+    constexpr double avoidance_preservation = .6, withdrawal_preservation = .4;
+    constexpr double initiative_risk = .3, initiative_uncertainty = .2;
+    const double preserve = unit(preservation_danger * a.danger + preservation_fear * e.fear + preservation_caution * p.caution);
     return {
         a,
         e,
         preserve,
-        unit(.55 * p.affiliation + .3 * composure + .15 * std::max(e.valence, 0.) - .3 * e.anger),
+        unit(.55 * p.affiliation + .3 * composure + .15 * std::max(e.valence, 0.) - anger_penalty * e.anger),
         unit(.4 * a.uncertainty + .3 * e.fear + .3 * (1 - a.control)),
-        unit(.6 * preserve + .25 * e.fear + .15 * a.uncertainty),
-        unit(.4 * preserve + .4 * e.distress + .2 * (1 - a.control)),
-        unit(.4 * p.agency + .3 * a.control + .3 * composure - .3 * preserve - .2 * a.uncertainty)};
+        unit(avoidance_preservation * preserve + .25 * e.fear + .15 * a.uncertainty),
+        unit(withdrawal_preservation * preserve + .4 * e.distress + .2 * (1 - a.control)),
+        unit(.4 * p.agency + .3 * a.control + .3 * composure - initiative_risk * preserve - initiative_uncertainty * a.uncertainty)};
 }
 } // namespace semblance
