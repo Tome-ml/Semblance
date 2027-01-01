@@ -350,7 +350,7 @@ private:
     std::map<std::string, double> state;
     Bounds bounds;
     size_t limit;
-    std::vector<Observation> earlier;
+    std::deque<Observation> earlier;
     std::optional<Observation> last;
     std::optional<double> cursor;
     std::optional<OutcomeLearner> model;

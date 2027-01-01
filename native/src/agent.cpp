@@ -38,19 +38,22 @@ double Agent::get(const std::string &name) const {
 }
 
 void Agent::update(const NamedValues &assignments, const NamedValues &increments) {
-    std::map<std::string, double> changes;
-    auto stage = [&](const std::string &name, double value) {
+    // The state map has fixed keys, so each address identifies one dimension
+    std::map<double *, double> changes;
+    auto stage = [&](const std::string &name, double value, bool relative) {
+        auto it = state.find(name);
+        require(it != state.end(), "Unknown state dimension");
+        if (relative)
+            value = it->second + value;
         validate(name, value);
-        require(changes.emplace(name, value).second, "Duplicate state change");
+        require(changes.emplace(&it->second, value).second, "Duplicate state change");
     };
-    for (const auto &[name, value] : assignments) {
-        require(state.contains(name), "Unknown state dimension");
-        stage(name, value);
-    }
+    for (const auto &[name, value] : assignments)
+        stage(name, value, false);
     for (const auto &[name, delta] : increments)
-        stage(name, get(name) + delta);
-    for (const auto &[name, value] : changes)
-        state.at(name) = value;
+        stage(name, delta, true);
+    for (const auto &[target, value] : changes)
+        *target = value;
 }
 
 void Agent::observe(Observation event) {
@@ -68,7 +71,7 @@ void Agent::observe(Observation event) {
     if (limit > 1 && last) {
         earlier.push_back(std::move(*last));
         if (earlier.size() == limit)
-            earlier.erase(earlier.begin());
+            earlier.pop_front();
     }
     if (event.position)
         cursor = event.position;

@@ -2,7 +2,7 @@ import _semblance_native as _core
 
 from ._snapshot import _memory_limit, _name
 from .agent import Agent as _Agent
-from .agent import Bounds, NamedValues, Observation, _bounds, _values
+from .agent import Bounds, NamedValues, Observation, _bounds, _pairs
 from .learning._native import OutcomeLearner
 
 
@@ -24,7 +24,7 @@ class Agent(_Agent):
             raise TypeError("Expected an OutcomeLearner")
         self._attach(
             _core.Agent(
-                list(_values(initial).items()),
+                list(_pairs(initial)),
                 _bounds(bounds),
                 learner._core if learner is not None else None,
                 _memory_limit(memory_limit),
@@ -49,7 +49,7 @@ class Agent(_Agent):
         return self._core.inspect()
 
     def update(self, assignments: NamedValues = (), *, increments: NamedValues = ()) -> None:
-        self._core.update(list(_values(assignments).items()), list(_values(increments).items()))
+        self._core.update(list(_pairs(assignments)), list(_pairs(increments)))
 
     def observe(self, event: Observation) -> None:
         if type(event) is not Observation:

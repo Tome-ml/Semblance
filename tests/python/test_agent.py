@@ -96,6 +96,7 @@ class Agents(unittest.TestCase):
             {"assignments": [("x", 5), ("x", 4)]},
             {"assignments": {"x": 1}, "increments": {"x": 1}},
             {"assignments": {"x": -1}, "increments": {"unknown": 1}},
+            {"increments": iter([("y", -1), ("x", 1), ("y", -1)])},
             {"increments": {"x": 1, "z": maximum}},
             {"increments": {"x": 1, "y": 0.1}},
             {"increments": {"x": 1, "z": math.nan}},
@@ -143,6 +144,9 @@ class Agents(unittest.TestCase):
             agent.observe(event)
         self.assertEqual(agent.recall(), (first, gap, last))
         self.assertEqual(agent.recall("count"), (first, last))
+        with self.assertRaises(TypeError):
+            agent.recall()[0].values["delta"] = 0
+        self.assertEqual(agent.recall()[0].values["delta"], -9)
         self.assertEqual(agent.recall("old"), ())
         before = agent.save()
         self.assertRaises(ValueError, agent.observe, Observation("early", position=3))

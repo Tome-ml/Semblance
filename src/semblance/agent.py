@@ -12,16 +12,20 @@ type NamedValues = Mapping[str, float] | Iterable[tuple[str, float]]
 type Bounds = Mapping[str, tuple[float, float]]
 
 
-def _values(values):
+def _pairs(values):
     items = values.items() if isinstance(values, Mapping) else values
     if isinstance(items, (str, bytes, bytearray, memoryview)):
         raise TypeError("Supply a mapping or name and value pairs")
-    result = {}
     for name, value in items:
         _name(name)
-        if name in result:
-            raise ValueError("Duplicate name")
-        result[name] = _number(value)
+        yield name, _number(value)
+
+
+def _sorted_values(values):
+    pairs = sorted(_pairs(values))
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate name")
     return result
 
 
@@ -48,7 +52,7 @@ class Observation:
 
     def __init__(self, label: str, values: NamedValues = (), position: float | None = None):
         _name(label)
-        ordered = dict(sorted(_values(values).items()))
+        ordered = _sorted_values(values)
         object.__setattr__(self, "label", label)
         object.__setattr__(self, "values", MappingProxyType(ordered))
         object.__setattr__(self, "position", None if position is None else _number(position))
@@ -68,7 +72,7 @@ class Agent:
         learner: OutcomeLearner | None = None,
         memory_limit: int = 1,
     ):
-        self._state = dict(sorted(_values(initial).items()))
+        self._state = _sorted_values(initial)
         self._bounds = _bounds(bounds)
         for name, (low, high) in self._bounds.items():
             if not low <= self.get(name) <= high:
@@ -156,18 +160,20 @@ class Agent:
 
     def update(self, assignments: NamedValues = (), *, increments: NamedValues = ()) -> None:
         """Apply both sets of changes atomically. Each name may occur only once."""
-        changes = _values(assignments)
-        for name, delta in _values(increments).items():
-            if name in changes:
-                raise ValueError("Duplicate state change")
-            changes[name] = _number(self.get(name) + delta)
-        for name, value in changes.items():
-            if name not in self._state:
-                raise ValueError("Unknown state dimension")
-            if name in self._bounds:
-                low, high = self._bounds[name]
-                if not low <= value <= high:
+        changes = {}
+        for values, relative in ((assignments, False), (increments, True)):
+            for name, value in _pairs(values):
+                if name in changes:
+                    raise ValueError("Duplicate state change")
+                current = self._state.get(name)
+                if current is None:
+                    raise ValueError("Unknown state dimension")
+                if relative:
+                    value = _number(current + value)
+                bounds = self._bounds.get(name)
+                if bounds and not bounds[0] <= value <= bounds[1]:
                     raise ValueError("State value outside its bounds")
+                changes[name] = value
         self._state.update(changes)
 
     def save(self) -> bytes:
@@ -177,9 +183,10 @@ class Agent:
         for name, value in self._state.items():
             out.text(name)
             out.reals(value)
-            out.append(name in self._bounds)
-            if name in self._bounds:
-                out.reals(*self._bounds[name])
+            bounds = self._bounds.get(name)
+            out.append(bounds is not None)
+            if bounds:
+                out.reals(*bounds)
         if history:
             out.number(self.memory_limit)
             out.optional(self._position)

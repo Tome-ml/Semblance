@@ -63,6 +63,7 @@ static void check_agent() {
     rejects([&] { copy.update({{"x", -1}, {"z", nan}}); });
     rejects([&] { copy.update({{"x", -1}}, {{"x", 1}}); });
     rejects([&] { copy.update({{"z", 100}}, {{"x", 1}}); });
+    rejects([&] { copy.update({}, {{"x", -1}, {"z", 1}, {"x", -2}}); });
     rejects([&] { copy.update({{"x", -1}, {"unknown", 0}}); });
     check(copy.save() == saved);
     copy.increment("x", -20);
