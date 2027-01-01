@@ -9,6 +9,7 @@ from .ranking import _ranked
 from .social import Relationship
 
 _GOAL_LIMIT = 64
+_ZERO = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,12 +73,12 @@ class Action:
     name: str
     _: KW_ONLY
     bias: float = 0.0
-    self_preservation: float = 0.0
-    cooperation: float = 0.0
-    hesitation: float = 0.0
-    avoidance: float = 0.0
-    withdrawal: float = 0.0
-    initiative: float = 0.0
+    self_preservation: float = _ZERO
+    cooperation: float = _ZERO
+    hesitation: float = _ZERO
+    avoidance: float = _ZERO
+    withdrawal: float = _ZERO
+    initiative: float = _ZERO
     available: bool = True
     goals: Mapping[str, float] | tuple[tuple[str, float], ...] = ()
     other_id: str | None = None
@@ -303,12 +304,25 @@ def _score_actions(
     best = best_score = None
     previous = relationship = None
     for action in eligible:
-        preservation = action.self_preservation * decision.self_preservation
-        cooperation = action.cooperation * decision.cooperation
-        hesitation = action.hesitation * decision.hesitation
-        avoidance = action.avoidance * decision.avoidance
-        withdrawal = action.withdrawal * decision.withdrawal
-        initiative = action.initiative * decision.initiative
+        # Reuse default zeros in sparse scores unless multiplication can produce -0.0
+        preservation = action.self_preservation
+        if preservation is not _ZERO or not decision.self_preservation:
+            preservation *= decision.self_preservation
+        cooperation = action.cooperation
+        if cooperation is not _ZERO or not decision.cooperation:
+            cooperation *= decision.cooperation
+        hesitation = action.hesitation
+        if hesitation is not _ZERO or not decision.hesitation:
+            hesitation *= decision.hesitation
+        avoidance = action.avoidance
+        if avoidance is not _ZERO or not decision.avoidance:
+            avoidance *= decision.avoidance
+        withdrawal = action.withdrawal
+        if withdrawal is not _ZERO or not decision.withdrawal:
+            withdrawal *= decision.withdrawal
+        initiative = action.initiative
+        if initiative is not _ZERO or not decision.initiative:
+            initiative *= decision.initiative
         probability = probabilities[action.name] if probabilities else None
         learned = influence * probability if probability is not None else 0.0
         score = (
