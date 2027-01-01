@@ -474,6 +474,9 @@ private:
     std::vector<std::string> interactions;
     const Relationship *find_person(std::string_view) const;
     std::array<std::map<std::string, Expectation>, 2> beliefs;
+    std::map<std::string, Expectation> measurements;
+    Expectation measurement_prior(const std::string &) const;
+    bool separate_measurements() const;
     static constexpr size_t goal_limit = 64;
     std::vector<Goal> objectives;
     std::vector<Goal>::iterator find_goal(std::string_view);

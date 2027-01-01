@@ -217,10 +217,47 @@ class State(unittest.TestCase):
                 self.assertRaises(ValueError, Character.restore, bytes(raw) + _checksum(raw))
                 self.assertEqual(g.save(), data)
 
+    def test_measurements_do_not_train_host_labels(self):
+        recovery = "physiology/recovery/gate"
+        response = "physiology/response/gate"
+        actor = Character("test", learning=True, physiology=Profile(recovery=120))
+        host = actor.learn(recovery, False)
+        actor.observe(Experience(0, response, 0, 0, False))
+        actor = Character.restore(actor.save())
+        actor.measure(Measurement(0, "gate", 0.5, True))
+        prior, slow, after = actor.measure(Measurement(59, "gate", 0.4, True, followup=True))
+        self.assertEqual((prior.observations, slow, after.observations), (0, True, 1))
+        prior, stronger, _ = actor.measure(Measurement(62, "gate", 0.9, True))
+        self.assertEqual((prior.observations, stronger), (0, True))
+        saved = actor.save()
+        self.assertTrue(saved.startswith(b"SC07"))
+        actor = Character.restore(saved)
+        self.assertEqual(actor.expectation(recovery), host)
+        self.assertEqual(actor.expectation(response), host)
+        prior, _, again = actor.measure(Measurement(123, "gate", 0.1, True, followup=True))
+        self.assertEqual(prior, after)
+        self.assertEqual(again.support, 1.95)
+        self.assertEqual(actor.learn(recovery, False).adverse, 0)
+
+    def test_legacy_measurement_prior_splits_on_restore(self):
+        key = "physiology/recovery/gate"
+        actor = Character("test", learning=True, physiology=Profile())
+        actor.measure(Measurement(0, "gate", 0.5, True))
+        # SC03 stored both sources in its direct expectation table
+        actor.learn("x" * len(key), True)
+        data = actor.save()[:-8].replace(b"x" * len(key), key.encode())
+        self.assertTrue(data.startswith(b"SC03"))
+        actor = Character.restore(data + _checksum(data))
+        actor.learn(key, True)
+        prior, _, after = actor.measure(Measurement(60, "gate", 0.1, True, followup=True))
+        self.assertEqual((prior.adverse, after.adverse), (1, 0.95))
+        self.assertEqual(actor.expectation(key).adverse, 2)
+
     def test_measurement_limit_does_not_consume_sample(self):
         c = Character("test", learning=True, physiology=Profile())
+        c.measure(Measurement(-61, "gate", 0.5, True))
+        c.measure(Measurement(-1, "gate", 0.4, True, followup=True))
         c.measure(Measurement(0, "gate", 0.5, True))
-        c.learn("physiology/recovery/gate", True)
         data = bytearray(c.save()[:-8])
         index = data.index(b"physiology/recovery/gate") + len(b"physiology/recovery/gate") + 16
         data[index : index + 8] = pack("<Q", 2**53 - 1)

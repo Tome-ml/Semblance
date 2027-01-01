@@ -21,7 +21,7 @@ from .learning.expectations import Expectation
 from .learning.outcomes import OutcomeLearner
 from .memory import Experience, Memory, SocialSignal
 from .personality import Personality
-from .physiology import Measurement, Physiology, Profile, valid
+from .physiology import _MEASUREMENT_PREFIXES, _RECOVERY, Measurement, Physiology, Profile, valid
 from .social import Interaction, Relationship, SocialMemory
 
 _NEUTRAL = Expectation()
@@ -97,6 +97,7 @@ class Character:
         self.learning = learning
         self.recall_outcomes = recall_outcomes
         self._expectations: dict[tuple[str, bool], Expectation] = {}
+        self._measurements: dict[str, Expectation] = {}
         self._history = Memory(memory_limit)
         self._social = SocialMemory(memory_limit, relationship_limit)
         self._state = EmotionalState(personality)
@@ -315,6 +316,28 @@ class Character:
         self._expectations[label, witnessed] = posterior
         return posterior
 
+    def _measurement_prior(self, label):
+        return self._measurements.get(label, _NEUTRAL)
+
+    def _separate_measurements(self):
+        return bool(self._measurements) or any(
+            not witnessed and key.startswith(_MEASUREMENT_PREFIXES)
+            for key, witnessed in self._expectations
+        )
+
+    def _restore_shared_measurements(self):
+        # Older saves used direct outcomes as the starting prior for both channels
+        self._measurements = {
+            key: value
+            for (key, witnessed), value in self._expectations.items()
+            if not witnessed and key.startswith(_MEASUREMENT_PREFIXES)
+        }
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_measurements" not in state:
+            self._restore_shared_measurements()
+
     def measure(self, sample: Measurement) -> tuple[Expectation, bool, Expectation] | None:
         if self.physiology is not None:
             return self.physiology.measure(sample, self)
@@ -325,7 +348,7 @@ class Character:
         body = self.physiology
         if body is not None:
             adjustment = (
-                self.expectation("physiology/recovery/" + body.context).influence
+                self._measurement_prior(_RECOVERY + body.context).influence
                 if body.context
                 else 0.0
             )
@@ -558,7 +581,7 @@ class Character:
                 prior,
                 history,
                 self.physiology,
-                self.expectation,
+                self._measurement_prior,
                 adaptation if adaptation and adaptation.enabled else None,
             )
         elif self.physiology is not None:

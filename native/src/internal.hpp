@@ -28,6 +28,14 @@ inline double adjusted(double danger, double tendency) {
     return danger + .5 * (1 - danger) * tendency * (tendency < 0 ? danger : 1.);
 }
 
+inline constexpr char recovery_prefix[] = "physiology/recovery/";
+inline constexpr char response_prefix[] = "physiology/response/";
+inline bool measurement_label(std::string_view key) {
+    return key.starts_with(recovery_prefix) || key.starts_with(response_prefix);
+}
+inline constexpr size_t sample_limit = 64;
+inline constexpr double minimum_excess = .05;
+
 double stimulus_for(const Experience &);
 void validate_signal(const SocialSignal &);
 } // namespace semblance::detail

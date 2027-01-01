@@ -293,8 +293,8 @@ bool Character::valid_context(std::string_view key) {
 
 Character Character::restore(std::string_view bytes) {
     const auto magic = bytes.substr(0, 4);
-    if (magic.size() != 4 || !magic.starts_with("SC0") || magic[3] < '1' || magic[3] > '6')
-        throw std::invalid_argument("Unsupported character snapshot revision (expected SC01-SC06)");
+    if (magic.size() != 4 || !magic.starts_with("SC0") || magic[3] < '1' || magic[3] > '7')
+        throw std::invalid_argument("Unsupported character snapshot revision (expected SC01-SC07)");
     const int revision = magic[3] - '0';
     Reader in(bytes, magic);
     std::string id;
@@ -330,7 +330,7 @@ Character Character::restore(std::string_view bytes) {
     auto read_sample = [&](Measurement &s) {
         sample_io(in, s);
         check(has_body && c.last_sample && s.time <= *c.last_sample && s.independent &&
-              !s.contaminated && !s.followup && valid_context(s.context) && s.excess >= .05 &&
+              !s.contaminated && !s.followup && valid_context(s.context) && s.excess >= detail::minimum_excess &&
               s.excess <= 1);
     };
     if (has_pending) {
@@ -338,7 +338,7 @@ Character Character::restore(std::string_view bytes) {
         check(c.pending->time == *c.last_sample);
     }
     std::unordered_set<std::string_view> ids;
-    for (auto n = in.number(has_body ? 64 : 0); n; --n) {
+    for (auto n = in.number(has_body ? detail::sample_limit : 0); n; --n) {
         auto &s = c.samples.emplace_back();
         read_sample(s);
         check(ids.insert(s.context).second && c.physiology->time && s.time <= *c.physiology->time);
@@ -466,7 +466,7 @@ Character Character::restore(std::string_view bytes) {
                       std::abs(t.impact) <= t.amount);
         }
     }
-    for (auto &channel : c.beliefs) {
+    auto read_channel = [&](auto &channel) {
         for (auto n = in.number(); n; --n) {
             std::string key;
             Expectation value;
@@ -475,6 +475,19 @@ Character Character::restore(std::string_view bytes) {
             check(!key.empty() && value.observations && value.support > 0 && value.consistent() &&
                   channel.emplace(std::move(key), value).second);
         }
+    };
+    for (auto &channel : c.beliefs)
+        read_channel(channel);
+    if (revision >= 7) {
+        read_channel(c.measurements);
+        check(c.separate_measurements());
+        for (const auto &[key, _] : c.measurements)
+            check(detail::measurement_label(key));
+    } else {
+        // Earlier formats used the same prior for host outcomes and measurements
+        for (const auto &[key, value] : c.beliefs[false])
+            if (detail::measurement_label(key))
+                c.measurements.emplace(key, value);
     }
     if (revision >= 3) {
         const auto size = in.number(goal_limit);
@@ -658,7 +671,7 @@ Character Character::restore(std::string_view bytes) {
         const auto lost = local - local_history.size();
         check(missing <= lost || missing - lost <= c.import_id);
     }
-    check(revision < 6 || c.import_count || c.import_id ||
+    check(revision != 6 || c.import_count || c.import_id ||
           std::ranges::any_of(c.history, [](const auto &e) { return bool(e.source); }));
     check(in.data.empty());
     return c;

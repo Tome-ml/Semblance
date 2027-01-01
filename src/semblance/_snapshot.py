@@ -8,7 +8,7 @@ from sys import float_info, maxsize
 _UINT = Struct("<Q")
 _REALS = tuple(Struct(f"<{n}d") for n in range(8))
 _REAL = _REALS[1]
-_REVISIONS = (b"SC01", b"SC02", b"SC03", b"SC04", b"SC05", b"SC06")
+_REVISIONS = (b"SC01", b"SC02", b"SC03", b"SC04", b"SC05", b"SC06", b"SC07")
 
 
 def _finite(value):
@@ -162,12 +162,12 @@ class _Writer(bytearray):
 def save(c):
     h, social, a = c._history, c._social, c._adaptation
     origin = a.origin if a else None
-    extended = origin is not None or any(e.signal or e.external_prior for e in h.events)
+    separate = c._separate_measurements()
+    extended = separate or origin is not None or any(e.signal or e.external_prior for e in h.events)
     adaptive = extended or (a and (a.enabled or a.last_id))
     relationships = adaptive or social._last is not None or social.capacity != 64
-    out = _Writer(
-        b"SC06" if extended else b"SC05" if adaptive else b"SC04" if relationships else b"SC03"
-    )
+    revision = b"SC05" if adaptive else b"SC04" if relationships else b"SC03"
+    out = _Writer(b"SC07" if separate else b"SC06" if extended else revision)
     if (
         not isinstance(c.character_id, str)
         or not c.character_id.strip(" \t\n\r\v\f")
@@ -265,6 +265,12 @@ def save(c):
             out.text(key)
             out.reals(value.adverse, value.support)
             out.number(value.observations)
+    if separate:
+        out.number(len(c._measurements))
+        for key, value in sorted(c._measurements.items()):
+            out.text(key)
+            out.reals(value.adverse, value.support)
+            out.number(value.observations)
     out.number(len(c._goals))
     for g in c.goals:
         out.text(g.name)
@@ -310,4 +316,4 @@ def _check_revision(data):
     if not isinstance(data, bytes):
         raise TypeError("Character.restore expects snapshot bytes")
     if data[:4] not in _REVISIONS:
-        raise ValueError("Unsupported character snapshot revision (expected SC01–SC06)")
+        raise ValueError("Unsupported character snapshot revision (expected SC01 through SC07)")

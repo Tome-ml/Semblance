@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from .emotion import _unit
+from .physiology import _RESPONSE
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,7 @@ def appraise(event, traits, prior, history, body, expectation, adaptation=None):
         control, uncertainty = _unit(control - shift), _unit(uncertainty + shift)
         if cue:
             body.context = event.label
-            response = expectation("physiology/response/" + event.label)
+            response = expectation(_RESPONSE + event.label)
             body.cue(event.time_seconds, cue, familiarity, response.influence)
     cue_danger = adaptation.apply(event) if adaptation else event.danger
     danger = _unit(

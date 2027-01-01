@@ -7,7 +7,7 @@ from .emotion import Emotion
 from .learning.expectations import Expectation
 from .memory import Experience, SocialSignal
 from .personality import Personality
-from .physiology import Measurement, Physiology, Profile
+from .physiology import _MEASUREMENT_PREFIXES, _MIN_EXCESS, _SAMPLE_LIMIT, Measurement, Physiology, Profile
 
 
 def _check(ok):
@@ -32,7 +32,7 @@ class _CharacterReader(_Reader):
             and s.independent
             and not s.contaminated
             and not s.followup
-            and s.excess >= 0.05
+            and s.excess >= _MIN_EXCESS
         )
         return s
 
@@ -47,7 +47,7 @@ class _CharacterReader(_Reader):
         )
         tag = self.number(_MAX_ID) if self.revision >= 5 else 0
         signal = prior = None
-        if self.revision == 6:
+        if self.revision >= 6:
             if self.flag():
                 signal = SocialSignal(
                     self.real(),
@@ -105,7 +105,7 @@ class _CharacterReader(_Reader):
             if self.flag():
                 body.pending = self.sample(body)
                 _check(body.pending.time == last)
-            for _ in self.rows(64):
+            for _ in self.rows(_SAMPLE_LIMIT):
                 s = self.sample(body)
                 _check(
                     s.context not in body.previous and body.time is not None and s.time <= body.time
@@ -136,13 +136,13 @@ class _CharacterReader(_Reader):
             now, value, weight = self.reals(3)
             rows.append((label, _Trace(self.number(last), now, value, self.number(last), weight)))
         # Early SC05 saves folded decay into the pending cue and omitted the evidence time
-        if self.pos < self.end or self.revision == 6:
+        if self.pos < self.end or self.revision >= 6:
             for i, (label, t) in enumerate(rows):
                 if t.pending and t.observations:
                     rows[i] = label, t._replace(learned_at=self.real())
         state = _Adaptation.from_rows(enabled, last, clock, rows)
         state.origin = origin
-        _check(last or enabled or self.revision == 6)
+        _check(last or enabled or self.revision >= 6)
         _check_history(c, state)
         if last or enabled or origin:
             c._adaptation = state
@@ -173,7 +173,7 @@ def restore(cls, data):
     c._state._emotion = Emotion(*emotion)
     social._social_time, social._social_load = r.optional(), r.real()
     c.physiology = r.physiology()
-    origin = (r.number(count), r.number(_MAX_ID)) if r.revision == 6 and r.flag() else None
+    origin = (r.number(count), r.number(_MAX_ID)) if r.revision >= 6 and r.flag() else None
     _check(origin != (0, 0))
     bound = limit or maxsize
     retained = min(count, bound)
@@ -267,6 +267,15 @@ def restore(cls, data):
             label, adverse, support, n = r.text(), r.real(), r.real(), r.number()
             _check(label and n and support > 0 and (label, witnessed) not in c._expectations)
             c._expectations[label, witnessed] = Expectation(adverse, n, support)
+    if r.revision >= 7:
+        for _ in r.rows():
+            key, adverse, support, n = r.text(), r.real(), r.real(), r.number()
+            _check(key.startswith(_MEASUREMENT_PREFIXES) and key not in c._measurements)
+            _check(n and support > 0)
+            c._measurements[key] = Expectation(adverse, n, support)
+        _check(c._separate_measurements())
+    else:
+        c._restore_shared_measurements()
     if r.revision >= 3:
         for _ in r.rows(64):
             c.set_goal(Goal(r.text(), *r.reals(3), r.flag()))

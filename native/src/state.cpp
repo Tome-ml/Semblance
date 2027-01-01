@@ -161,11 +161,12 @@ std::string Character::save() const {
     check(identity.find_first_not_of(" \t\n\r\v\f") != identity.npos &&
           identity.find('\0') == identity.npos);
     const bool imported = import_count || import_id;
+    const bool separate = separate_measurements();
     const bool extended =
-        imported || std::ranges::any_of(history, [](const auto &e) { return bool(e.source); });
+        separate || imported || std::ranges::any_of(history, [](const auto &e) { return bool(e.source); });
     const bool adaptive = extended || adapting || last_id;
     const bool social = adaptive || last_interaction || capacity != social_limit;
-    Writer out{extended ? "SC06" : adaptive ? "SC05" : social ? "SC04" : "SC03"};
+    Writer out{separate ? "SC07" : extended ? "SC06" : adaptive ? "SC05" : social ? "SC04" : "SC03"};
     out(identity, learning, recall_outcomes);
     out.number(limit);
     out.number(count);
@@ -209,13 +210,17 @@ std::string Character::save() const {
         for (auto &t : *list)
             out(t.key, t.time, t.amount, t.impact);
     }
-    for (auto &channel : beliefs) {
+    auto write_channel = [&](const auto &channel) {
         out.number(channel.size());
         for (auto &[key, e] : channel) {
             out(key, e.adverse, e.support);
             out.number(e.observations);
         }
-    }
+    };
+    for (const auto &channel : beliefs)
+        write_channel(channel);
+    if (separate)
+        write_channel(measurements);
     out.number(objectives.size());
     for (const auto &g : objectives)
         out(g.name, g.priority, g.motivation, g.progress, g.active);

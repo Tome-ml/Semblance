@@ -113,6 +113,17 @@ def exchange(program, steps):
                 assert data == depot.save()
                 depot = Agent.restore(data)
 
+        measured = Character("test", learning=True, physiology=Profile())
+        measured.learn("physiology/recovery/gate", False)
+        measured.measure(Measurement(0, "gate", 0.5, True))
+        measured.measure(Measurement(60, "gate", 0.4, True, followup=True))
+        measured.measure(Measurement(90, "gate", 0.8, True))
+        send(measured.save())
+        resumed = read()
+        assert resumed.save() == measured.save()
+        assert resumed.expectation("physiology/recovery/gate").adverse == 0
+        assert resumed.measure(Measurement(150, "gate", 0.1, True, followup=True))[0].adverse == 1
+
         for rev, encoded in enumerate(historical, 1):
             data = zlib.decompress(base64.b64decode(encoded))
             assert data.startswith(f"SC0{rev}".encode())

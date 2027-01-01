@@ -122,7 +122,7 @@ Appraisal Character::appraise(const Experience &e, const Expectation &prior, dou
         uncertainty = unit(uncertainty + shift);
         if (stimulus) {
             body_context = e.label;
-            cue(stimulus, familiarity, expectation("physiology/response/" + e.label).influence());
+            cue(stimulus, familiarity, measurement_prior(response_prefix + e.label).influence());
         }
     }
     double cue_danger = e.danger;

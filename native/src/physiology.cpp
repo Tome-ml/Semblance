@@ -3,6 +3,23 @@
 namespace semblance {
 using namespace detail;
 
+namespace {
+constexpr double followup_start = 59, followup_end = 61;
+constexpr double minimum_change = .05;
+constexpr double measurement_retention = .95;
+constexpr double recovery_adjustment = .2, response_adjustment = .2;
+} // namespace
+
+Expectation Character::measurement_prior(const std::string &key) const {
+    auto it = measurements.find(key);
+    return it == measurements.end() ? Expectation{} : it->second;
+}
+
+bool Character::separate_measurements() const {
+    return !measurements.empty() || std::ranges::any_of(
+        beliefs[false], [](const auto &row) { return measurement_label(row.first); });
+}
+
 void Character::validate(const Profile &p) {
     require(p.resting >= 0 && p.resting <= .5 && p.sensitivity >= .25 && p.sensitivity <= 2 &&
             p.coupling >= 0 && p.coupling <= .2);
@@ -47,9 +64,9 @@ void Character::advance_profile(double now, double demand, std::optional<double>
     if (!adjustment)
         adjustment = body_context.empty()
                          ? 0
-                         : expectation("physiology/recovery/" + body_context).influence();
+                         : measurement_prior(recovery_prefix + body_context).influence();
     bool rising = target > b.acute;
-    double half = rising ? p.onset : p.recovery * (1 + .2 * *adjustment);
+    double half = rising ? p.onset : p.recovery * (1 + recovery_adjustment * *adjustment);
     double k = std::log(2.) / half, j = std::log(2.) / p.strain;
     double a = std::exp(-k * dt), s = std::exp(-j * dt);
     double cross = std::abs(k - j) < 1e-10 ? j * dt * s : j * (a - s) / (j - k);
@@ -72,7 +89,7 @@ void Character::cue(double intensity, double familiarity, double influence) {
     if (intensity < 0)
         b.acute *= 1 + intensity;
     else {
-        double pulse = intensity * b.profile.sensitivity * (1 + .2 * familiarity * influence);
+        double pulse = intensity * b.profile.sensitivity * (1 + response_adjustment * familiarity * influence);
         if (pulse > b.acute)
             b.acute = b.peak = unit(pulse);
     }
@@ -91,32 +108,35 @@ std::optional<Expectation> Character::measure_sample(const Measurement &s, Expec
     const bool independent = s.independent && !s.contaminated;
     std::string label;
     bool adverse = false;
+    Expectation before, after;
     if (independent) {
         if (s.followup) {
-            if (pending && pending->context == s.context && s.time - pending->time >= 59 &&
-                s.time - pending->time <= 61) {
-                label = "physiology/recovery/" + s.context;
+            if (pending && pending->context == s.context && s.time - pending->time >= followup_start &&
+                s.time - pending->time <= followup_end) {
+                label = recovery_prefix + s.context;
                 adverse = s.excess > pending->excess / 2;
             }
-        } else if (s.excess >= .05) {
+        } else if (s.excess >= minimum_excess) {
             auto it = std::ranges::find(samples, s.context, &Measurement::context);
-            if (it != samples.end() && s.time - it->time > 61 &&
-                std::abs(s.excess - it->excess) >= .05) {
-                label = "physiology/response/" + s.context;
+            if (it != samples.end() && s.time - it->time > followup_end &&
+                std::abs(s.excess - it->excess) >= minimum_change) {
+                label = response_prefix + s.context;
                 adverse = s.excess > it->excess;
             }
         }
-        require(label.empty() || expectation(label).observations < max_id,
-                "Measurement observation count limit reached");
+        if (!label.empty()) {
+            before = measurement_prior(label);
+            after = before.updated(adverse, measurement_retention, 1.);
+        }
         advance(s.time);
     }
     pending.reset();
     last_sample = s.time;
-    if (independent && !s.followup && s.excess >= .05) {
+    if (independent && !s.followup && s.excess >= minimum_excess) {
         pending = s;
         auto it = std::ranges::find(samples, s.context, &Measurement::context);
         if (it == samples.end()) {
-            if (samples.size() == 64)
+            if (samples.size() == sample_limit)
                 samples.pop_front();
             samples.push_back(s);
         } else
@@ -125,10 +145,13 @@ std::optional<Expectation> Character::measure_sample(const Measurement &s, Expec
     if (label.empty())
         return {};
     if (prior)
-        *prior = expectation(label);
+        *prior = before;
     if (outcome)
         *outcome = adverse;
-    return learn(label, adverse, false, .95);
+    if (!learning)
+        return before;
+    measurements.insert_or_assign(label, after);
+    return after;
 }
 
 std::pair<double, double> Character::context(const std::string &key, double now, double demand) {

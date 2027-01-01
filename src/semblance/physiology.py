@@ -8,6 +8,17 @@ from ._snapshot import _finite
 from .emotion import _unit as unit
 
 LN2 = log(2)
+_RECOVERY = "physiology/recovery/"
+_RESPONSE = "physiology/response/"
+_MEASUREMENT_PREFIXES = (_RECOVERY, _RESPONSE)
+_SAMPLE_LIMIT = 64
+_MIN_EXCESS = 0.05
+_MIN_CHANGE = 0.05
+_FOLLOWUP_START = 59
+_FOLLOWUP_END = 61
+_MEASUREMENT_RETENTION = 0.95
+_RECOVERY_ADJUSTMENT = 0.2
+_RESPONSE_ADJUSTMENT = 0.2
 
 
 def valid(x, lo, hi):
@@ -78,31 +89,31 @@ class Physiology:
         if independent:
             if sample.followup:
                 pending = self.pending
-                if pending and pending.context == key and 59 <= t - pending.time <= 61:
-                    label = "physiology/recovery/" + key
+                if pending and pending.context == key and _FOLLOWUP_START <= t - pending.time <= _FOLLOWUP_END:
+                    label = _RECOVERY + key
                     adverse = sample.excess > pending.excess / 2
-            elif sample.excess >= 0.05:
+            elif sample.excess >= _MIN_EXCESS:
                 prior = self.previous.get(key)
-                if prior and t - prior.time > 61 and abs(sample.excess - prior.excess) >= 0.05:
-                    label = "physiology/response/" + key
+                if prior and t - prior.time > _FOLLOWUP_END and abs(sample.excess - prior.excess) >= _MIN_CHANGE:
+                    label = _RESPONSE + key
                     adverse = sample.excess > prior.excess
             # Reject overflow before consuming the sample or advancing either clock
             if label:
-                prediction = character.expectation(label)
-                if prediction.observations == 2**53 - 1:
-                    raise ValueError("Measurement observation count limit reached")
+                prediction = character._measurement_prior(label)
+                posterior = prediction.updated(adverse, _MEASUREMENT_RETENTION, 1.0)
             character.advance(t)
         self.last_sample = t
         self.pending = None
-        if independent and not sample.followup and sample.excess >= 0.05:
+        if independent and not sample.followup and sample.excess >= _MIN_EXCESS:
             self.pending = sample
-            if key not in self.previous and len(self.previous) >= 64:
+            if key not in self.previous and len(self.previous) >= _SAMPLE_LIMIT:
                 del self.previous[next(iter(self.previous))]
             self.previous[key] = sample
         if label is None:
             return
-        posterior = character.learn(label, adverse, retention=0.95)
-        return prediction, adverse, posterior
+        if character.learning:
+            character._measurements[label] = posterior
+        return prediction, adverse, posterior if character.learning else prediction
 
     @property
     def activation(self):
@@ -137,7 +148,7 @@ class Physiology:
         self.demand = demand
         target = unit(demand * p.sensitivity)
         rising = target > self.acute
-        half = p.onset if rising else p.recovery * (1 + 0.2 * adjustment)
+        half = p.onset if rising else p.recovery * (1 + _RECOVERY_ADJUSTMENT * adjustment)
         k, j = LN2 / half, LN2 / p.strain
         a, b = exp(-k * dt), exp(-j * dt)
         # Use the convolution limit to avoid cancellation when rates nearly coincide
@@ -163,7 +174,7 @@ class Physiology:
         if intensity < 0:
             self.acute *= 1 + intensity
         else:
-            pulse = intensity * self.profile.sensitivity * (1 + 0.2 * familiarity * tendency)
+            pulse = intensity * self.profile.sensitivity * (1 + _RESPONSE_ADJUSTMENT * familiarity * tendency)
             if pulse > self.acute:
                 self.acute = self.peak = unit(pulse)
 

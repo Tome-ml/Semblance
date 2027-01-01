@@ -261,6 +261,9 @@ restored = Character.restore(martin.save())
 ```
 
 Pass `physiology=Profile()` when creating the character to enable physiology.
+The profile controls simulated recovery. For external measurements, `measure` compares
+independent resting samples taken 59 to 61 seconds apart. A follow-up above half the
+initial excess counts as slow recovery. Use a context of 1 to 64 Unicode code points.
 
 For [batch requests](src/semblance/batch.py), you can reuse the same tuple of actions.
 `evaluate_batch(requests, best_only=True)` returns the winning action names in request order.
@@ -327,7 +330,13 @@ token. For delayed feedback, call `respond` and `learner.record` separately.
 </details>
 
 Save character snapshots with your game's world state. Python `bytes` and C++ binary
-`std::string` use the same [SC01 through SC06 formats](src/semblance/_snapshot.py).
+`std::string` use the same [SC01 through SC07 formats](src/semblance/_snapshot.py).
+Physiological measurements have their own history. A host outcome such as
+`physiology/recovery/gate` affects only the host's expectation. Older saves recorded
+these histories together. On restore, both start with the shared evidence and then
+update independently. Characters with measurement evidence or overlapping direct labels
+write `SC07`, which requires an updated reader.
+
 Keep the current character until the new one loads successfully. Save external learners
 separately. Python's `OutcomeLearner.restore` accepts both `save()` text and
 `save_bytes()` data. Use the latter with the C++ learner's `save` and `restore`.

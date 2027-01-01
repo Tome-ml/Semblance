@@ -314,13 +314,17 @@ void check_state(bool compare) {
     rejects([] { Character("guard", {}, false, SIZE_MAX); });
     rejects([] { Character("\xff").save(); });
     Character measured("test", {}, true, 0, Profile{});
-    measured.measure({0, "gate", .5, true});
     const std::string recovery = "physiology/recovery/gate";
-    measured.learn(recovery, true);
+    measured.measure({-61, "gate", .5, true});
+    measured.measure({-1, "gate", .4, true, false, true});
+    check(!measured.expectation(recovery).observations);
+    measured.measure({0, "gate", .5, true});
     auto measurement_limit = measured.save();
     set_number(measurement_limit, measurement_limit.find(recovery) + recovery.size() + 16,
                max_count);
     measured = Character::restore(measurement_limit);
+    check(measured.learn(recovery, false).observations == 1);
+    measurement_limit = measured.save();
     rejects([&] { measured.measure({60, "gate", .4, true, false, true}); });
     check(measured.save() == measurement_limit);
     measured.measure({60, "gate", .4, true});
