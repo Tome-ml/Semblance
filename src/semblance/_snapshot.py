@@ -96,16 +96,17 @@ class _Reader:
         _check(value <= maximum)
         return value
 
-    def rows(self, maximum=maxsize):
-        # Even the smallest record needs eight bytes
-        return range(self.number(min(maximum, (self.end - self.pos) // 8)))
+    def rows(self, maximum=maxsize, minimum_size=8):
+        count = self.number(maximum)
+        _check(count <= (self.end - self.pos) // minimum_size)
+        return range(count)
 
     def text(self):
         size = self.number()
         start = self.pos
         self.pos += size
         _check(self.pos <= self.end)
-        return self.data[start : self.pos].decode("utf8")
+        return str(self.data[start : self.pos], "utf8")
 
     def flag(self):
         _check(self.pos < self.end and self.data[self.pos] <= 1)
@@ -132,6 +133,10 @@ class _Reader:
 
 
 class _Writer(bytearray):
+    def finish(self):
+        self.extend(_checksum(self))
+        return bytes(self)
+
     def number(self, value):
         self.extend(_UINT.pack(value))
 
@@ -156,6 +161,13 @@ class _Writer(bytearray):
         self.text(s.context)
         self.reals(s.excess)
         self.extend((s.independent, s.contaminated, s.followup))
+
+    def channel(self, entries):
+        self.number(len(entries))
+        for key, value in entries:
+            self.text(key)
+            self.reals(value.adverse, value.support)
+            self.number(value.observations)
 
     def source(self, event):
         signal, prior = event.signal, event.external_prior
@@ -274,19 +286,9 @@ def save(c):
             out.text(key)
             out.reals(*values)
     for witnessed in (False, True):
-        keys = sorted(k for k, channel in c._expectations if channel == witnessed)
-        out.number(len(keys))
-        for key in keys:
-            value = c._expectations[key, witnessed]
-            out.text(key)
-            out.reals(value.adverse, value.support)
-            out.number(value.observations)
+        out.channel(sorted((k, v) for (k, w), v in c._expectations.items() if w == witnessed))
     if separate:
-        out.number(len(c._measurements))
-        for key, value in sorted(c._measurements.items()):
-            out.text(key)
-            out.reals(value.adverse, value.support)
-            out.number(value.observations)
+        out.channel(sorted(c._measurements.items()))
     out.number(len(c._goals))
     for g in c.goals:
         out.text(g.name)
@@ -324,8 +326,7 @@ def save(c):
         for t in a.traces.values():
             if t.pending and t.observations:
                 out.reals(t.time if t.learned_at is None else t.learned_at)
-    out.extend(_checksum(out))
-    return bytes(out)
+    return out.finish()
 
 
 def _check_revision(data):

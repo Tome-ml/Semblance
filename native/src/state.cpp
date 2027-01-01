@@ -158,8 +158,7 @@ std::string Agent::save() const {
 }
 
 std::string Character::save() const {
-    check(identity.find_first_not_of(" \t\n\r\v\f") != identity.npos &&
-          identity.find('\0') == identity.npos);
+    check(valid_owner(identity));
     const bool imported = import_count || import_id;
     const bool separate = separate_measurements();
     const bool extended = separate || imported || std::ranges::any_of(history, [](const auto &e) {

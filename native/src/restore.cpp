@@ -32,6 +32,11 @@ struct Reader {
         data.remove_prefix(8);
         return n;
     }
+    uint64_t rows(uint64_t maximum = UINT64_MAX, size_t minimum_size = 8) {
+        const auto count = number(maximum);
+        check(count <= data.size() / minimum_size);
+        return count;
+    }
     void get(double &v) {
         v = std::bit_cast<double>(number());
         check(std::isfinite(v));
@@ -43,8 +48,10 @@ struct Reader {
     }
     void get(std::string &s) {
         const auto n = number();
-        check(n <= data.size() && (!character || utf8(data.substr(0, n))));
-        s = data.substr(0, n);
+        check(n <= data.size());
+        const auto text = data.substr(0, n);
+        check(!character || utf8(text));
+        s = text;
         data.remove_prefix(n);
     }
     template <class T> void get(std::optional<T> &x) {
@@ -109,7 +116,7 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
     in(decay);
     auto token = in.number(detail::max_count);
     std::vector<std::string> choices;
-    for (auto n = in.number(in.data.size() / 8); n; --n)
+    for (auto n = in.rows(); n; --n)
         in(choices.emplace_back());
     OutcomeLearner model(std::move(choices), limit, decay, true);
     model.token = token;
@@ -117,7 +124,7 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
     std::vector<uint64_t> visits;
     using Entry = std::pair<std::string_view, uint64_t>;
     std::vector<Entry> incoming;
-    for (auto n = in.number(limit); n; --n) {
+    for (auto n = in.rows(limit); n; --n) {
         std::string name;
         in(name);
         auto [context, inserted] = model.contexts.try_emplace(std::move(name));
@@ -133,11 +140,11 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
         uint64_t remaining = s.n, repeated = s.repeats;
         visits.clear();
         incoming.clear();
-        for (auto count = in.number(model.choices.size()); count; --count) {
+        for (auto count = in.rows(model.choices.size()); count; --count) {
             std::string key;
             in(key);
             check(std::ranges::find(model.choices, key) != model.choices.end());
-            auto [trace, fresh] = s.traces.try_emplace(key);
+            auto [trace, fresh] = s.traces.try_emplace(std::move(key));
             check(fresh);
             auto &t = trace->second;
             in(t.support, t.gain, t.losses, t.harm, t.latest);
@@ -146,7 +153,7 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
             check(t.count && t.count <= t.when);
             visits.push_back(t.when);
             remaining -= t.count;
-            auto outgoing = t.count - (key == s.previous);
+            auto outgoing = t.count - (trace->first == s.previous);
             check(t.harm >= 0 && t.harm <= t.losses && t.losses <= t.support &&
                   t.support <= model.max_support(outgoing) && t.gain >= 0 && t.gain <= t.support &&
                   (t.latest ? t.support >= 1 && std::abs(*t.latest) <= 1 && -t.harm <= *t.latest &&
@@ -163,13 +170,14 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
                       t.gain <=
                           (t.support - 1) - (t.losses - loss) + std::max(*t.latest, 0.) + slack);
             }
-            for (auto m = in.number(model.choices.size()); m; --m) {
+            for (auto m = in.rows(model.choices.size()); m; --m) {
                 std::string next;
                 in(next);
                 auto weight = in.number(outgoing);
-                check(weight && t.transitions.emplace(next, weight).second);
+                const auto [target, added] = t.transitions.try_emplace(std::move(next), weight);
+                check(weight && added);
                 outgoing -= weight;
-                if (next == key) {
+                if (target->first == trace->first) {
                     check(weight <= repeated);
                     repeated -= weight;
                 }
@@ -201,7 +209,7 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
     }
     check(data.starts_with(model.snapshot_revision()));
     std::map<const Trace *, uint64_t> unresolved;
-    for (auto n = in.number(limit); n; --n) {
+    for (auto n = in.rows(limit); n; --n) {
         auto id = in.number(token);
         std::string name, key;
         in(name, key);
@@ -236,7 +244,7 @@ Agent Agent::restore(std::string_view data) {
     NamedValues initial;
     Bounds bounds;
     // A name needs a length and at least one byte, followed by a double and a bounds flag
-    for (auto n = in.number(in.data.size() / 18); n; --n) {
+    for (auto n = in.rows(UINT64_MAX, 18); n; --n) {
         auto &[name, value] = initial.emplace_back();
         bool bounded;
         in(name, value, bounded);
@@ -250,7 +258,7 @@ Agent Agent::restore(std::string_view data) {
     size_t count;
     if (history) {
         in(cursor);
-        count = in.number(std::min(agent.limit, in.data.size() / 18));
+        count = in.rows(agent.limit, 18);
         check(agent.limit > 1 || (!count && cursor));
     } else {
         bool observed;
@@ -268,7 +276,7 @@ Agent Agent::restore(std::string_view data) {
             if (!positioned)
                 event.position.reset();
         }
-        for (auto n = in.number(in.data.size() / 17); n; --n) {
+        for (auto n = in.rows(UINT64_MAX, 17); n; --n) {
             auto &[key, value] = event.values.emplace_back();
             in(key, value);
         }
@@ -304,7 +312,7 @@ Character Character::restore(std::string_view bytes) {
     bool outcomes = true;
     if (revision >= 2)
         in(outcomes);
-    check(id.find_first_not_of(" \t\n\r\v\f") != id.npos && id.find('\0') == id.npos);
+    check(valid_owner(id));
     auto cap = in.number(std::numeric_limits<std::ptrdiff_t>::max()), count = in.number();
     traits_io(in, traits);
     Character c(std::move(id), traits, enabled, cap, {}, outcomes);
@@ -338,7 +346,7 @@ Character Character::restore(std::string_view bytes) {
         check(c.pending->time == *c.last_sample);
     }
     std::unordered_set<std::string_view> ids;
-    for (auto n = in.number(has_body ? detail::sample_limit : 0); n; --n) {
+    for (auto n = in.rows(has_body ? detail::sample_limit : 0); n; --n) {
         auto &s = c.samples.emplace_back();
         read_sample(s);
         check(ids.insert(s.context).second && c.physiology->time && s.time <= *c.physiology->time);
@@ -360,7 +368,7 @@ Character Character::restore(std::string_view bytes) {
     }
     const auto bound = cap ? cap : UINT64_MAX;
     const auto retained = std::min(count, bound);
-    check(in.number() == retained);
+    check(in.rows() == retained);
     const auto local = count - c.import_count;
     uint64_t first = 0, latest = c.import_id;
     using Key = std::tuple<std::string_view, std::string_view, std::string_view>;
@@ -394,7 +402,7 @@ Character Character::restore(std::string_view bytes) {
             read_source(in, event);
         validate(event);
     }
-    for (auto n = in.number(bound); n; --n) {
+    for (auto n = in.rows(bound); n; --n) {
         auto &key = c.received.emplace_back();
         in(key);
         check(!key.empty() && ids.insert(key).second);
@@ -405,7 +413,7 @@ Character Character::restore(std::string_view bytes) {
     else
         check(!c.social_load);
     ids.clear();
-    const auto trace_count = in.number(retained);
+    const auto trace_count = in.rows(retained);
     check(trace_count >= recent_keys.size() &&
           trace_count - recent_keys.size() <= count - retained);
     c.traces.reserve(trace_count);
@@ -452,7 +460,7 @@ Character Character::restore(std::string_view bytes) {
     for (auto list : {&c.places, &c.signals}) {
         ids.clear();
         uint64_t maximum = list == &c.places ? place_limit : cue_limit;
-        for (auto n = in.number(std::min(bound, maximum)); n; --n) {
+        for (auto n = in.rows(std::min(bound, maximum)); n; --n) {
             auto &t = list->emplace_back();
             in(t.key, t.time, t.amount, t.impact);
             check(ids.insert(t.key).second &&
@@ -467,7 +475,7 @@ Character Character::restore(std::string_view bytes) {
         }
     }
     auto read_channel = [&](auto &channel) {
-        for (auto n = in.number(); n; --n) {
+        for (auto n = in.rows(); n; --n) {
             std::string key;
             Expectation value;
             in(key, value.adverse, value.support);
@@ -490,7 +498,7 @@ Character Character::restore(std::string_view bytes) {
                 c.measurements.emplace(key, value);
     }
     if (revision >= 3) {
-        const auto size = in.number(goal_limit);
+        const auto size = in.rows(goal_limit);
         c.objectives.reserve(size);
         for (auto n = size; n; --n) {
             Goal goal;
@@ -501,7 +509,7 @@ Character Character::restore(std::string_view bytes) {
     if (revision >= 4) {
         c.capacity = in.number(relationship_capacity);
         in(c.last_interaction);
-        auto recent = in.number(interaction_limit);
+        auto recent = in.rows(interaction_limit);
         check(c.capacity && (!recent || identifier(c.identity)) &&
               c.last_interaction.has_value() == bool(recent) &&
               c.last_interaction.value_or(0) >= 0);
@@ -513,8 +521,7 @@ Character Character::restore(std::string_view bytes) {
                   std::ranges::find(c.interactions, key) == c.interactions.end());
             c.interactions.push_back(std::move(key));
         }
-        const auto size = in.number(c.capacity);
-        check(size <= recent);
+        const auto size = in.rows(std::min<uint64_t>(c.capacity, recent));
         c.people.reserve(size);
         double previous = 0;
         uint64_t total = 0;
@@ -571,7 +578,7 @@ Character Character::restore(std::string_view bytes) {
               (c.last_id || ((revision >= 6 || c.adapting) && c.adaptation_time == 0)));
         if (first || local <= retained)
             check(latest == c.last_id);
-        const auto size = in.number(adaptation_limit);
+        const auto size = in.rows(adaptation_limit);
         c.responses.reserve(size);
         double previous = 0;
         uint64_t total = 0, greatest = 0;

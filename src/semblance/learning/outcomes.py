@@ -6,7 +6,7 @@ from math import exp, log, log1p
 from sys import maxsize
 
 from .._backend import _Owner
-from .._snapshot import _MAX_COUNT, _checksum, _memory_limit, _name, _ordered, _Reader, _Writer
+from .._snapshot import _MAX_COUNT, _memory_limit, _name, _ordered, _Reader, _Writer
 from .._snapshot import _check as _check_snapshot
 from .preferences import _choices
 
@@ -126,6 +126,17 @@ class _Context:
             self.traces[choice] = trace = _Trace()
         trace.count += 1
         trace.when = self.n
+
+    @classmethod
+    def from_json(cls, values):
+        if len(values) != len(cls.__slots__):
+            raise ValueError("Incomplete context")
+        state = cls(**values)
+        for key, trace in state.traces.items():
+            if len(trace) != len(_Trace.__slots__):
+                raise ValueError("Incomplete trace")
+            state.traces[key] = _Trace(**trace)
+        return state
 
     def validate(self, choices, decay):
         if self.feedback is not None:
@@ -429,26 +440,30 @@ class OutcomeLearner(_Owner):
             out.number(token)
             out.text(context)
             out.text(choice)
-        out.extend(_checksum(out))
-        return bytes(out)
+        return out.finish()
 
     @classmethod
-    def _from_binary(cls, data: bytes) -> "OutcomeLearner":
-        magic = b"SO02" if data.startswith(b"SO02") else b"SO01"
+    def _from_binary(cls, data: bytes | memoryview) -> "OutcomeLearner":
+        magic = b"SO02" if data[:4] == b"SO02" else b"SO01"
         reader = _Reader(data, magic)
         limit, decay, token = reader.number(maxsize), reader.flag(), reader.number(_MAX_COUNT)
         choices = [reader.text() for _ in reader.rows()]
         contexts = []
         for _ in reader.rows(limit):
-            name, previous, feedback = reader.text(), reader.text(), reader.optional()
-            state = dict(previous=previous, feedback=feedback, traces={})
-            for key in ("n", "repeats", "run", "token"):
-                state[key] = reader.number(token)
+            name = reader.text()
+            state = _Context(
+                previous=reader.text(),
+                feedback=reader.optional(),
+                n=reader.number(token),
+                repeats=reader.number(token),
+                run=reader.number(token),
+                token=reader.number(token),
+            )
             for _ in reader.rows(len(choices)):
                 key = reader.text()
-                _check_snapshot(key not in state["traces"])
+                _check_snapshot(key not in state.traces)
                 support, gain, losses, harm = reader.reals(4)
-                trace = dict(
+                trace = _Trace(
                     support=support,
                     gain=gain,
                     losses=losses,
@@ -456,20 +471,19 @@ class OutcomeLearner(_Owner):
                     latest=reader.optional(),
                     count=reader.number(token),
                     when=reader.number(token),
-                    transitions={},
                 )
                 for _ in reader.rows(len(choices)):
                     target = reader.text()
-                    _check_snapshot(target not in trace["transitions"])
-                    trace["transitions"][target] = reader.number(token)
-                state["traces"][key] = trace
+                    _check_snapshot(target not in trace.transitions)
+                    trace.transitions[target] = reader.number(token)
+                state.traces[key] = trace
             contexts.append((name, state))
         pending = [
             (reader.number(token), [reader.text(), reader.text()]) for _ in reader.rows(limit)
         ]
         _check_snapshot(reader.pos == reader.end)
         # Native maps use key order. Python evicts by the last recording token.
-        contexts.sort(key=lambda item: item[1]["token"])
+        contexts.sort(key=lambda item: item[1].token)
         return cls._restore((magic.decode(), choices, limit, decay, token, contexts, pending))
 
     def _encode(self, version, token, contexts, pending):
@@ -527,11 +541,10 @@ class OutcomeLearner(_Owner):
             prior = 0
             clocks = set()
             observations = 0
-            for key, values in contexts:
+            for key, state in contexts:
                 _name(key, shared=True, legacy=True)
-                if len(values) != len(_Context.__slots__):
-                    raise ValueError("Incomplete context")
-                state = _Context(**values)
+                if not isinstance(state, _Context):
+                    state = _Context.from_json(state)
                 observations += state.n
                 if (
                     key in model._contexts
@@ -539,10 +552,6 @@ class OutcomeLearner(_Owner):
                     or observations > state.token
                 ):
                     raise ValueError("Invalid context")
-                for k, trace in state.traces.items():
-                    if len(trace) != len(_Trace.__slots__):
-                        raise ValueError("Incomplete trace")
-                    state.traces[k] = _Trace(**trace)
                 state.validate(choices, decay)
                 model._contexts[key] = state
                 clocks.add(state.token)

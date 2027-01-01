@@ -6,7 +6,7 @@ from sys import maxsize
 from types import MappingProxyType
 
 from ._backend import _Owner
-from ._snapshot import _check, _checksum, _memory_limit, _name, _number, _ordered, _Reader, _Writer
+from ._snapshot import _check, _memory_limit, _name, _number, _ordered, _Reader, _Writer
 from .learning.outcomes import OutcomeLearner
 
 type NamedValues = Mapping[str, float] | Iterable[tuple[str, float]]
@@ -208,8 +208,7 @@ class Agent(_Owner):
         out.append(self._learner is not None)
         if self._learner is not None:
             out.extend(self._learner.save_bytes())
-        out.extend(_checksum(out))
-        return bytes(out)
+        return out.finish()
 
     @classmethod
     def restore(cls, data: bytes) -> "Agent":
@@ -218,7 +217,8 @@ class Agent(_Owner):
         history = data.startswith(b"AG02")
         reader = _Reader(data, b"AG02" if history else b"AG01")
         initial, bounds = [], {}
-        for _ in reader.rows():
+        # A one-byte name needs its length, a double and a bounds flag
+        for _ in reader.rows(minimum_size=18):
             name = reader.text()
             initial.append((name, reader.real()))
             if reader.flag():
@@ -226,7 +226,7 @@ class Agent(_Owner):
         limit = reader.number(maxsize) if history else 1
         agent = cls(initial, bounds=bounds, memory_limit=limit)
         cursor = reader.optional() if history else None
-        events = reader.rows(limit) if history else range(reader.flag())
+        events = reader.rows(limit, 18) if history else range(reader.flag())
         for _ in events:
             label, position = reader.text(), reader.optional()
             if not history:
@@ -235,7 +235,7 @@ class Agent(_Owner):
                     _check(position is not None)
                 else:
                     position = None
-            values = [(reader.text(), reader.real()) for _ in reader.rows()]
+            values = ((reader.text(), reader.real()) for _ in reader.rows(minimum_size=17))
             agent.observe(Observation(label, values, position))
         if history and limit == 1:
             _check(not agent.latest and cursor is not None)
@@ -243,7 +243,7 @@ class Agent(_Owner):
             _check(cursor is not None and cursor >= agent.position)
         agent._position = cursor
         if reader.flag():
-            agent._learner = OutcomeLearner._from_binary(data[reader.pos : reader.end])
+            agent._learner = OutcomeLearner._from_binary(memoryview(data)[reader.pos : reader.end])
         else:
             _check(reader.pos == reader.end)
         return agent

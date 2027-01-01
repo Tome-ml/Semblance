@@ -1,3 +1,4 @@
+from itertools import islice
 from sys import maxsize
 
 from ._snapshot import _MAX_COUNT, _check_revision, _identifier, _Reader
@@ -133,6 +134,12 @@ class _CharacterReader(_Reader):
             _check(not context and last is None and not self.flag() and not self.number())
         return body
 
+    def channel(self):
+        for _ in self.rows():
+            key, adverse, support, n = self.text(), self.real(), self.real(), self.number()
+            _check(key and n and support > 0)
+            yield key, Expectation(adverse, n, support)
+
     def relationships(self, c):
         capacity, last = self.number(_RELATIONSHIP_LIMIT), self.optional()
         ids = [self.text() for _ in self.rows(_INTERACTION_LIMIT)]
@@ -259,7 +266,8 @@ def restore(cls, data):
         h._traces[key] = t, mass, impact, evidence, feeling
     # Retained keys must end the trace table in last-use order
     extra = len(h._traces) - len(recent)
-    _check(0 <= extra <= count - retained and list(h._traces)[extra:] == list(recent))
+    _check(0 <= extra <= count - retained)
+    _check(all(a == b for a, b in zip(islice(h._traces, extra, None), recent, strict=True)))
     for table, maximum in ((h._contexts, _PLACE_LIMIT), (social._cues, _CUE_LIMIT)):
         for _ in r.rows(min(bound, maximum)):
             key = r.text()
@@ -279,16 +287,13 @@ def restore(cls, data):
                 )
             table[key] = t, mass, impact
     for witnessed in (False, True):
-        for _ in r.rows():
-            label, adverse, support, n = r.text(), r.real(), r.real(), r.number()
-            _check(label and n and support > 0 and (label, witnessed) not in c._expectations)
-            c._expectations[label, witnessed] = Expectation(adverse, n, support)
+        for key, value in r.channel():
+            _check((key, witnessed) not in c._expectations)
+            c._expectations[key, witnessed] = value
     if r.revision >= 7:
-        for _ in r.rows():
-            key, adverse, support, n = r.text(), r.real(), r.real(), r.number()
+        for key, value in r.channel():
             _check(key.startswith(_MEASUREMENT_PREFIXES) and key not in c._measurements)
-            _check(n and support > 0)
-            c._measurements[key] = Expectation(adverse, n, support)
+            c._measurements[key] = value
         _check(c._separate_measurements())
     else:
         c._restore_shared_measurements()

@@ -60,6 +60,16 @@ def exchange(program, steps):
         def send(data, step=0):
             print(step, data.hex() if data is not None else "-", file=process.stdin, flush=True)
 
+        def reject(restore, data):
+            try:
+                restore(data)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Python accepted corrupt state")
+            send(data)
+            assert process.stdout.readline().strip() == "invalid"
+
         def read():
             data = bytes.fromhex(process.stdout.readline())
             actor = Character.restore(data)
@@ -78,6 +88,13 @@ def exchange(program, steps):
             send(data)
             assert bytes.fromhex(process.stdout.readline()) == data
 
+        for restore, data in (
+            (OutcomeLearner.restore, model.save_bytes()),
+            (Agent.restore, agent.save()),
+        ):
+            for payload in (data[:-9], data[:2] + b"99" + data[4:-8], data[:-8] + b"!"):
+                reject(restore, payload + _checksum(payload))
+
         rounds = OutcomeLearner(["short", "long"], decay=True)
         rounds.record("long", context="other")
         for step in range(2, 12):
@@ -85,6 +102,7 @@ def exchange(program, steps):
             token = rounds.record("short", context="round")
             if step == 3:
                 rounds.forget("other")
+            assert rounds.save_bytes()[:4] == (b"SO01" if step == 2 else b"SO02")
             send(rounds.save_bytes(), token)
             rounds.resolve(token, 0.5)
             rounds.record("short", context="round")
@@ -105,6 +123,7 @@ def exchange(program, steps):
             depot.observe(Observation("pause"))
             for step in range(17):
                 before = depot.save()
+                assert before[:4] == (b"AG01" if limit == 1 else b"AG02")
                 send(before, step)
                 original = depot
                 depot = copy(original)
@@ -123,6 +142,7 @@ def exchange(program, steps):
         measured.measure(Measurement(0, "gate", 0.5, True))
         measured.measure(Measurement(60, "gate", 0.4, True, followup=True))
         measured.measure(Measurement(90, "gate", 0.8, True))
+        assert measured.save().startswith(b"SC07")
         send(measured.save())
         resumed = read()
         assert resumed.save() == measured.save()
@@ -187,6 +207,7 @@ def exchange(program, steps):
         g.learn("heard", False)
         g.context("\U0001f4e6" * 64, 5, 0.2)
         data = g.save()
+        assert data.startswith(b"SC06")
         send(data)
         assert read().memory == g.memory
         # Recompute checksums to test field validation independently
@@ -215,14 +236,7 @@ def exchange(program, steps):
             raw[offset : offset + len(value)] = value
             malformed.append(bytes(raw) + _checksum(raw))
         for bad in malformed:
-            try:
-                Character.restore(bad)
-            except ValueError:
-                pass
-            else:
-                raise AssertionError("Python accepted corrupt state")
-            send(bad)
-            assert process.stdout.readline().strip() == "invalid"
+            reject(Character.restore, bad)
 
         g = Character(
             "guard",

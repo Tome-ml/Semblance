@@ -57,6 +57,10 @@ inline bool utf8(std::string_view text, size_t limit = SIZE_MAX, bool name = fal
     return remaining == 0 && (!name || named);
 }
 
+inline bool valid_owner(std::string_view id) {
+    return id.find_first_not_of(" \t\n\r\v\f") != id.npos && id.find('\0') == id.npos;
+}
+
 inline bool valid_name(std::string_view text) {
     return utf8(text, SIZE_MAX, true);
 }

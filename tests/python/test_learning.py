@@ -274,6 +274,25 @@ class OutcomeLearning(unittest.TestCase):
         self.assertEqual(full.save(), before)
         self.assertEqual((actor.experience_count, actor.physiology.time), (0, 1))
 
+    def test_binary_and_json_restore_keep_context_eviction_order(self):
+        model = OutcomeLearner(["a", "b"], memory_limit=2)
+        model.record("a", context="z")
+        token = model.record("b", context="a")
+        for data in (model.save_bytes(), model.save()):
+            other = OutcomeLearner.restore(data)
+            other.record("a", 1, "new")
+            self.assertEqual(other.pending_feedback(), ((token, "a", "b"),))
+            other.resolve(token, -1)
+            self.assertEqual(other.predict("a").feedback, -1)
+            self.assertEqual(other.predict("z").observations, 0)
+        fields = json.loads(model.save())
+        fields[5][1][0] = "z"
+        self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(fields))
+        raw = model.save_bytes()[:-8]
+        # The same context name occurs in the history and in pending feedback
+        bad = raw.replace(b"z", b"a")
+        self.assertRaises(ValueError, OutcomeLearner.restore, bad + _checksum(bad))
+
     def test_snapshot_cannot_assign_feedback_before_the_choice(self):
         model = OutcomeLearner(tuple("ab"))
         model.record("a", 1)
