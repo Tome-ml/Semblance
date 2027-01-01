@@ -120,6 +120,7 @@ def validate_python(out):
         inputs = {
             *wheel_files,
             "README.md",
+            "DESIGN.md",
             "pyproject.toml",
             "MANIFEST.in",
             "tests/__init__.py",

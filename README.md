@@ -11,37 +11,50 @@
 ![C++](https://img.shields.io/badge/C%2B%2B-20-111111?style=flat-square&labelColor=555555)
 ![license](https://img.shields.io/badge/license-Apache_2.0-111111?style=flat-square&labelColor=555555)
 
-[Download](https://github.com/Tome-ml/Semblance/releases/latest) · [Godot](integrations/godot/README.md) · [Python](#python) · [C++](#c20) · [Benchmarks](benchmarks/README.md)
+[Download](https://github.com/Tome-ml/Semblance/releases/latest) · [Python](#python) · [C++](#c20) · [Godot](#godot) · [Design](DESIGN.md) · [Benchmarks](benchmarks/README.md)
 
 </div>
 
-Semblance learns from choices as they happen. Give it a set of options and it can
-[predict the next choice](#independent-learning) from previous decisions and their
-consequences. Your game supplies the objective and decides what to execute.
+Semblance is a local machine learning library for games. It predicts what a player
+might choose next from earlier choices and their consequences. Your game defines
+what those outcomes mean and decides what to execute.
 
-The learners run locally in Python or C++20 without a game engine. Use an
-[agent](#generic-agents) to keep state in your own units. For NPCs whose reactions
-depend on personality and past encounters, use a [character](#character-simulation).
+| What you need | Where to start |
+| --- | --- |
+| Predict the next choice, even when feedback arrives later | [`OutcomeLearner`](#independent-learning) |
+| Estimate choice frequencies without tracking consequences | [`PreferenceLearner`](#counting-choices) |
+| Rank available actions using your game's objective | [`evaluate_actions`](#ranking-actions) |
+| Keep recent observations alongside state in your own units | [`Agent`](#generic-agents) |
+| Let past encounters affect an NPC's reactions | [`Character`](#character-simulation) |
 
-The examples here use the 0.11 API. For an earlier release, use the README at
-its tag. The [Godot addon](integrations/godot/README.md) targets Godot 4.7.x on
-Windows and Linux x86-64.
+The learners work without a game engine or character simulation. These examples
+use the 0.11 API. For older releases, use the README at the corresponding tag.
 
 ## Getting started
 
-### Godot
-
-For Godot 4.7.x on Windows or Linux x86-64, follow the [addon installation and export
-guide](integrations/godot/README.md) for `Semblance-<version>-Godot.zip`.
-
 ### Python
 
-Activate a Python 3.12+ virtual environment and run the replay from the repository root.
+In a Python 3.12+ virtual environment, install from the repository root.
 
 ```sh
 python -m pip install .
-python examples/court.py
 ```
+
+Record the route the player took and the result your game assigned to the trip.
+Ask for a prediction before the next trip.
+
+```python
+from semblance import OutcomeLearner
+
+routes = OutcomeLearner(["bridge", "tunnel"])
+routes.record("tunnel", 0.75, "rush")
+print(routes.predict("rush").probabilities)
+```
+
+The Python runtime has no external dependencies.
+
+<details>
+<summary>Install a wheel or select the native backend</summary>
 
 For a wheel installation, download `*-py3-none-any.whl` from [Releases][release] and
 pass its filename to `python -m pip install`. On Windows x64 with CPython 3.12, you can
@@ -55,6 +68,8 @@ Set `SEMBLANCE_BACKEND` before importing Semblance. Choose `python` to skip the 
 or `native` to require it. The default, `auto`, falls back to Python only if the extension
 is missing. After import, `semblance.backend` tells you which backend is running.
 Changing the environment variable after import has no effect.
+
+</details>
 
 ### C++20
 
@@ -76,41 +91,38 @@ find_package(Semblance CONFIG REQUIRED)
 target_link_libraries(game PRIVATE Semblance::semblance)
 ```
 
+See the [public header](native/include/semblance/semblance.hpp) and the
+[SDK consumer](tests/consumer/main.cpp) for examples of saving state and resolving feedback.
+
+### Godot
+
+For Godot 4.7.x on Windows or Linux x86-64, follow the
+[addon installation and export guide](integrations/godot/README.md).
+It includes the same route example in GDScript.
+
 ## Using Semblance
 
 ### Independent learning
 
-Use `OutcomeLearner` to predict the next choice in a context. Give it at least two
-distinct choice names. In Python, pass an ordered iterable of names to
-either learner and to `predict(available=...)`. Lists and generators work.
-Pass `options.keys()` to use a dictionary's insertion order. To use single letters,
-write `["a", "b"]` or `tuple("ab")`. A bare string, binary buffer, mapping or set
-is invalid.
+Give `OutcomeLearner` at least two distinct choices. Use a context such as `"rush"`
+to keep a separate history. The default `""` shares one history across calls.
+`predict` reads it without recording anything. Limit a prediction to a nonempty
+subset of known choices when some options are unavailable.
 
-Use nonblank UTF-8 names without null characters. This applies to actions and choices,
-including preferences. Use the same rules for named histories.
-The empty context `""` selects shared history. Names compare
-exactly, so composed and decomposed Unicode spellings can refer to different choices.
-Older snapshots retain their original keys. The learner needs no character or clock.
-Its configuration is fixed at construction. A copy has independent feedback tokens.
+Here the ferry is closed. The game saves while the player is still in the tunnel.
 
 ```python
 from semblance import OutcomeLearner
 
 routes = OutcomeLearner(["bridge", "tunnel", "ferry"])
-forecast = routes.predict("rush hour", available=["bridge", "tunnel"])
+forecast = routes.predict("rush", available=["bridge", "tunnel"])
 assert forecast.probabilities["bridge"] == 0.5
-token = routes.record("tunnel", context="rush hour")
+token = routes.record("tunnel", context="rush")
 routes = OutcomeLearner.restore(routes.save_bytes())
 routes.resolve(token, 0.75)
-routes.record("bridge", -0.25, "rush hour")
-assert routes.predict("rush hour").expected["tunnel"] == 0.375
+routes.record("bridge", -0.25, "rush")
+assert routes.predict("rush").expected["tunnel"] == 0.375
 ```
-
-`predict` leaves the history untouched. Its softmax model uses fixed coefficients
-with choice history and feedback. Probabilities describe which action is likely to
-come next. A frequent choice can have a poor outcome. Pass a nonempty subset of
-distinct known choices to restrict the prediction.
 
 Record the action actually taken. Your game maps its consequence to [−1, 1].
 Zero is an observed result. Omitting the consequence leaves a pending token.
@@ -118,32 +130,50 @@ Keep the token with the action and call `resolve` once on the same learner.
 Tokens are local to each learner. `pending_feedback()` lists unresolved actions.
 Invalid values and expired or repeated tokens raise an error without changing state.
 
-The latest choice's consequence appears in `feedback`. The next record in that
-context folds it into the action's history. Feedback for an older choice enters
-that history on arrival. `expected` divides the weighted sum of past consequences
-by `1 + evidence` and is absent (`None`) without evidence. This estimate describes
-recorded outcomes. It cannot establish what an untried action would achieve.
-
-The [development fit](evaluation/results/learning.json) pairs each set of coefficients
-with its own retention. The default keeps all historical evidence. With `decay=True`,
-each known outcome entering an action's history discounts its earlier evidence by 0.95.
-Neither setting discounts choice counts or transitions. The [protocol](evaluation/protocols/learning.json)
-defines the repetition features and the order of the feedback terms.
+A forecast distinguishes the probability of choosing a route from the estimated
+consequences of taking it. A popular route can have poor results. `feedback` holds
+the latest choice's consequence until the next record in that context. Then it
+contributes to `expected`, a smoothed estimate that starts at `None` for each choice.
+Use `decay=True` at construction to discount older evidence. See
+[how prediction works](DESIGN.md#predicting-from-sequences) for late feedback.
 
 The default `memory_limit` keeps up to 32 contexts and 32 pending tokens separately.
 Recording in a new context at capacity evicts the least recently recorded context.
 Eviction and `forget(context)` expire that context's tokens. When the pending list
 fills, the next pending record displaces the oldest token.
 
-For categorical counts without feedback, `PreferenceLearner` keeps a table for
-each pair of agent and context strings. Use `""` for both to share one table.
-Each choice starts with one permanent prior count. `observe` returns the prediction
-before discounting observed counts by `retention` and adding the new choice.
-Choices stay fixed. You can change `retention` within [0, 1] between observations.
-It defaults to 1. Tables persist until you call `forget(agent, context)` or discard
-the learner. The method returns `True` if it removed a table. The next prediction
-for that pair starts from the prior.
-One C++ `Preferences` instance holds one table, indexed from zero.
+<details>
+<summary>Choice names and input order</summary>
+
+Use nonblank UTF-8 names without nulls for choices and actions. Named histories
+follow the same rule. Names compare exactly, so different Unicode spellings can
+refer to different choices. Older snapshots retain their original keys.
+
+Pass ordered iterables to both learners and to `predict(available=...)`.
+Lists and generators work. Use `options.keys()` for dictionary insertion order
+or `tuple("ab")` for single-letter choices. Bare strings and binary buffers are
+invalid, as are mappings and sets. A learner's choices stay fixed. Copies have
+independent feedback tokens.
+
+</details>
+
+### Counting choices
+
+Use `PreferenceLearner` when you only need frequencies. Each choice starts with
+one prior count. `observe` returns the prediction from before the new choice.
+
+```python
+from semblance import PreferenceLearner
+
+routes = PreferenceLearner(["bridge", "tunnel"])
+before = routes.observe("player", "rush", "tunnel")
+assert before.probabilities["tunnel"] == 0.5
+assert routes.predict("player", "rush").probabilities["tunnel"] == 2 / 3
+```
+
+Use `""` for both keys to share a table. You can change `retention` within [0, 1]
+between observations or call `forget(agent, context)` to reset a table.
+See [how counts change](DESIGN.md#counting-choices) for the C++ equivalent.
 
 ### Ranking actions
 
@@ -163,24 +193,21 @@ assert result.excluded == ("custom",)
 rounds.record("long", context="practice")  # The player chose a different length
 ```
 
-The highest score wins. Ties keep input order. `scores` follows input order and
-`ranked` lists eligible actions by descending score. If none qualify, `best` is
-`None`. Names must be unique and nonblank, with no null characters. With a learner,
-every eligible name must be one of its choices. C++ uses `std::nullopt` for an
-excluded action or a missing winner.
+Use unique action names. With a learner, every eligible action must be one of its
+choices. The score adds `learned` to your utility. This term is the predicted
+choice probability times a signed `influence`, which defaults to zero.
+If your objective depends on expected consequences, compute the utilities
+yourself and omit the learner.
 
-Each score starts at `utility`. Supplying a learner shows the predicted choice
-`probability` among eligible actions. The `learned` contribution is zero by default.
-Set a signed `influence` to add `influence * probability` in your game's units.
-For another objective, compute utilities yourself from the forecast and omit the
-learner. Evaluation neither records a choice nor executes it. Your game decides
-whether to follow the recommendation.
+`scores` follows input order. `ranked` sorts eligible actions by descending score
+and keeps input order on ties. If none qualify, `best` is `None`. C++ uses `std::nullopt`
+for an excluded action or a missing winner. Evaluation leaves the learner unchanged.
 
 ### Generic agents
 
-An [`Agent`](src/semblance/agent.py) can start empty. It needs no identity or psychological
-configuration. Here the game counts a delivery against a depot's backlog. The observation
-and state both use the name `stock`. Only the explicit update changes the balance.
+An [`Agent`](src/semblance/agent.py) can start empty. It needs no identity.
+Here a depot receives a delivery. Both the observation and the state use `stock`.
+Only the explicit update changes the balance.
 
 ```python
 from semblance import Agent, Observation, OutcomeLearner
@@ -202,40 +229,32 @@ assert resumed.recall("delivery")[0].position == 7
 resumed.learner.resolve(token, 0.5)
 ```
 
-Define dimensions at construction. Use `set(name, value)` or `increment(name, delta)`
-for a single change. In `update`, each name may appear only once across assignments and
-increments. Pass a mapping or a sequence of pairs. Unknown names and duplicate entries
-raise an error. Bounds are optional inclusive pairs of finite endpoints. A reversed
-range or a value outside the range is invalid. If any change fails, including arithmetic
-overflow, the entire update leaves state unchanged. `inspect()` returns a copy sorted by name.
+An agent keeps the latest observation by default. Increase `memory_limit` to retain
+more. Observations never trigger learning. The agent owns a copy of any learner
+you supply, with its own limits. [Agent saves](DESIGN.md#save-compatibility) include
+the retained observations and pending feedback.
 
-Labels and value names follow the same UTF-8 rules as choices, with no character limit.
-Numbers must fit a finite double exactly. Python accepts built-in floats and integers,
-excluding booleans. For example, `2**53 + 2` is exact and `2**53 + 1` is not.
-Learning counts and feedback tokens stop at `2**53 - 1` so consecutive integers
-stay distinct. An observation owns a copy of its values in name order.
-Optional positions can represent turns or another game clock. They may repeat
-in call order and cannot decrease.
+<details>
+<summary>Updating state and retrieving observations</summary>
 
-An agent retains only the latest observation by default. Set `memory_limit` to
-keep more. `recall()` returns retained observations oldest first. Pass a label
-to retrieve just those events. `forget(label)` removes matching observations
-and returns the number removed. Neither forgetting nor omitting a position
-rewinds the last explicit position. The learner has its own independent limit.
+Define dimensions at construction. Use `set` or `increment` for one change.
+`update` accepts mappings or sequences of pairs. Each name can appear only once
+across assignments and increments. Bounds are optional inclusive pairs with the
+lower endpoint first. Any failure, including overflow or an unknown name, leaves
+all values intact. `inspect()` returns a copy sorted by name.
 
-Observations never trigger learning or select actions. If supplied, the agent owns an
-independent copy of the learner. The game decides what outcome to report and keeps any
-token it needs to match later feedback. Agent snapshots include retained observations
-and pending feedback. Python pickles of an `Agent` use the backend selected when you
-load them. The default snapshot uses `AG01`. A larger history or a position retained
-after forgetting the last observation requires `AG02`. Python and C++ can resume
-each other's snapshots. Portable memory limits fit a positive signed 64-bit integer
-on supported 64-bit systems. A standalone C++ learner also supports opaque byte keys
-and unsigned `size_t` limits. Keep those out of agents and cross-language saves.
+Use [finite numbers](DESIGN.md#state-and-observations) and the same naming rules
+as choices. Optional positions can represent turns or another game clock. They
+can repeat in call order but cannot decrease. Omitting a position or forgetting
+an observation leaves the last explicit position intact.
 
-The [SDK consumer](tests/consumer/main.cpp) shows the same API in C++20. Pass increments
-as the second argument to `update`. Copy `latest()` before another observation if you
-need to keep the previous one. The pointer from `learner()` belongs to the agent.
+`recall()` returns retained observations oldest first. Pass a label to filter
+them. `forget(label)` returns the number removed. In [C++](tests/consumer/main.cpp),
+pass increments as the second argument to `update`. Copy `latest()` before the
+next observation if you need it later. The agent owns the model that `learner()`
+points to.
+
+</details>
 
 ### Character simulation
 
@@ -246,8 +265,8 @@ no per-frame updates. Call `advance(time)` for recovery and stop the clock to pa
 `respond` records an experience and returns a decision for scoring actions. Use `observe`
 to update memory and emotion without a decision.
 
-`evaluate_actions` skips actions with `available` set to false. The first action with
-the highest score wins. If none are available, `best` is `None` in Python or an empty
+`Character.evaluate_actions` skips unavailable actions. The first action with the
+highest score wins. If none are available, `best` is `None` in Python or an empty
 `std::optional` in C++.
 
 <details>
@@ -268,8 +287,8 @@ print(result.best, result.scores)
 restored = Character.restore(martin.save())
 ```
 
-For [batch requests](src/semblance/batch.py), you can reuse the same tuple of actions.
-`evaluate_batch(requests, best_only=True)` returns the winning action names in request order.
+For [batch requests](src/semblance/batch.py), reuse the same tuple of actions.
+`evaluate_batch(requests, best_only=True)` returns winners in request order.
 The native extension holds the GIL during batch evaluation.
 
 </details>
@@ -299,8 +318,6 @@ int main() {
 
 Pass `Profile{}` as the fifth constructor argument to enable physiology. If you need to
 keep borrowed data such as the contents of `memory()`, copy it before modifying the character.
-See the [public header](native/include/semblance/semblance.hpp) and
-[SDK consumer](tests/consumer/main.cpp) for delayed feedback and snapshot restoration.
 
 </details>
 
@@ -319,48 +336,12 @@ Use `explain` for the [score breakdown](src/semblance/actions.py). In the court 
 Martin's ambition adds 0.60 for supporting Alice. His concern for the duke's confidence
 subtracts 0.15.
 
-With `learning=True`, an untagged [experience](src/semblance/memory.py) with an
-`adverse_outcome` updates expectations. A signed `consequence` affects recall instead.
-Omit both fields for unknown outcomes.
-
-The [tax audit](examples/court.py) demonstrates two experimental features. With
-`adaptation=True`, give tagged cues strictly increasing positive `adaptation_id` values.
-Call `resolve_adaptation` before the next tagged cue with the same label.
-Adaptation keeps 32 labels with the same printable ASCII rule. Each full-weight
-outcome moves the tendency a quarter of the way toward harm or safety. Its
-influence halves over an hour.
-
-`respond_choice` uses the event label as the choice and its location as the context.
-With character learning enabled, it records the choice and adjusts initiative using
-the prediction from before the event. It returns a decision without a feedback
-token. For delayed feedback, call `respond` and `learner.record` separately.
-
 </details>
 
-By default, a character keeps all experiences (`memory_limit=None` in Python,
-zero in C++). A positive limit also bounds recall traces and received signal IDs.
-Place history keeps up to 32 contexts and social cues up to 64 sources, both
-subject to that limit. Physiological comparisons keep a separate history of
-64 contexts. Place and measurement keys take 1 to 64 Unicode code points.
-
-In Python, pass `physiology=Profile()` when creating the character to enable physiology.
-`Profile.recovery` controls simulated recovery. The recovery test in `measure` uses
-a fixed window of 59 to 61 seconds between independent samples at rest. A follow-up
-above half the original excess counts as slow recovery.
-
-Save character snapshots with your game's world state. Python `bytes` and C++ binary
-`std::string` use the same [SC01 through SC07 formats](src/semblance/_snapshot.py).
-Physiological measurements have their own history. A host outcome such as
-`physiology/recovery/gate` affects only the host's expectation. Older saves recorded
-these histories together. On restore, both start with the shared evidence and then
-update independently. Characters with measurement evidence or overlapping direct labels
-write `SC07`, which requires an updated reader.
-
-Keep the current character until the new one loads successfully. Save external learners
-separately. Python's `OutcomeLearner.restore` accepts both `save()` text and
-`save_bytes()` data. Use the latter with the C++ learner's `save` and `restore`.
-The learner writes `SO02` when forgetting leaves a gap in the recording sequence
-that `SO01` cannot represent. Older readers require `SO01`.
+Characters retain all experiences by default. For bounded histories and optional
+physiology, see the [character model](DESIGN.md#character-simulation).
+Save each character alongside the world state. Save any external learners separately.
+Check [snapshot compatibility](DESIGN.md#save-compatibility) before upgrading a reader.
 
 [release]: https://github.com/Tome-ml/Semblance/releases/latest
 
@@ -382,27 +363,17 @@ Alice's broken promise has no effect on Martin's trust in Robert. Learning is of
 during the vote. Disabling recall changes the scores but leaves the relationships and
 recommendations intact.
 
-[Run the replay](#python) or add `--play` to petition Martin yourself.
+From the repository root, run `python examples/court.py`. Add `--play` to
+petition Martin yourself. The [harbor replay](examples/harbor.py) shows how to
+override a recommendation and resolve feedback after loading a checkpoint.
+Run it with `python examples/harbor.py`.
 
 ## Design and limits
 
-Semblance originally modeled how past encounters affect an NPC's next response.
-A familiar cue can lose its impact, while a
-remembered injury can make it feel more dangerous. The [appraisal rules](src/semblance/appraisal.py)
-combine those effects with personality. Their weights are game design heuristics.
-The [continuity study](evaluation/protocols/continuity.json) compares predictions with
-recorded behavior and ratings. It cannot establish how a character ought to feel.
-
-In the [transfer evaluation](evaluation/results/learning.json), adding earlier outcomes
-improved mean next-choice accuracy over the immediate feedback model by about
-0.3 percentage points with and without decay. Both variants fell short of the
-[one-point requirement](evaluation/protocols/learning.json), and both adjusted
-intervals included zero. Choice prediction remains experimental.
-
-The host defines what counts as an observation and when time advances. A learner
-only sees the records you give it. Keep separate histories for unrelated decisions.
-The Python implementation serves as a reference for the C++ SDK. Godot translates
-engine values at the addon boundary and calls the SDK.
+Choice prediction is experimental. In the [transfer evaluation](evaluation/results/learning.json),
+adding earlier outcomes to immediate feedback fell short of the required accuracy
+gain. The [design guide](DESIGN.md) explains the fitted model and its limits.
+It also describes how the original NPC simulation uses game design heuristics.
 
 ## Built with Semblance
 
