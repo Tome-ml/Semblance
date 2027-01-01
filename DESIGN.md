@@ -130,6 +130,9 @@ Place history keeps up to 32 contexts and social cues up to 64 sources, both
 subject to that limit. Physiological comparisons keep a separate history of
 64 contexts. Place and measurement keys take 1 to 64 Unicode code points.
 
+Evicting history leaves learned expectations intact. For a fixed memory budget,
+reuse a bounded set of experience labels and measurement contexts.
+
 In Python, pass `physiology=Profile()` when creating the character to enable physiology.
 `Profile.recovery` controls simulated recovery. The recovery test in `measure` uses
 a fixed window of 59 to 61 seconds between independent samples at rest. A follow-up
@@ -144,6 +147,9 @@ values at the language boundary. Python callers use the same public records with
 either backend. The [Godot addon](integrations/godot/README.md) translates engine
 values and calls the SDK. Resources hold configuration. Each character owns its
 live state.
+
+Rebuild C++ consumers with the headers and library from the same SDK release.
+Private changes to the layout of `Character` affect compiled callers.
 
 ## Save compatibility
 
