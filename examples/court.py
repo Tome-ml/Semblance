@@ -223,7 +223,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--play", action="store_true", help="Take a seat on the council")
     if parser.parse_args().play:
-        play(sys.stdin)
+        try:
+            play(sys.stdin)
+        except KeyboardInterrupt:
+            print()
     else:
         replay()
         hearing()
