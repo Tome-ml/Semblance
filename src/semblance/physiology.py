@@ -82,6 +82,8 @@ class Physiology:
 
     def measure(self, sample, character):
         """Estimate recovery from independent samples taken 59 to 61 seconds apart at rest."""
+        if character.physiology is not self:
+            raise ValueError("Supply the character that owns this physiology")
         if not isinstance(sample, Measurement):
             raise TypeError("Expected an external measurement")
         t, key = sample.time, sample.context

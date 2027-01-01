@@ -21,6 +21,20 @@ from semblance import (
 
 
 class Runtime(unittest.TestCase):
+    def test_followup_belongs_to_the_character_that_took_the_sample(self):
+        owner = Character("a", physiology=Profile(), learning=True)
+        other = Character("b", physiology=Profile(), learning=True)
+        owner.measure(Measurement(0, "rest", 0.8, True))
+        followup = Measurement(60, "rest", 0.2, True, followup=True)
+        before = owner.save(), other.save()
+        with self.assertRaisesRegex(ValueError, "owns this physiology"):
+            owner.physiology.measure(followup, other)
+        self.assertEqual((owner.save(), other.save()), before)
+        prior, slow, posterior = owner.measure(followup)
+        self.assertFalse(slow)
+        self.assertLess(posterior.probability, prior.probability)
+        self.assertEqual(other.save(), before[1])
+
     def test_portable_character_inputs(self):
         self.assertRaises(ValueError, Character, "a", memory_limit=2**63)
         self.assertRaises(ValueError, Experience, 0, "\ud800", 0, 0)
