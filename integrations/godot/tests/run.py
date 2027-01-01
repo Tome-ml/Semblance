@@ -52,7 +52,7 @@ def exercise(program, folder, mode):
         program, "--headless", "--quit-after", "2", cwd=folder, standalone=mode != "editor"
     )
     counts = re.findall(rf"^Semblance checks passed {mode} (\d+)$", output, re.MULTILINE)
-    if counts != ["1282"]:
+    if counts != ["1296"]:
         raise SystemExit(f"Incomplete {mode} checks: {counts}")
 
 

@@ -35,7 +35,8 @@ struct Appraisal {
                 habituation = 0;
         }
         constexpr double danger_gain = .3, uncertainty_gain = .2, habituation_discount = .25;
-        return 1 + danger_gain * danger + uncertainty_gain * uncertainty - habituation_discount * (habituation - remembered_adversity);
+        return 1 + danger_gain * danger + uncertainty_gain * uncertainty -
+               habituation_discount * (habituation - remembered_adversity);
     }
 };
 
@@ -391,7 +392,8 @@ public:
     // Experimental adaptation is independent of learning
     Character(std::string id, Personality traits = {}, bool learning = false,
               size_t memory_limit = 0, std::optional<Profile> body = {},
-              bool recall_outcomes = true, size_t relationship_limit = relationship_capacity, bool adaptation = false);
+              bool recall_outcomes = true, size_t relationship_limit = relationship_capacity,
+              bool adaptation = false);
     // Inspection leaves simulation time unchanged
     // Adaptations use danger 0.5 at the later of the emotion and adaptation clocks
     CharacterState inspect() const;

@@ -1,14 +1,29 @@
 from sys import maxsize
 
-from ._snapshot import _check_revision, _identifier, _MAX_COUNT, _Reader
+from ._snapshot import _MAX_COUNT, _check_revision, _identifier, _Reader
 from .actions import _GOAL_LIMIT, Goal
-from .adaptation import _ADAPTATION_LIMIT, _ADAPTATION_RATE, _ADAPTATION_HALF_LIFE, _Adaptation, _Trace, _max_tendency
+from .adaptation import (
+    _ADAPTATION_HALF_LIFE,
+    _ADAPTATION_LIMIT,
+    _ADAPTATION_RATE,
+    _Adaptation,
+    _max_tendency,
+    _Trace,
+)
 from .emotion import Emotion
 from .learning.expectations import Expectation
-from .social import _CUE_LIMIT, _INTERACTION_LIMIT, _MIN_SIGNAL_WEIGHT, _RELATIONSHIP_LIMIT
 from .memory import _PLACE_LIMIT, Experience, SocialSignal
 from .personality import Personality
-from .physiology import _MEASUREMENT_PREFIXES, _MIN_EXCESS, _SAMPLE_LIMIT, _valid_context, Measurement, Physiology, Profile
+from .physiology import (
+    _MEASUREMENT_PREFIXES,
+    _MIN_EXCESS,
+    _SAMPLE_LIMIT,
+    Measurement,
+    Physiology,
+    Profile,
+    _valid_context,
+)
+from .social import _CUE_LIMIT, _INTERACTION_LIMIT, _MIN_SIGNAL_WEIGHT, _RELATIONSHIP_LIMIT
 
 
 def _check(ok):

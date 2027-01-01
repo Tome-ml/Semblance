@@ -11,7 +11,8 @@ Agent::Agent(const NamedValues &initial, Bounds limits, std::optional<OutcomeLea
     require(limit && limit <= size_t(std::numeric_limits<std::ptrdiff_t>::max()),
             "Expected a positive observation limit");
     for (const auto &[key, value] : initial) {
-        require(serialization::valid_name(key) && state.emplace(key, value).second, "Invalid or duplicate name");
+        require(serialization::valid_name(key) && state.emplace(key, value).second,
+                "Invalid or duplicate name");
         validate(key, value);
     }
     for (const auto &[key, range] : bounds)

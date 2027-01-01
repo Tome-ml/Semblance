@@ -50,8 +50,8 @@ inline bool utf8(std::string_view text, size_t limit = SIZE_MAX, bool name = fal
             // Match Python str.isspace() independently of the host locale
             named |= !((point >= 9 && point <= 13) || (point >= 28 && point <= 32) ||
                        point == 0x85 || point == 0xa0 || point == 0x1680 ||
-                       (point >= 0x2000 && point <= 0x200a) || point == 0x2028 ||
-                       point == 0x2029 || point == 0x202f || point == 0x205f || point == 0x3000);
+                       (point >= 0x2000 && point <= 0x200a) || point == 0x2028 || point == 0x2029 ||
+                       point == 0x202f || point == 0x205f || point == 0x3000);
         }
     }
     return remaining == 0 && (!name || named);

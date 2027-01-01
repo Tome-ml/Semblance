@@ -330,8 +330,8 @@ Character Character::restore(std::string_view bytes) {
     auto read_sample = [&](Measurement &s) {
         sample_io(in, s);
         check(has_body && c.last_sample && s.time <= *c.last_sample && s.independent &&
-              !s.contaminated && !s.followup && valid_context(s.context) && s.excess >= detail::minimum_excess &&
-              s.excess <= 1);
+              !s.contaminated && !s.followup && valid_context(s.context) &&
+              s.excess >= detail::minimum_excess && s.excess <= 1);
     };
     if (has_pending) {
         read_sample(c.pending.emplace());
@@ -400,8 +400,8 @@ Character Character::restore(std::string_view bytes) {
         check(!key.empty() && ids.insert(key).second);
     }
     if (c.social_time)
-        check(c.time && *c.social_time <= *c.time && c.social_load >= detail::minimum_signal_weight && count &&
-              !c.received.empty());
+        check(c.time && *c.social_time <= *c.time &&
+              c.social_load >= detail::minimum_signal_weight && count && !c.received.empty());
     else
         check(!c.social_load);
     ids.clear();
@@ -587,7 +587,8 @@ Character Character::restore(std::string_view bytes) {
                   t.pending <= 1 && (t.observations || t.pending) &&
                   t.observations + bool(t.pending) <= t.event_id && std::abs(t.tendency) <= 1 &&
                   std::abs(t.tendency) <=
-                      1 - std::pow(1 - detail::adaptation_rate, double(t.observations)) + (t.observations ? 1e-15 : 0));
+                      1 - std::pow(1 - detail::adaptation_rate, double(t.observations)) +
+                          (t.observations ? 1e-15 : 0));
             if (t.pending)
                 check((t.event_id <= c.import_id || (c.time && t.time <= *c.time)) &&
                       t.event_id > greatest);
@@ -649,10 +650,12 @@ Character Character::restore(std::string_view bytes) {
                 if (t.pending && evidence->time != t.learned_at) {
                     // Early SC05 saves folded decay into the pending cue
                     check(t.learned_at == t.time);
-                    retained_value = detail::decay(t.time - evidence->time, detail::adaptation_half_life);
+                    retained_value =
+                        detail::decay(t.time - evidence->time, detail::adaptation_half_life);
                 }
                 const double step = detail::adaptation_rate * evidence->weight;
-                const double prior = 1 - std::pow(1 - detail::adaptation_rate, double(t.observations - 1));
+                const double prior =
+                    1 - std::pow(1 - detail::adaptation_rate, double(t.observations - 1));
                 const double signed_value = evidence->outcome
                                                 ? (*evidence->outcome ? t.tendency : -t.tendency)
                                                 : std::abs(t.tendency);

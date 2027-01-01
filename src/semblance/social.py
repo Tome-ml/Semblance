@@ -134,7 +134,9 @@ class Relationship:
     @property
     def affinity(self):
         d, w = self.direct, self.witnessed
-        return (d.benefit + w.benefit) / (_RELATIONSHIP_PRIOR + (d.benefit_weight + w.benefit_weight))
+        return (d.benefit + w.benefit) / (
+            _RELATIONSHIP_PRIOR + (d.benefit_weight + w.benefit_weight)
+        )
 
     @property
     def threat(self):
@@ -300,10 +302,18 @@ class SocialMemory:
             if cue > 0:
                 trust = max(0.0, agreement) * familiarity * traits.affiliation
             susceptibility = _unit(
-                susceptibility * (1 + _AGREEMENT_GAIN * agreement - _FAMILIARITY_DISCOUNT * familiarity + _TRUST_GAIN * trust)
+                susceptibility
+                * (
+                    1
+                    + _AGREEMENT_GAIN * agreement
+                    - _FAMILIARITY_DISCOUNT * familiarity
+                    + _TRUST_GAIN * trust
+                )
             )
         if expectation and cue:
-            susceptibility = _unit(susceptibility * (1 - _PRIOR_EFFECT * cue * expectation.influence))
+            susceptibility = _unit(
+                susceptibility * (1 - _PRIOR_EFFECT * cue * expectation.influence)
+            )
         if signal.use_trust and (source := self.people.get(signal.source)):
             susceptibility = _unit(susceptibility * (1 + source.trust))
         weight = signal.intensity * susceptibility * (1 - load)
@@ -317,7 +327,16 @@ class SocialMemory:
             "social " + signal.expression,
             valence,
             arousal,
-            uncertainty=_unit(0.5 + weight * (uncertainty - 0.5 + _CONFLICT_UNCERTAINTY * conflict - _TRUST_REASSURANCE * trust)),
+            uncertainty=_unit(
+                0.5
+                + weight
+                * (
+                    uncertainty
+                    - 0.5
+                    + _CONFLICT_UNCERTAINTY * conflict
+                    - _TRUST_REASSURANCE * trust
+                )
+            ),
             control=0.5 + _TRUST_CONTROL * trust * weight,
             danger=danger * weight,
             weight=weight,

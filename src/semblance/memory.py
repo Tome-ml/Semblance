@@ -129,11 +129,7 @@ class Memory:
 
     def context(self, key: str, now: float, demand: float) -> tuple[float, float]:
         """Return prior exposure without treating repeated polls as separate visits"""
-        if (
-            not _valid_context(key)
-            or not _finite(now)
-            or not valid(demand, 0, 1)
-        ):
+        if not _valid_context(key) or not _finite(now) or not valid(demand, 0, 1):
             raise ValueError("Invalid context observation")
         latest = next(reversed(self._contexts), None)
         if latest is not None and now < self._contexts[latest][0]:

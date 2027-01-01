@@ -95,17 +95,26 @@ _INITIATIVE_UNCERTAINTY = 0.2
 def tendencies(traits, appraisal: Appraisal, e: Emotion) -> Decision:
     control, uncertainty = appraisal.control, appraisal.uncertainty
     composure = e.composure
-    preserve = _unit(_PRESERVATION_DANGER * appraisal.danger + _PRESERVATION_FEAR * e.fear + _PRESERVATION_CAUTION * traits.caution)
+    preserve = _unit(
+        _PRESERVATION_DANGER * appraisal.danger
+        + _PRESERVATION_FEAR * e.fear
+        + _PRESERVATION_CAUTION * traits.caution
+    )
     return Decision(
         appraisal,
         e,
         preserve,
         cooperation=_unit(
-            0.55 * traits.affiliation + 0.3 * composure + 0.15 * max(e.valence, 0) - _ANGER_PENALTY * e.anger
+            0.55 * traits.affiliation
+            + 0.3 * composure
+            + 0.15 * max(e.valence, 0)
+            - _ANGER_PENALTY * e.anger
         ),
         hesitation=_unit(0.4 * uncertainty + 0.3 * e.fear + 0.3 * (1 - control)),
         avoidance=_unit(_AVOIDANCE_PRESERVATION * preserve + 0.25 * e.fear + 0.15 * uncertainty),
-        withdrawal=_unit(_WITHDRAWAL_PRESERVATION * preserve + 0.4 * e.distress + 0.2 * (1 - control)),
+        withdrawal=_unit(
+            _WITHDRAWAL_PRESERVATION * preserve + 0.4 * e.distress + 0.2 * (1 - control)
+        ),
         initiative=_unit(
             0.4 * traits.agency
             + 0.3 * control

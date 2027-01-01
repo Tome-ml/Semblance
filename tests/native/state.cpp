@@ -7,8 +7,8 @@ static void check_agent() {
     names.learner()->record(key, {}, key);
     const auto snapshot = names.save();
     check(Agent::restore(snapshot).recall(key).front().values.front().second == 2);
-    for (const std::string &bad : std::vector<std::string>{" ", "\xc2\xa0", "\xe3\x80\x80",
-                                                          std::string("a\0b", 3)}) {
+    for (const std::string &bad :
+         std::vector<std::string>{" ", "\xc2\xa0", "\xe3\x80\x80", std::string("a\0b", 3)}) {
         rejects([&] { OutcomeLearner({bad, key}); });
         rejects([&] { names.learner()->record(key, {}, bad); });
         rejects([&] { evaluate_actions({{bad, {}}}); });

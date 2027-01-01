@@ -74,11 +74,13 @@ class EmotionalState:
             e = self._emotion
             vulnerability = (1 + traits.caution - traits.agency) / 2
             state = Emotion(
-                e.valence * retained - load * min(_MAX_VALENCE_LOAD, _VALENCE_LOAD * traits.valence_sensitivity),
+                e.valence * retained
+                - load * min(_MAX_VALENCE_LOAD, _VALENCE_LOAD * traits.valence_sensitivity),
                 e.arousal * retained + load * _AROUSAL_LOAD,
                 e.fear * retained + load * (_FEAR_LOAD + _FEAR_VULNERABILITY * vulnerability),
                 state.anger,
-                e.distress * retained + load * (_DISTRESS_LOAD + _DISTRESS_VULNERABILITY * vulnerability),
+                e.distress * retained
+                + load * (_DISTRESS_LOAD + _DISTRESS_VULNERABILITY * vulnerability),
             )
         self._emotion = state
         self._emotion_time = time_seconds

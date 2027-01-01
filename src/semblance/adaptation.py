@@ -204,7 +204,9 @@ class _Adaptation:
                 total += t.observations + bool(t.pending)
                 if total > t.event_id:
                     raise ValueError
-            if (len(rows) == _ADAPTATION_LIMIT or total == last) and (previous != clock or latest != last):
+            if (len(rows) == _ADAPTATION_LIMIT or total == last) and (
+                previous != clock or latest != last
+            ):
                 raise ValueError
             return state
         except (ValueError, TypeError, IndexError, RecursionError, KeyError) as error:

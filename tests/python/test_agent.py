@@ -52,7 +52,17 @@ class Agents(unittest.TestCase):
             self.assertRaises(ValueError, Agent, {key: 0})
             self.assertRaises(ValueError, Observation, key)
             self.assertRaises(ValueError, Observation, "ok", {key: 1})
-        for bad in (math.nan, math.inf, -math.inf, True, "1", 2**53 + 1, -(2**53 + 1), 2**63 - 1, 10**400):
+        for bad in (
+            math.nan,
+            math.inf,
+            -math.inf,
+            True,
+            "1",
+            2**53 + 1,
+            -(2**53 + 1),
+            2**63 - 1,
+            10**400,
+        ):
             self.assertRaises(ValueError, Agent, {"v": bad})
             self.assertRaises(ValueError, Observation, "sample", {"v": bad})
             self.assertRaises(ValueError, Observation, "sample", position=bad)

@@ -311,7 +311,8 @@ Dictionary SemblanceAgent::inspect() {
 }
 
 Variant SemblanceAgent::get_value(const Variant &name) {
-    return checked(error, "get_value", [&] { return Variant(agent().get(text(name, "name", true))); });
+    return checked(error, "get_value",
+                   [&] { return Variant(agent().get(text(name, "name", true))); });
 }
 
 bool SemblanceAgent::set_value(const Variant &name, const Variant &value) {

@@ -96,9 +96,13 @@ class Learning(unittest.TestCase):
         self.assertEqual(set(report["transfer"]["studies"]), set(spec["sources"]))
         for key in ("freeze_sha256", "folds_sha256"):
             self.assertRegex(report[key], "^[a-f0-9]{64}$")
+
+    def test_runtime_parameters_match_the_archived_fit(self):
         from semblance.learning.outcomes import _PARAMETERS
 
+        report = json.loads((EVALUATION / "results/learning.json").read_bytes())
         fit = report["fit"]
+        self.assertEqual(validate.identity(fit), report["fit_sha256"])
         native = (ROOT / "native/src/outcomes.cpp").read_text(encoding="utf8")
         # Read the decimal initializer without exporting model internals in the SDK
         table = native.split("constexpr Parameters parameters[] =", 1)[1].split(";", 1)[0]
@@ -122,12 +126,19 @@ class Learning(unittest.TestCase):
             self.assertEqual(
                 state.features("a"),
                 (
-                    math.log1p(4), 1, math.log(3), 3 / 6, 1, math.log1p(2),
-                    0, 0.75,
+                    math.log1p(4),
+                    1,
+                    math.log(3),
+                    3 / 6,
+                    1,
+                    math.log1p(2),
+                    0,
+                    0.75,
                     (rate * rate + 0.25) / (1 + support),
                     rate / (1 + support),
                     0.5 * rate / (1 + rate),
-                    0.25, 0,
+                    0.25,
+                    0,
                 ),
             )
             self.assertEqual(state.features("unknown"), (0,) * 13)

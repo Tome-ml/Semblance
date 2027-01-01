@@ -18,8 +18,9 @@ Expectation Character::measurement_prior(const std::string &key) const {
 }
 
 bool Character::separate_measurements() const {
-    return !measurements.empty() || std::ranges::any_of(
-        beliefs[false], [](const auto &row) { return measurement_label(row.first); });
+    return !measurements.empty() || std::ranges::any_of(beliefs[false], [](const auto &row) {
+        return measurement_label(row.first);
+    });
 }
 
 void Character::validate(const Profile &p) {
@@ -91,7 +92,8 @@ void Character::cue(double intensity, double familiarity, double influence) {
     if (intensity < 0)
         b.acute *= 1 + intensity;
     else {
-        double pulse = intensity * b.profile.sensitivity * (1 + response_adjustment * familiarity * influence);
+        double pulse =
+            intensity * b.profile.sensitivity * (1 + response_adjustment * familiarity * influence);
         if (pulse > b.acute)
             b.acute = b.peak = unit(pulse);
     }
@@ -113,7 +115,8 @@ std::optional<Expectation> Character::measure_sample(const Measurement &s, Expec
     Expectation before, after;
     if (independent) {
         if (s.followup) {
-            if (pending && pending->context == s.context && s.time - pending->time >= followup_start &&
+            if (pending && pending->context == s.context &&
+                s.time - pending->time >= followup_start &&
                 s.time - pending->time <= followup_end) {
                 label = recovery_prefix + s.context;
                 adverse = s.excess > pending->excess / 2;

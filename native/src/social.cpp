@@ -90,7 +90,8 @@ bool Character::interact(const Interaction &e) {
             people.erase(people.begin());
         people.emplace_back().other_id = e.other_id;
     } else {
-        require(it->direct.count + it->witnessed.count < detail::max_count, "Observation count limit reached");
+        require(it->direct.count + it->witnessed.count < detail::max_count,
+                "Observation count limit reached");
         std::rotate(it, it + 1, people.end());
     }
     auto &r = people.back();
@@ -144,10 +145,13 @@ std::optional<Decision> Character::receive(const SocialSignal &s, bool use_memor
         conflict = std::max(0., -agreement);
         if (c.direction > 0)
             trust = std::max(0., agreement) * familiar * personality.affiliation;
-        susceptibility = unit(susceptibility * (1 + agreement_gain * agreement - familiarity_discount * familiar + trust_gain * trust));
+        susceptibility =
+            unit(susceptibility * (1 + agreement_gain * agreement -
+                                   familiarity_discount * familiar + trust_gain * trust));
     }
     if (learning && external && c.direction)
-        susceptibility = unit(susceptibility * (1 - prior_effect * c.direction * external->influence()));
+        susceptibility =
+            unit(susceptibility * (1 - prior_effect * c.direction * external->influence()));
     if (const auto *source = s.use_trust ? find_person(s.source) : nullptr)
         susceptibility = unit(susceptibility * (1 + source->trust()));
     double weight = s.intensity * susceptibility * (1 - load);
@@ -168,7 +172,8 @@ std::optional<Decision> Character::receive(const SocialSignal &s, bool use_memor
     const double arousal = c.arousal > 0 ? c.arousal : c.arousal * before.arousal;
     const double control = .5 + trust_control * trust * weight;
     const double uncertainty =
-        unit(.5 + weight * (c.uncertainty - .5 + conflict_uncertainty * conflict - trust_reassurance * trust));
+        unit(.5 + weight * (c.uncertainty - .5 + conflict_uncertainty * conflict -
+                            trust_reassurance * trust));
     // Copy the signal before respond can evict its history entry
     auto source = std::make_shared<const ExperienceSource>(
         ExperienceSource{s, learning ? external : std::nullopt});

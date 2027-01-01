@@ -62,8 +62,10 @@ def _valid_context(key):
 
 
 def _validate_body(now, demand, exertion):
-    if not _finite(now) or not valid(demand, 0, 1) or (
-        exertion is not None and not valid(exertion, 0, 1)
+    if (
+        not _finite(now)
+        or not valid(demand, 0, 1)
+        or (exertion is not None and not valid(exertion, 0, 1))
     ):
         raise ValueError("Invalid physiological time, demand or exertion")
 
@@ -100,12 +102,20 @@ class Physiology:
         if independent:
             if sample.followup:
                 pending = self.pending
-                if pending and pending.context == key and _FOLLOWUP_START <= t - pending.time <= _FOLLOWUP_END:
+                if (
+                    pending
+                    and pending.context == key
+                    and _FOLLOWUP_START <= t - pending.time <= _FOLLOWUP_END
+                ):
                     label = _RECOVERY + key
                     adverse = sample.excess > pending.excess / 2
             elif sample.excess >= _MIN_EXCESS:
                 prior = self.previous.get(key)
-                if prior and t - prior.time > _FOLLOWUP_END and abs(sample.excess - prior.excess) >= _MIN_CHANGE:
+                if (
+                    prior
+                    and t - prior.time > _FOLLOWUP_END
+                    and abs(sample.excess - prior.excess) >= _MIN_CHANGE
+                ):
                     label = _RESPONSE + key
                     adverse = sample.excess > prior.excess
             # Reject overflow before consuming the sample or advancing either clock
@@ -170,7 +180,12 @@ class Physiology:
         self.exertion = exertion
 
     def cue(self, now, intensity, familiarity=0.0, tendency=0.0):
-        if not (_finite(now) and valid(intensity, -1, 1) and valid(familiarity, 0, 1) and valid(tendency, -1, 1)):
+        if not (
+            _finite(now)
+            and valid(intensity, -1, 1)
+            and valid(familiarity, 0, 1)
+            and valid(tendency, -1, 1)
+        ):
             raise ValueError("Invalid external cue")
         if self.time != now:
             self.advance(now)
@@ -180,7 +195,11 @@ class Physiology:
         if intensity < 0:
             self.acute *= 1 + intensity
         else:
-            pulse = intensity * self.profile.sensitivity * (1 + _RESPONSE_ADJUSTMENT * familiarity * tendency)
+            pulse = (
+                intensity
+                * self.profile.sensitivity
+                * (1 + _RESPONSE_ADJUSTMENT * familiarity * tendency)
+            )
             if pulse > self.acute:
                 self.acute = self.peak = unit(pulse)
 

@@ -101,10 +101,12 @@ void Character::advance(double now, double rate, double demand, std::optional<do
         double keep = std::pow(.5, (now - *time) * total);
         double load = (1 - keep) * drive / total;
         double vulnerability = (1 + p.caution - p.agency) / 2;
-        next.valence = emotion.valence * keep - load * std::min(max_valence_load, valence_load * p.valence_sensitivity);
+        next.valence = emotion.valence * keep -
+                       load * std::min(max_valence_load, valence_load * p.valence_sensitivity);
         next.arousal = emotion.arousal * keep + load * arousal_load;
         next.fear = emotion.fear * keep + load * (fear_load + fear_vulnerability * vulnerability);
-        next.distress = emotion.distress * keep + load * (distress_load + distress_vulnerability * vulnerability);
+        next.distress = emotion.distress * keep +
+                        load * (distress_load + distress_vulnerability * vulnerability);
     }
     emotion = next;
     time = now;
@@ -117,9 +119,10 @@ Appraisal Character::appraise(const Experience &e, const Expectation &prior, dou
     constexpr double caution_effect = .4, prior_danger = .5, remembered_danger = .35;
     double familiarity = mass / (1 + mass);
     double remembered = (impact + feeling / (1 + mass)) / (1 + evidence);
-    double control =
-        unit(cue_control * e.control + agency_control * personality.agency - harm_penalty * (impact / (1 + evidence)));
-    double uncertainty = unit(cue_uncertainty * e.uncertainty + prior_uncertainty * prior.uncertainty() * std::sqrt(12.) +
+    double control = unit(cue_control * e.control + agency_control * personality.agency -
+                          harm_penalty * (impact / (1 + evidence)));
+    double uncertainty = unit(cue_uncertainty * e.uncertainty +
+                              prior_uncertainty * prior.uncertainty() * std::sqrt(12.) +
                               novelty_uncertainty * (1 - familiarity));
     if (physiology) {
         const double stimulus = stimulus_for(e);
@@ -135,9 +138,9 @@ Appraisal Character::appraise(const Experience &e, const Expectation &prior, dou
     double cue_danger = e.danger;
     if (const auto *trace = adapting ? response(e.label) : nullptr)
         cue_danger = adjusted(cue_danger, trace->tendency * trace->retention(e.time));
-    double danger = unit(
-        cue_danger * (1 + caution_effect * (personality.caution - control) + prior_danger * (prior.probability() - .5)) +
-        remembered_danger * remembered);
+    double danger = unit(cue_danger * (1 + caution_effect * (personality.caution - control) +
+                                       prior_danger * (prior.probability() - .5)) +
+                         remembered_danger * remembered);
     return {control,
             uncertainty,
             familiarity,
@@ -154,11 +157,13 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
     auto state = emotion_at(e.time);
     if (e.adaptation_id)
         require(adapting && identifier(e.label) && e.adaptation_id > last_id &&
-                    e.adaptation_id <= detail::max_count && !e.consequence && !(e.source && e.source->signal),
+                    e.adaptation_id <= detail::max_count && !e.consequence &&
+                    !(e.source && e.source->signal),
                 "Expected enabled adaptation with an increasing ID and no signed consequence or "
                 "social signal");
     else if (learning && e.outcome)
-        require(expectation(e.label).observations < detail::max_count, "Observation count limit reached");
+        require(expectation(e.label).observations < detail::max_count,
+                "Observation count limit reached");
     auto trace = std::find_if(trace_order.begin(), trace_order.end(), [&](size_t slot) {
         const auto &t = traces[slot];
         return t.key == e.label && t.location == e.location && t.other_id == e.other_id;

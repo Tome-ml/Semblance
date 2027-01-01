@@ -21,7 +21,15 @@ from .learning.expectations import Expectation
 from .learning.outcomes import OutcomeLearner
 from .memory import Experience, Memory, SocialSignal
 from .personality import Personality
-from .physiology import _MEASUREMENT_PREFIXES, _RECOVERY, Measurement, Physiology, Profile, _validate_body, valid
+from .physiology import (
+    _MEASUREMENT_PREFIXES,
+    _RECOVERY,
+    Measurement,
+    Physiology,
+    Profile,
+    _validate_body,
+    valid,
+)
 from .social import _RELATIONSHIP_LIMIT, Interaction, Relationship, SocialMemory
 
 _NEUTRAL = Expectation()
@@ -354,9 +362,7 @@ class Character:
             _validate_body(now, demand, exertion)
         else:
             adjustment = (
-                self._measurement_prior(_RECOVERY + body.context).influence
-                if body.context
-                else 0.0
+                self._measurement_prior(_RECOVERY + body.context).influence if body.context else 0.0
             )
             body.advance(now, demand, exertion, adjustment=adjustment)
 
@@ -532,8 +538,10 @@ class Character:
         recall: bool = True,
     ) -> list[Emotion] | list[Decision]:
         _ordered(observations)
-        if type(recall) is not bool or type(decisions) is not bool or (
-            learning is not None and type(learning) is not bool
+        if (
+            type(recall) is not bool
+            or type(decisions) is not bool
+            or (learning is not None and type(learning) is not bool)
         ):
             raise ValueError("Expected boolean replay flags")
         limit, capacity, enabled = self._replay_options()

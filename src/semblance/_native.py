@@ -7,7 +7,15 @@ from dataclasses import replace
 import _semblance_native as _core
 
 from ._backend import _Owner
-from ._snapshot import _MAX_COUNT, _check_revision, _identifier, _memory_limit, _name, _text, _ordered
+from ._snapshot import (
+    _MAX_COUNT,
+    _check_revision,
+    _identifier,
+    _memory_limit,
+    _name,
+    _ordered,
+    _text,
+)
 from .actions import Action as _Action
 from .actions import ActionEvaluation, Goal, _restore_goals
 from .adaptation import Adaptation, _Adaptation
@@ -21,10 +29,10 @@ from .memory import Experience, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile, _validate_body, valid
 from .social import (
+    _RELATIONSHIP_LIMIT,
     Interaction,
     Relationship,
     SocialMemory,
-    _RELATIONSHIP_LIMIT,
     _capacity,
     _save_relationships,
 )
@@ -281,11 +289,7 @@ class Character(_Owner, _Character):
         weight: float = 1.0,
     ) -> Expectation:
         _validate_channel(label, witnessed)
-        if (
-            type(adverse) is not bool
-            or not valid(retention, 0, 1)
-            or not valid(weight, 0, 1)
-        ):
+        if type(adverse) is not bool or not valid(retention, 0, 1) or not valid(weight, 0, 1):
             raise ValueError("Invalid binary observation")
         return self._core.learn(label, adverse, witnessed, retention, weight)
 
@@ -312,7 +316,9 @@ class Character(_Owner, _Character):
         physiological_demand: float | None = None,
         exertion: float | None = None,
     ) -> None:
-        _validate_body(time_seconds, demand if physiological_demand is None else physiological_demand, exertion)
+        _validate_body(
+            time_seconds, demand if physiological_demand is None else physiological_demand, exertion
+        )
         self._core.advance(time_seconds, recovery_rate, demand, physiological_demand, exertion)
 
     def context(self, key: str, now: float, demand: float) -> tuple[float, float]:

@@ -47,7 +47,8 @@ double Forecast::entropy() const {
 }
 
 OutcomeLearner::OutcomeLearner(std::vector<std::string> options, size_t memory_limit, bool discount)
-    : OutcomeLearner(std::move(options), memory_limit, discount, false) {}
+    : OutcomeLearner(std::move(options), memory_limit, discount, false) {
+}
 
 OutcomeLearner::OutcomeLearner(std::vector<std::string> options, size_t memory_limit, bool discount,
                                bool restoring)
@@ -55,7 +56,8 @@ OutcomeLearner::OutcomeLearner(std::vector<std::string> options, size_t memory_l
     std::set<std::string_view> seen;
     require(limit && choices.size() >= 2);
     for (const auto &key : choices)
-        require((restoring ? !key.empty() : learner_key(key, portable)) && seen.emplace(key).second);
+        require((restoring ? !key.empty() : learner_key(key, portable)) &&
+                seen.emplace(key).second);
 }
 
 void OutcomeLearner::validate_context(const std::string &key) const {

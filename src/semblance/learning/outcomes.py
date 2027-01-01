@@ -6,8 +6,8 @@ from math import exp, log, log1p
 from sys import maxsize
 
 from .._backend import _Owner
+from .._snapshot import _MAX_COUNT, _checksum, _memory_limit, _name, _ordered, _Reader, _Writer
 from .._snapshot import _check as _check_snapshot
-from .._snapshot import _checksum, _MAX_COUNT, _memory_limit, _name, _ordered, _Reader, _Writer
 from .preferences import _choices
 
 

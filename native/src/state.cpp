@@ -162,11 +162,16 @@ std::string Character::save() const {
           identity.find('\0') == identity.npos);
     const bool imported = import_count || import_id;
     const bool separate = separate_measurements();
-    const bool extended =
-        separate || imported || std::ranges::any_of(history, [](const auto &e) { return bool(e.source); });
+    const bool extended = separate || imported || std::ranges::any_of(history, [](const auto &e) {
+                              return bool(e.source);
+                          });
     const bool adaptive = extended || adapting || last_id;
     const bool social = adaptive || last_interaction || capacity != relationship_capacity;
-    Writer out{separate ? "SC07" : extended ? "SC06" : adaptive ? "SC05" : social ? "SC04" : "SC03"};
+    Writer out{separate   ? "SC07"
+               : extended ? "SC06"
+               : adaptive ? "SC05"
+               : social   ? "SC04"
+                          : "SC03"};
     out(identity, learning, recall_outcomes);
     out.number(limit);
     out.number(count);
