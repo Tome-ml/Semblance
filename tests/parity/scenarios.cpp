@@ -307,13 +307,15 @@ void exchange() {
                 continue;
             }
             if (bytes.starts_with("AG")) {
-                auto agent = Agent::restore(bytes);
+                const auto original = Agent::restore(bytes);
+                auto agent = original;
                 if (step) {
                     agent.update({{"offset", -step * .25}}, {{"stock", 3}});
                     agent.observe({"delivery", {{"stock", 3}}, double(step)});
                     agent.learner()->resolve(step, -.25);
                     agent.learner()->record(step % 2 ? "rail" : "road", {}, "west");
                 }
+                check(original.save() == bytes);
                 for (unsigned char b : agent.save())
                     std::cout << hex[b >> 4] << hex[b & 15];
                 std::cout << std::endl;

@@ -2,6 +2,7 @@ import base64
 import math
 import subprocess
 import zlib
+from copy import copy
 from dataclasses import replace
 from struct import pack
 
@@ -103,13 +104,17 @@ def exchange(program, steps):
             depot.observe(Observation("open", position=-1))
             depot.observe(Observation("pause"))
             for step in range(17):
-                send(depot.save(), step)
+                before = depot.save()
+                send(before, step)
+                original = depot
+                depot = copy(original)
                 if step:
                     depot.update({"offset": -step * 0.25}, increments={"stock": 3})
                     depot.observe(Observation("delivery", {"stock": 3}, step))
                     depot.learner.resolve(step, -0.25)
                     depot.learner.record("rail" if step % 2 else "road", context="west")
                 data = bytes.fromhex(process.stdout.readline())
+                assert original.save() == before
                 assert data == depot.save()
                 depot = Agent.restore(data)
 
