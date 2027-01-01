@@ -24,6 +24,7 @@ from .social import (
     Interaction,
     Relationship,
     SocialMemory,
+    _RELATIONSHIP_LIMIT,
     _capacity,
     _save_relationships,
 )
@@ -99,7 +100,7 @@ class Character(_Owner, _Character):
         memory_limit: int | None = None,
         physiology: Profile | None = None,
         recall_outcomes: bool = True,
-        relationship_limit: int = 64,
+        relationship_limit: int = _RELATIONSHIP_LIMIT,
         adaptation: bool = False,
     ):
         if memory_limit is not None:

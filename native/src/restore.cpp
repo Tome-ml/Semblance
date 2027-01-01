@@ -400,7 +400,7 @@ Character Character::restore(std::string_view bytes) {
         check(!key.empty() && ids.insert(key).second);
     }
     if (c.social_time)
-        check(c.time && *c.social_time <= *c.time && c.social_load >= .01 && count &&
+        check(c.time && *c.social_time <= *c.time && c.social_load >= detail::minimum_signal_weight && count &&
               !c.received.empty());
     else
         check(!c.social_load);
@@ -451,7 +451,7 @@ Character Character::restore(std::string_view bytes) {
     check(recent_keys.size() == trace_count);
     for (auto list : {&c.places, &c.signals}) {
         ids.clear();
-        uint64_t maximum = list == &c.places ? 32 : 64;
+        uint64_t maximum = list == &c.places ? place_limit : cue_limit;
         for (auto n = in.number(std::min(bound, maximum)); n; --n) {
             auto &t = list->emplace_back();
             in(t.key, t.time, t.amount, t.impact);
@@ -499,9 +499,9 @@ Character Character::restore(std::string_view bytes) {
         }
     }
     if (revision >= 4) {
-        c.capacity = in.number(social_limit);
+        c.capacity = in.number(relationship_capacity);
         in(c.last_interaction);
-        auto recent = in.number(social_limit);
+        auto recent = in.number(interaction_limit);
         check(c.capacity && (!recent || identifier(c.identity)) &&
               c.last_interaction.has_value() == bool(recent) &&
               c.last_interaction.value_or(0) >= 0);
@@ -559,9 +559,9 @@ Character Character::restore(std::string_view bytes) {
             total += observations;
             c.people.push_back(std::move(r));
         }
-        if (recent < social_limit)
+        if (recent < interaction_limit)
             check(total <= recent);
-        if (size == c.capacity || (total && total == recent && recent < social_limit))
+        if (size == c.capacity || (total && total == recent && recent < interaction_limit))
             check(previous == *c.last_interaction);
     }
     if (revision >= 5) {
@@ -587,7 +587,7 @@ Character Character::restore(std::string_view bytes) {
                   t.pending <= 1 && (t.observations || t.pending) &&
                   t.observations + bool(t.pending) <= t.event_id && std::abs(t.tendency) <= 1 &&
                   std::abs(t.tendency) <=
-                      1 - std::pow(.75, double(t.observations)) + (t.observations ? 1e-15 : 0));
+                      1 - std::pow(1 - detail::adaptation_rate, double(t.observations)) + (t.observations ? 1e-15 : 0));
             if (t.pending)
                 check((t.event_id <= c.import_id || (c.time && t.time <= *c.time)) &&
                       t.event_id > greatest);
@@ -649,10 +649,10 @@ Character Character::restore(std::string_view bytes) {
                 if (t.pending && evidence->time != t.learned_at) {
                     // Early SC05 saves folded decay into the pending cue
                     check(t.learned_at == t.time);
-                    retained_value = std::pow(.5, (t.time - evidence->time) / 3600);
+                    retained_value = detail::decay(t.time - evidence->time, detail::adaptation_half_life);
                 }
-                const double step = .25 * evidence->weight;
-                const double prior = 1 - std::pow(.75, double(t.observations - 1));
+                const double step = detail::adaptation_rate * evidence->weight;
+                const double prior = 1 - std::pow(1 - detail::adaptation_rate, double(t.observations - 1));
                 const double signed_value = evidence->outcome
                                                 ? (*evidence->outcome ? t.tendency : -t.tendency)
                                                 : std::abs(t.tendency);

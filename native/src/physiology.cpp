@@ -4,6 +4,8 @@ namespace semblance {
 using namespace detail;
 
 namespace {
+constexpr double dwell_gap = 3, dwell_half_life = 25;
+constexpr double exposure_half_life = 480, pressure_half_life = 80;
 constexpr double followup_start = 59, followup_end = 61;
 constexpr double minimum_change = .05;
 constexpr double measurement_retention = .95;
@@ -161,13 +163,13 @@ std::pair<double, double> Character::context(const std::string &key, double now,
     double residual = 0, exposure = 0;
     if (it != places.end()) {
         const double dt = now - it->time;
-        const double gain = dt <= 3 && it + 1 == places.end() ? 1. / 25 : 0;
-        const double rate = gain + 1. / 480, equilibrium = gain / rate;
-        residual = it->impact * decay(dt, 80);
+        const double gain = dt <= dwell_gap && it + 1 == places.end() ? 1. / dwell_half_life : 0;
+        const double rate = gain + 1. / exposure_half_life, equilibrium = gain / rate;
+        residual = it->impact * decay(dt, pressure_half_life);
         exposure = equilibrium + (it->amount - equilibrium) * std::pow(.5, dt * rate);
         places.erase(it);
     }
-    if (places.size() == std::min<size_t>(32, limit ? limit : 32))
+    if (places.size() == std::min(place_limit, limit ? limit : place_limit))
         places.pop_front();
     places.push_back({key, now, exposure, std::max(residual, demand)});
     return {exposure, residual};

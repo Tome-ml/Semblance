@@ -4,7 +4,14 @@ from sys import float_info
 
 from ._snapshot import _MAX_COUNT, _finite, _memory_limit, _text
 from .learning.expectations import Expectation
-from .physiology import valid
+from .physiology import _valid_context, valid
+
+_PLACE_LIMIT = 32
+_DWELL_GAP = 3
+_DWELL_HALF_LIFE = 25
+_EXPOSURE_HALF_LIFE = 480
+_PRESSURE_HALF_LIFE = 80
+_TRACE_HALF_LIFE = 120
 
 _SOCIAL_STIMULUS = {"alarm": 0.55, "ambiguity": 0.1, "reassurance": -0.25}
 
@@ -123,8 +130,7 @@ class Memory:
     def context(self, key: str, now: float, demand: float) -> tuple[float, float]:
         """Return prior exposure without treating repeated polls as separate visits"""
         if (
-            not _text(key)
-            or not 0 < len(key) <= 64
+            not _valid_context(key)
             or not _finite(now)
             or not valid(demand, 0, 1)
         ):
@@ -134,16 +140,16 @@ class Memory:
             raise ValueError("Out of order context")
         when, exposure, pressure = self._contexts.get(key, (now, 0.0, 0.0))
         dt = now - when
-        residual = pressure * 0.5 ** (dt / 80)
-        gain = 1 / 25 if dt <= 3 and latest == key else 0.0
-        rate = gain + 1 / 480
+        residual = pressure * 0.5 ** (dt / _PRESSURE_HALF_LIFE)
+        gain = 1 / _DWELL_HALF_LIFE if dt <= _DWELL_GAP and latest == key else 0.0
+        rate = gain + 1 / _EXPOSURE_HALF_LIFE
         equilibrium = gain / rate
         familiarity = equilibrium + (exposure - equilibrium) * 0.5 ** (dt * rate)
         _remember(
             self._contexts,
             key,
             (now, familiarity, max(residual, demand)),
-            min(32, self.events.maxlen or 32),
+            min(_PLACE_LIMIT, self.events.maxlen or _PLACE_LIMIT),
         )
         return familiarity, residual
 
@@ -151,7 +157,7 @@ class Memory:
         when, count, impact, evidence, feeling = self._traces.get(
             event.memory_key, (event.time_seconds, 0.0, 0.0, 0.0, 0.0)
         )
-        decay = 0.5 ** ((event.time_seconds - when) / 120.0)
+        decay = 0.5 ** ((event.time_seconds - when) / _TRACE_HALF_LIFE)
         return count * decay, impact * decay, evidence * decay, feeling * decay
 
     def record(self, experience, trace=None, *, learning=False):

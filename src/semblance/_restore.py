@@ -1,13 +1,14 @@
 from sys import maxsize
 
 from ._snapshot import _check_revision, _identifier, _MAX_COUNT, _Reader
-from .actions import Goal
-from .adaptation import _Adaptation, _Trace
+from .actions import _GOAL_LIMIT, Goal
+from .adaptation import _ADAPTATION_LIMIT, _ADAPTATION_RATE, _ADAPTATION_HALF_LIFE, _Adaptation, _Trace, _max_tendency
 from .emotion import Emotion
 from .learning.expectations import Expectation
-from .memory import Experience, SocialSignal
+from .social import _CUE_LIMIT, _INTERACTION_LIMIT, _MIN_SIGNAL_WEIGHT, _RELATIONSHIP_LIMIT
+from .memory import _PLACE_LIMIT, Experience, SocialSignal
 from .personality import Personality
-from .physiology import _MEASUREMENT_PREFIXES, _MIN_EXCESS, _SAMPLE_LIMIT, Measurement, Physiology, Profile
+from .physiology import _MEASUREMENT_PREFIXES, _MIN_EXCESS, _SAMPLE_LIMIT, _valid_context, Measurement, Physiology, Profile
 
 
 def _check(ok):
@@ -118,8 +119,8 @@ class _CharacterReader(_Reader):
         return body
 
     def relationships(self, c):
-        capacity, last = self.number(64), self.optional()
-        ids = [self.text() for _ in self.rows(64)]
+        capacity, last = self.number(_RELATIONSHIP_LIMIT), self.optional()
+        ids = [self.text() for _ in self.rows(_INTERACTION_LIMIT)]
         rows = []
         for _ in self.rows(capacity):
             other, when = self.text(), self.real()
@@ -131,7 +132,7 @@ class _CharacterReader(_Reader):
     def adaptation(self, c, origin):
         enabled, clock, last = self.flag(), self.real(), self.number(_MAX_COUNT)
         rows = []
-        for _ in self.rows(32):
+        for _ in self.rows(_ADAPTATION_LIMIT):
             label = self.text()
             now, value, weight = self.reals(3)
             rows.append((label, _Trace(self.number(last), now, value, self.number(last), weight)))
@@ -201,7 +202,7 @@ def restore(cls, data):
             and social._social_time <= now
             and count
             and social._received
-            and 0.01 <= social._social_load <= 1
+            and _MIN_SIGNAL_WEIGHT <= social._social_load <= 1
         )
     else:
         _check(not social._social_load)
@@ -244,7 +245,7 @@ def restore(cls, data):
     # Retained keys must end the trace table in last-use order
     extra = len(h._traces) - len(recent)
     _check(0 <= extra <= count - retained and list(h._traces)[extra:] == list(recent))
-    for table, maximum in ((h._contexts, 32), (social._cues, 64)):
+    for table, maximum in ((h._contexts, _PLACE_LIMIT), (social._cues, _CUE_LIMIT)):
         for _ in r.rows(min(bound, maximum)):
             key = r.text()
             t, mass, impact = r.reals(3)
@@ -252,7 +253,7 @@ def restore(cls, data):
                 key and key not in table and (not table or t >= next(reversed(table.values()))[0])
             )
             if table is h._contexts:
-                _check(len(key) <= 64 and 0 <= mass <= 1 and 0 <= impact <= 1)
+                _check(_valid_context(key) and 0 <= mass <= 1 and 0 <= impact <= 1)
             else:
                 _check(
                     key != owner
@@ -277,7 +278,7 @@ def restore(cls, data):
     else:
         c._restore_shared_measurements()
     if r.revision >= 3:
-        for _ in r.rows(64):
+        for _ in r.rows(_GOAL_LIMIT):
             c.set_goal(Goal(r.text(), *r.reals(3), r.flag()))
     if r.revision >= 4:
         r.relationships(c)
@@ -342,9 +343,9 @@ def _check_history(c, a):
             retained = 1.0
             if pending and evidence.time_seconds != learned:
                 _check(learned == trace.time)
-                retained = 0.5 ** ((trace.time - evidence.time_seconds) / 3600)
-            step = 0.25 * evidence.weight
-            prior = 1 - 0.75 ** (trace.observations - 1)
+                retained = 0.5 ** ((trace.time - evidence.time_seconds) / _ADAPTATION_HALF_LIFE)
+            step = _ADAPTATION_RATE * evidence.weight
+            prior = _max_tendency(trace.observations - 1)
             value = trace.tendency if evidence.adverse_outcome else -trace.tendency
             if evidence.adverse_outcome is None:
                 value = abs(value)

@@ -4,7 +4,7 @@ namespace semblance {
 using namespace detail;
 
 double Character::ResponseTrace::retention(double now) const {
-    return observations ? decay(now - learned_at, 3600) : 1.;
+    return observations ? decay(now - learned_at, adaptation_half_life) : 1.;
 }
 
 const Character::ResponseTrace *Character::response(std::string_view label) const {
@@ -46,7 +46,7 @@ void Character::adapt(std::string label, uint64_t id, double now, double weight,
     } else if (responses.size() == adaptation_limit)
         responses.erase(responses.begin());
     if (adverse) {
-        next.tendency += (.25 * weight) * ((*adverse ? 1. : -1.) - next.tendency);
+        next.tendency += (adaptation_rate * weight) * ((*adverse ? 1. : -1.) - next.tendency);
         ++next.observations;
     } else
         next.pending = weight;

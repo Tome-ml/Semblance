@@ -26,8 +26,12 @@ inline void require(bool ok, const char *message = "Invalid Semblance observatio
     if (!ok) [[unlikely]]
         throw std::invalid_argument(message);
 }
+inline constexpr double adaptation_half_life = 3600;
+inline constexpr double adaptation_rate = .25;
+inline constexpr double minimum_signal_weight = .01;
 inline double adjusted(double danger, double tendency) {
-    return danger + .5 * (1 - danger) * tendency * (tendency < 0 ? danger : 1.);
+    constexpr double danger_adjustment = .5;
+    return danger + danger_adjustment * (1 - danger) * tendency * (tendency < 0 ? danger : 1.);
 }
 
 inline constexpr char recovery_prefix[] = "physiology/recovery/";

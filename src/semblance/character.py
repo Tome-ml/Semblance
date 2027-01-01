@@ -22,7 +22,7 @@ from .learning.outcomes import OutcomeLearner
 from .memory import Experience, Memory, SocialSignal
 from .personality import Personality
 from .physiology import _MEASUREMENT_PREFIXES, _RECOVERY, Measurement, Physiology, Profile, _validate_body, valid
-from .social import Interaction, Relationship, SocialMemory
+from .social import _RELATIONSHIP_LIMIT, Interaction, Relationship, SocialMemory
 
 _NEUTRAL = Expectation()
 
@@ -93,7 +93,7 @@ class Character:
         memory_limit: int | None = None,
         physiology: Profile | None = None,
         recall_outcomes: bool = True,
-        relationship_limit: int = 64,
+        relationship_limit: int = _RELATIONSHIP_LIMIT,
         adaptation: bool = False,
     ):
         self.physiology = Physiology(physiology) if physiology is not None else None

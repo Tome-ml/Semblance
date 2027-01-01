@@ -137,7 +137,8 @@ For categorical counts without feedback, `PreferenceLearner` keeps a table for
 each pair of agent and context strings. Use `""` for both to share one table.
 Each choice starts with one permanent prior count. `observe` returns the prediction
 before discounting observed counts by `retention` and adding the new choice.
-This learner accepts any retention in [0, 1] and defaults to 1.
+This learner accepts any retention in [0, 1] and defaults to 1. It keeps each table
+until you discard the learner.
 One C++ `Preferences` instance holds one table, indexed from zero.
 
 ### Ranking actions
@@ -309,8 +310,10 @@ See the [public header](native/include/semblance/semblance.hpp) and
 Give each courtier a stable `other_id`. Pass it to `evaluate_actions` or set it on the
 action. When Alice breaks her promise, call `interact` with her ID and `reliability=0`.
 Reuse the event ID on retries. For a [witness](src/semblance/social.py), set `recipient_id`
-to Martin's ID. Set `memory_limit` to bound experience history. Relationships default
-to 64 contacts, evicting the least recently updated first.
+to Martin's ID. The last 64 interaction IDs prevent duplicate updates.
+`relationship_limit` keeps 1 to 64 contacts (default 64) and evicts the least
+recently updated first. Goal names and interaction IDs use 1 to 64 printable
+ASCII characters and cannot be blank. The same rule applies to relationship IDs.
 
 Use `explain` for the [score breakdown](src/semblance/actions.py). In the court replay,
 Martin's ambition adds 0.60 for supporting Alice. His concern for the duke's confidence
@@ -323,6 +326,9 @@ Omit both fields for unknown outcomes.
 The [tax audit](examples/court.py) demonstrates two experimental features. With
 `adaptation=True`, give tagged cues strictly increasing positive `adaptation_id` values.
 Call `resolve_adaptation` before the next tagged cue with the same label.
+Adaptation keeps 32 labels with the same printable ASCII rule. Each full-weight
+outcome moves the tendency a quarter of the way toward harm or safety. Its
+influence halves over an hour.
 
 `respond_choice` uses the event label as the choice and its location as the context.
 With character learning enabled, it records the choice and adjusts initiative using
@@ -330,6 +336,16 @@ the prediction from before the event. It returns a decision without a feedback
 token. For delayed feedback, call `respond` and `learner.record` separately.
 
 </details>
+
+By default, a character keeps all experiences (`memory_limit=None` in Python,
+zero in C++). A positive limit also bounds recall traces and received signal IDs.
+Place history keeps up to 32 contexts and social cues up to 64 sources, both
+subject to that limit. Physiological comparisons keep a separate history of
+64 contexts. Place and measurement keys take 1 to 64 Unicode code points.
+
+The recovery measurement compares independent samples at rest 59 to 61 seconds
+apart. More than half the original excess remaining counts as slow recovery.
+The window stays fixed when you change `Profile.recovery`.
 
 Save character snapshots with your game's world state. Python `bytes` and C++ binary
 `std::string` use the same [SC01 through SC07 formats](src/semblance/_snapshot.py).

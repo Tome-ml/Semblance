@@ -173,12 +173,14 @@ class _Writer(bytearray):
 
 
 def save(c):
+    from .social import _RELATIONSHIP_LIMIT
+
     h, social, a = c._history, c._social, c._adaptation
     origin = a.origin if a else None
     separate = c._separate_measurements()
     extended = separate or origin is not None or any(e.signal or e.external_prior for e in h.events)
     adaptive = extended or (a and (a.enabled or a.last_id))
-    relationships = adaptive or social._last is not None or social.capacity != 64
+    relationships = adaptive or social._last is not None or social.capacity != _RELATIONSHIP_LIMIT
     revision = b"SC05" if adaptive else b"SC04" if relationships else b"SC03"
     out = _Writer(b"SC07" if separate else b"SC06" if extended else revision)
     if (

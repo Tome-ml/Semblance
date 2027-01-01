@@ -9,7 +9,20 @@ from .emotion import _unit
 from .memory import _SOCIAL_STIMULUS, Experience, _remember
 from .physiology import valid
 
-_LIMIT = 64
+_RELATIONSHIP_LIMIT = 64
+_INTERACTION_LIMIT = 64
+_CUE_LIMIT = 64
+_LOAD_HALF_LIFE = 20
+_CUE_HALF_LIFE = 120
+_MIN_SIGNAL_WEIGHT = 0.01
+_RELATIONSHIP_PRIOR = 2
+_AGREEMENT_GAIN = 0.3
+_FAMILIARITY_DISCOUNT = 0.12
+_TRUST_GAIN = 0.22
+_PRIOR_EFFECT = 0.25
+_CONFLICT_UNCERTAINTY = 0.22
+_TRUST_REASSURANCE = 0.14
+_TRUST_CONTROL = 0.12
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,28 +123,28 @@ class Relationship:
     @property
     def familiarity(self):
         mass = self.direct.exposure + self.witnessed.exposure
-        return mass / (2 + mass)
+        return mass / (_RELATIONSHIP_PRIOR + mass)
 
     @property
     def trust(self):
         d, w = self.direct, self.witnessed
         mass = d.reliability_weight + w.reliability_weight
-        return (2 * (d.reliability + w.reliability) - mass) / (2 + mass)
+        return (2 * (d.reliability + w.reliability) - mass) / (_RELATIONSHIP_PRIOR + mass)
 
     @property
     def affinity(self):
         d, w = self.direct, self.witnessed
-        return (d.benefit + w.benefit) / (2 + (d.benefit_weight + w.benefit_weight))
+        return (d.benefit + w.benefit) / (_RELATIONSHIP_PRIOR + (d.benefit_weight + w.benefit_weight))
 
     @property
     def threat(self):
         d, w = self.direct, self.witnessed
         mass = d.harm_weight + w.harm_weight
-        return (2 * (d.harm + w.harm) - mass) / (2 + mass)
+        return (2 * (d.harm + w.harm) - mass) / (_RELATIONSHIP_PRIOR + mass)
 
 
 def _capacity(limit):
-    if type(limit) is not int or not 1 <= limit <= _LIMIT:
+    if type(limit) is not int or not 1 <= limit <= _RELATIONSHIP_LIMIT:
         raise ValueError("Expected a relationship limit from 1 to 64")
     return limit
 
@@ -199,7 +212,7 @@ class SocialMemory:
             other, now, direct, witnessed, event.recipient_id or old.last_witnessed_recipient
         )
         _remember(self.people, other, new, self.capacity)
-        _remember(self._events, event.event_id, None, _LIMIT)
+        _remember(self._events, event.event_id, None, _INTERACTION_LIMIT)
         self._last = now
         return True
 
@@ -220,7 +233,7 @@ class SocialMemory:
             version != "SR01"
             or who != owner
             or type(ids) is not list
-            or len(ids) > _LIMIT
+            or len(ids) > _INTERACTION_LIMIT
             or not (valid(last, 0, float_info.max) if ids else last is None)
             or type(rows) is not list
             or len(rows) > _capacity(cap)
@@ -257,9 +270,9 @@ class SocialMemory:
             total += d.count + w.count
             people[other] = Relationship(other, when, d, w, recipient)
             previous = when
-        if len(ids) < _LIMIT and total > len(ids):
+        if len(ids) < _INTERACTION_LIMIT and total > len(ids):
             raise ValueError("Inconsistent interaction history")
-        if (len(rows) == cap or (0 < total == len(ids) < _LIMIT)) and previous != last:
+        if (len(rows) == cap or (0 < total == len(ids) < _INTERACTION_LIMIT)) and previous != last:
             raise ValueError("Inconsistent last interaction")
         self.people, self.capacity, self._last, self._events = people, cap, last, events
 
@@ -273,13 +286,13 @@ class SocialMemory:
             if now < (self._last or 0):
                 raise ValueError("Trust signal precedes relationship history")
         elapsed = now - self._social_time if self._social_time is not None else 0
-        load = self._social_load * 0.5 ** (elapsed / 20)
+        load = self._social_load * 0.5 ** (elapsed / _LOAD_HALF_LIFE)
         susceptibility = traits.social_susceptibility
         trust = conflict = 0.0
         cue, valence, arousal, danger, uncertainty = CUES[signal.expression]
         if recall:
             when, strength, balance = self._cues.get(signal.source, (now, 0, 0))
-            decay = 0.5 ** ((now - when) / 120)
+            decay = 0.5 ** ((now - when) / _CUE_HALF_LIFE)
             strength, balance = strength * decay, balance * decay
             familiarity = strength / (2 + strength)
             agreement = cue * balance / (1 + strength)
@@ -287,14 +300,14 @@ class SocialMemory:
             if cue > 0:
                 trust = max(0.0, agreement) * familiarity * traits.affiliation
             susceptibility = _unit(
-                susceptibility * (1 + 0.3 * agreement - 0.12 * familiarity + 0.22 * trust)
+                susceptibility * (1 + _AGREEMENT_GAIN * agreement - _FAMILIARITY_DISCOUNT * familiarity + _TRUST_GAIN * trust)
             )
         if expectation and cue:
-            susceptibility = _unit(susceptibility * (1 - 0.25 * cue * expectation.influence))
+            susceptibility = _unit(susceptibility * (1 - _PRIOR_EFFECT * cue * expectation.influence))
         if signal.use_trust and (source := self.people.get(signal.source)):
             susceptibility = _unit(susceptibility * (1 + source.trust))
         weight = signal.intensity * susceptibility * (1 - load)
-        if weight < 0.01:
+        if weight < _MIN_SIGNAL_WEIGHT:
             return None, None, None
         valence *= 1 - max(0, before.valence if valence > 0 else -before.valence)
         if arousal < 0:
@@ -304,8 +317,8 @@ class SocialMemory:
             "social " + signal.expression,
             valence,
             arousal,
-            uncertainty=_unit(0.5 + weight * (uncertainty - 0.5 + 0.22 * conflict - 0.14 * trust)),
-            control=0.5 + 0.12 * trust * weight,
+            uncertainty=_unit(0.5 + weight * (uncertainty - 0.5 + _CONFLICT_UNCERTAINTY * conflict - _TRUST_REASSURANCE * trust)),
+            control=0.5 + _TRUST_CONTROL * trust * weight,
             danger=danger * weight,
             weight=weight,
             signal=signal,
@@ -322,6 +335,6 @@ class SocialMemory:
         # Even a signal too weak to trigger a response consumes its ID
         _remember(self._received, signal.event_id, None, self.limit)
         if trace is not None:
-            _remember(self._cues, signal.source, trace, min(64, self.limit or 64))
+            _remember(self._cues, signal.source, trace, min(_CUE_LIMIT, self.limit or _CUE_LIMIT))
         if load is not None:
             self._social_load, self._social_time = load, signal.time_seconds

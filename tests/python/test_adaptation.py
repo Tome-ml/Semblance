@@ -19,6 +19,13 @@ from semblance import (
 
 
 class BehavioralAdaptation(unittest.TestCase):
+    def test_weighted_danger_after_one_half_life(self):
+        for adverse, expected in ((True, 0.2734375), (False, 0.244140625)):
+            c = Character("a", adaptation=True, memory_limit=1)
+            c.respond(Experience(0, "cue", 0, 0, adverse, weight=0.5, adaptation_id=1))
+            restored = Character.restore(c.save())
+            self.assertEqual(restored.adaptation_at("cue", 3600, 0.25).effective, expected)
+
     def test_causal_control_reversal_and_recovery(self):
         guard = Character("g", adaptation=True, memory_limit=1)
         baseline = Character("g", memory_limit=1)

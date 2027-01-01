@@ -4,6 +4,12 @@ namespace semblance {
 using namespace detail;
 
 namespace {
+constexpr double load_half_life = 20, cue_half_life = 120;
+constexpr double relationship_prior = 2;
+constexpr double agreement_gain = .3, familiarity_discount = .12, trust_gain = .22;
+constexpr double prior_effect = .25, conflict_uncertainty = .22;
+constexpr double trust_reassurance = .14, trust_control = .12;
+
 struct Cue {
     const char *name;
     double direction, valence, arousal, danger, uncertainty, stimulus;
@@ -27,22 +33,22 @@ void validate_signal(const SocialSignal &s) {
 } // namespace detail
 double Relationship::familiarity() const {
     const double mass = direct.exposure + witnessed.exposure;
-    return mass / (2 + mass);
+    return mass / (relationship_prior + mass);
 }
 
 double Relationship::trust() const {
     const double mass = direct.reliability_weight + witnessed.reliability_weight;
-    return (2 * (direct.reliability + witnessed.reliability) - mass) / (2 + mass);
+    return (2 * (direct.reliability + witnessed.reliability) - mass) / (relationship_prior + mass);
 }
 
 double Relationship::affinity() const {
     return (direct.benefit + witnessed.benefit) /
-           (2 + (direct.benefit_weight + witnessed.benefit_weight));
+           (relationship_prior + (direct.benefit_weight + witnessed.benefit_weight));
 }
 
 double Relationship::threat() const {
     const double mass = direct.harm_weight + witnessed.harm_weight;
-    return (2 * (direct.harm + witnessed.harm) - mass) / (2 + mass);
+    return (2 * (direct.harm + witnessed.harm) - mass) / (relationship_prior + mass);
 }
 
 const Relationship *Character::find_person(std::string_view key) const {
@@ -103,7 +109,7 @@ bool Character::interact(const Interaction &e) {
     add(e.reliability, channel.reliability, channel.reliability_weight);
     add(e.benefit, channel.benefit, channel.benefit_weight);
     add(e.harm, channel.harm, channel.harm_weight);
-    if (interactions.size() == social_limit)
+    if (interactions.size() == interaction_limit)
         interactions.erase(interactions.begin());
     interactions.push_back(e.event_id);
     return true;
@@ -125,12 +131,12 @@ std::optional<Decision> Character::receive(const SocialSignal &s, bool use_memor
     if (limit && received.size() == limit)
         received.pop_front();
     received.push_back(s.event);
-    double load = social_load * decay(s.time - social_time.value_or(s.time), 20);
+    double load = social_load * decay(s.time - social_time.value_or(s.time), load_half_life);
     double susceptibility = personality.social_susceptibility;
     double trust = 0, conflict = 0, strength = 0, balance = 0;
     auto it = use_memory ? std::ranges::find(signals, s.source, &Trace::key) : signals.end();
     if (it != signals.end()) {
-        const double retained = decay(s.time - it->time, 120);
+        const double retained = decay(s.time - it->time, cue_half_life);
         strength = it->amount * retained;
         balance = it->impact * retained;
         double familiar = strength / (2 + strength),
@@ -138,19 +144,19 @@ std::optional<Decision> Character::receive(const SocialSignal &s, bool use_memor
         conflict = std::max(0., -agreement);
         if (c.direction > 0)
             trust = std::max(0., agreement) * familiar * personality.affiliation;
-        susceptibility = unit(susceptibility * (1 + .3 * agreement - .12 * familiar + .22 * trust));
+        susceptibility = unit(susceptibility * (1 + agreement_gain * agreement - familiarity_discount * familiar + trust_gain * trust));
     }
     if (learning && external && c.direction)
-        susceptibility = unit(susceptibility * (1 - .25 * c.direction * external->influence()));
+        susceptibility = unit(susceptibility * (1 - prior_effect * c.direction * external->influence()));
     if (const auto *source = s.use_trust ? find_person(s.source) : nullptr)
         susceptibility = unit(susceptibility * (1 + source->trust()));
     double weight = s.intensity * susceptibility * (1 - load);
-    if (weight < .01)
+    if (weight < minimum_signal_weight)
         return {};
     if (use_memory) {
         if (it != signals.end())
             signals.erase(it);
-        if (signals.size() == std::min<size_t>(64, limit ? limit : 64))
+        if (signals.size() == std::min(cue_limit, limit ? limit : cue_limit))
             signals.pop_front();
         signals.push_back(
             {s.source, s.time, strength + s.intensity, balance + c.direction * s.intensity});
@@ -160,9 +166,9 @@ std::optional<Decision> Character::receive(const SocialSignal &s, bool use_memor
     const double valence =
         c.valence * (1 - std::max(0., c.valence > 0 ? before.valence : -before.valence));
     const double arousal = c.arousal > 0 ? c.arousal : c.arousal * before.arousal;
-    const double control = .5 + .12 * trust * weight;
+    const double control = .5 + trust_control * trust * weight;
     const double uncertainty =
-        unit(.5 + weight * (c.uncertainty - .5 + .22 * conflict - .14 * trust));
+        unit(.5 + weight * (c.uncertainty - .5 + conflict_uncertainty * conflict - trust_reassurance * trust));
     // Copy the signal before respond can evict its history entry
     auto source = std::make_shared<const ExperienceSource>(
         ExperienceSource{s, learning ? external : std::nullopt});

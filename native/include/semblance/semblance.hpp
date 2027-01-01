@@ -390,7 +390,7 @@ public:
     // Experimental adaptation is independent of learning
     Character(std::string id, Personality traits = {}, bool learning = false,
               size_t memory_limit = 0, std::optional<Profile> body = {},
-              bool recall_outcomes = true, size_t relationship_limit = 64, bool adaptation = false);
+              bool recall_outcomes = true, size_t relationship_limit = relationship_capacity, bool adaptation = false);
     // Inspection leaves simulation time unchanged
     // Adaptations use danger 0.5 at the later of the emotion and adaptation clocks
     CharacterState inspect() const;
@@ -467,7 +467,10 @@ private:
     std::vector<EventTrace> traces;
     std::vector<size_t> trace_order;
     std::deque<Trace> places, signals;
-    static constexpr size_t social_limit = 64;
+    static constexpr size_t relationship_capacity = 64;
+    static constexpr size_t interaction_limit = 64;
+    static constexpr size_t cue_limit = 64;
+    static constexpr size_t place_limit = 32;
     size_t capacity;
     std::optional<double> last_interaction;
     std::vector<Relationship> people;

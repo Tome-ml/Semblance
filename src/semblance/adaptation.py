@@ -9,7 +9,15 @@ from ._snapshot import _MAX_COUNT, _identifier
 from .memory import _remember
 from .physiology import valid
 
-_LIMIT = 32
+_ADAPTATION_LIMIT = 32
+_ADAPTATION_HALF_LIFE = 3600
+_ADAPTATION_RATE = 0.25
+_DANGER_ADJUSTMENT = 0.5
+
+
+def _max_tendency(observations):
+    # Full-weight outcomes in one direction with no elapsed time
+    return 1 - (1 - _ADAPTATION_RATE) ** observations
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +38,7 @@ class Adaptation:
 
 def _danger(danger, tendency):
     # Preserve a full-strength cue and at least half of any weaker cue
-    return danger + 0.5 * (1 - danger) * tendency * (danger if tendency < 0 else 1.0)
+    return danger + _DANGER_ADJUSTMENT * (1 - danger) * tendency * (danger if tendency < 0 else 1.0)
 
 
 class _Trace(NamedTuple):
@@ -45,7 +53,7 @@ class _Trace(NamedTuple):
         if not self.observations:
             return 1.0
         start = self.time if self.learned_at is None else self.learned_at
-        return 0.5 ** ((now - start) / 3600)
+        return 0.5 ** ((now - start) / _ADAPTATION_HALF_LIFE)
 
 
 class _Adaptation:
@@ -110,9 +118,9 @@ class _Adaptation:
             updated = _Trace(event_id, now, trace.tendency if trace else 0.0, count, weight, start)
         else:
             value = trace.tendency * trace.retention(now) if trace else 0.0
-            value += (0.25 * weight) * ((1.0 if adverse else -1.0) - value)
+            value += (_ADAPTATION_RATE * weight) * ((1.0 if adverse else -1.0) - value)
             updated = _Trace(event_id, now, value, count + 1, 0.0)
-        _remember(self.traces, label, updated, _LIMIT)
+        _remember(self.traces, label, updated, _ADAPTATION_LIMIT)
         self.time = now
         self.last_id = max(self.last_id, event_id)
 
@@ -144,7 +152,7 @@ class _Adaptation:
                 or not 0 <= last <= _MAX_COUNT
                 or not valid(clock, 0, float_info.max)
                 or not isinstance(rows, list)
-                or len(rows) > _LIMIT
+                or len(rows) > _ADAPTATION_LIMIT
             ):
                 raise ValueError
             for row in rows:
@@ -183,7 +191,7 @@ class _Adaptation:
                     )
                     or (t.pending and t.event_id <= latest)
                     or not valid(t.tendency, -1, 1)
-                    or abs(t.tendency) > 1 - 0.75**n + (1e-15 if n else 0)
+                    or abs(t.tendency) > _max_tendency(n) + (1e-15 if n else 0)
                 ):
                     raise ValueError
                 previous = t.time
@@ -196,7 +204,7 @@ class _Adaptation:
                 total += t.observations + bool(t.pending)
                 if total > t.event_id:
                     raise ValueError
-            if (len(rows) == _LIMIT or total == last) and (previous != clock or latest != last):
+            if (len(rows) == _ADAPTATION_LIMIT or total == last) and (previous != clock or latest != last):
                 raise ValueError
             return state
         except (ValueError, TypeError, IndexError, RecursionError, KeyError) as error:

@@ -57,6 +57,10 @@ class Profile:
         )
 
 
+def _valid_context(key):
+    return _text(key) and 1 <= len(key) <= 64
+
+
 def _validate_body(now, demand, exertion):
     if not _finite(now) or not valid(demand, 0, 1) or (
         exertion is not None and not valid(exertion, 0, 1)
@@ -207,8 +211,7 @@ class Measurement:
         if (
             not _finite(self.time)
             or not valid(self.excess, 0, 1)
-            or not _text(self.context)
-            or not 0 < len(self.context) <= 64
+            or not _valid_context(self.context)
             or any(
                 type(flag) is not bool
                 for flag in (self.independent, self.contaminated, self.followup)

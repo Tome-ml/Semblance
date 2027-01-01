@@ -24,7 +24,7 @@ Character::Character(std::string id, Personality p, bool learn, size_t n,
                      bool adaptation)
     : identity(std::move(id)), personality(p), learning(learn), recall_outcomes(outcomes),
       adapting(adaptation), limit(n), capacity(relationship_limit) {
-    require(capacity && capacity <= social_limit);
+    require(capacity && capacity <= relationship_capacity);
     require(limit <= size_t(std::numeric_limits<std::ptrdiff_t>::max()),
             "Memory limit exceeds the portable snapshot range");
     require(std::isfinite(p.valence_sensitivity) && p.valence_sensitivity >= 0 &&
@@ -159,7 +159,8 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
     double mass = 0, impact = 0, evidence = 0, feeling = 0;
     if (trace != trace_order.end()) {
         const auto &t = traces[*trace];
-        const double retained = decay(e.time - t.time, 120);
+        constexpr double trace_half_life = 120;
+        const double retained = decay(e.time - t.time, trace_half_life);
         mass = t.amount * retained;
         impact = t.impact * retained;
         evidence = t.evidence * retained;
