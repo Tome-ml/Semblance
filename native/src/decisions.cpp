@@ -1,5 +1,4 @@
 #include "internal.hpp"
-#include "serialization.hpp"
 #include <functional>
 #include <unordered_set>
 namespace semblance {
@@ -7,7 +6,7 @@ using namespace detail;
 
 namespace {
 void check_name(std::string_view name, bool unique) {
-    require(serialization::valid_name(name), "Expected a nonblank UTF-8 action name without nulls");
+    require(valid_name(name), "Expected a nonblank UTF-8 action name without nulls");
     require(unique, "Duplicate action name");
 }
 
@@ -40,7 +39,7 @@ std::vector<UtilityScore> Ranking::ranked() const {
 
 Ranking evaluate_actions(const Utilities &utilities, const OutcomeLearner *learner,
                          const std::string &context, double influence) {
-    require(context.empty() || serialization::valid_name(context), "Invalid learning context");
+    require(context.empty() || valid_name(context), "Invalid learning context");
     require(std::isfinite(influence) && (!influence || learner),
             "Expected finite influence and a learner for nonzero influence");
     Ranking result;
@@ -150,7 +149,7 @@ ActionEvaluation Character::evaluate_actions(const Decision &d, const std::vecto
                                              const std::string &context, double influence,
                                              bool explain,
                                              std::optional<std::string_view> other_id) const {
-    require(context.empty() || serialization::valid_name(context), "Invalid learning context");
+    require(context.empty() || valid_name(context), "Invalid learning context");
     require(!other_id || (identifier(*other_id) && *other_id != identity));
     require(
         valid(influence) && (!influence || (learning && learner)),

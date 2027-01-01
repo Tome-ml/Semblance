@@ -50,7 +50,7 @@ struct Reader {
         const auto n = number();
         check(n <= data.size());
         const auto text = data.substr(0, n);
-        check(!character || utf8(text));
+        check(!character || detail::utf8(text));
         s = text;
         data.remove_prefix(n);
     }
@@ -293,10 +293,6 @@ Agent Agent::restore(std::string_view data) {
     } else
         check(in.data.empty());
     return agent;
-}
-
-bool Character::valid_context(std::string_view key) {
-    return !key.empty() && utf8(key, 64);
 }
 
 Character Character::restore(std::string_view bytes) {

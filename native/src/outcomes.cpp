@@ -1,5 +1,4 @@
 #include "internal.hpp"
-#include "serialization.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -15,8 +14,8 @@ void require(bool valid) {
 }
 bool learner_key(std::string_view key, bool portable) {
     // Standalone SDK histories may use opaque byte keys
-    return serialization::valid_name(key) ||
-           (!portable && key.find('\0') == key.npos && !serialization::utf8(key));
+    return detail::valid_name(key) ||
+           (!portable && key.find('\0') == key.npos && !detail::utf8(key));
 }
 
 struct Parameters {

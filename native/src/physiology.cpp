@@ -12,6 +12,10 @@ constexpr double measurement_retention = .95;
 constexpr double recovery_adjustment = .2, response_adjustment = .2;
 } // namespace
 
+bool Character::valid_context(std::string_view key) {
+    return !key.empty() && utf8(key, 64);
+}
+
 Expectation Character::measurement_prior(const std::string &key) const {
     auto it = measurements.find(key);
     return it == measurements.end() ? Expectation{} : it->second;

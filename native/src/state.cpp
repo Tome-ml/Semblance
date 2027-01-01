@@ -1,3 +1,4 @@
+#include "internal.hpp"
 #include "serialization.hpp"
 #include <algorithm>
 #include <bit>
@@ -18,7 +19,7 @@ struct Writer {
     }
     void put(double v) { number(std::bit_cast<uint64_t>(v)); }
     void put(std::string_view s) {
-        check(!character || utf8(s));
+        check(!character || detail::utf8(s));
         number(s.size());
         data += s;
     }
@@ -115,9 +116,9 @@ void OutcomeLearner::validate_portable() const {
     // Standalone SDK learners also accept byte strings and unsigned memory limits
     check(limit <= size_t(std::numeric_limits<std::ptrdiff_t>::max()));
     for (const auto &choice : choices)
-        check(utf8(choice));
+        check(detail::utf8(choice));
     for (const auto &[context, _] : contexts)
-        check(utf8(context));
+        check(detail::utf8(context));
 }
 
 std::string Agent::save() const {
