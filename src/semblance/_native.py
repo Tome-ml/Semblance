@@ -246,7 +246,7 @@ class Character(_Owner, _Character):
         return _save_relationships(self.character_id, capacity, last, ids, people)
 
     def restore_relationships(self, data: str) -> None:
-        state = SocialMemory(None, 64)
+        state = SocialMemory(None, _RELATIONSHIP_LIMIT)
         state.restore(data, self.character_id)
         self._core.import_social(state)
 
