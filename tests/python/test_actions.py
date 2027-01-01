@@ -51,7 +51,7 @@ class HostUtilities(unittest.TestCase):
         self.assertEqual(model.save_bytes(), before)
 
     def test_invalid_actions_and_overflow(self):
-        model = OutcomeLearner("ab")
+        model = OutcomeLearner(tuple("ab"))
         model.record("a")
         before = model.save_bytes()
         self.assertRaises(TypeError, evaluate_actions, {("x", 1)})
@@ -151,7 +151,7 @@ class Actions(unittest.TestCase):
         self.assertEqual(guard.save(), before)
 
     def test_explanation_and_explicit_learning(self):
-        model = OutcomeLearner("abc", memory_limit=2, decay=True)
+        model = OutcomeLearner(tuple("abc"), memory_limit=2, decay=True)
         token = model.record("c", context="gate")
         model.record("b", 1, "port")
         options = [Action("a", bias=0.1), Action("b"), Action("c", available=False)]
@@ -167,7 +167,7 @@ class Actions(unittest.TestCase):
             )
 
         before = state()
-        prior = model.predict("port", "ab")
+        prior = model.predict("port", tuple("ab"))
         self.assertEqual(
             guard.evaluate_actions(d, options, learner=model, context="port").best, "a"
         )
@@ -233,7 +233,7 @@ class Actions(unittest.TestCase):
             Action("c", bias=-1),
         ]
         for names in ("abc", "cba"):
-            model = OutcomeLearner(names)
+            model = OutcomeLearner(tuple(names))
             for _ in range(3):
                 model.record("c", 1.0)
             result = guard.evaluate_actions(d, options, learner=model, influence=0.3)
@@ -242,13 +242,14 @@ class Actions(unittest.TestCase):
             reverse = guard.evaluate_actions(d, reversed(options), learner=model, influence=0.3)
             self.assertEqual(reverse.scores, result.scores[::-1])
             self.assertEqual(reverse.best, "b")
-            self.assertEqual(tuple(model.predict(available="bac").probabilities), tuple("bac"))
-            self.assertRaises(ValueError, model.predict, "", "cc")
-            self.assertRaises(ValueError, model.predict, "", "cx")
+            subset = tuple("bac")
+            self.assertEqual(tuple(model.predict(available=subset).probabilities), subset)
+            self.assertRaises(ValueError, model.predict, "", tuple("cc"))
+            self.assertRaises(ValueError, model.predict, "", tuple("cx"))
 
     def test_changing_availability_preserves_feedback_and_eviction(self):
         guard, d = self.guard, self.decision
-        model = OutcomeLearner("abc", memory_limit=2)
+        model = OutcomeLearner(tuple("abc"), memory_limit=2)
         expired = model.record("c", context="old")
         first = model.record("b", context="port")
         before = model.save()
@@ -287,7 +288,7 @@ class Actions(unittest.TestCase):
         self.assertRaises(ValueError, Action, "a", available=1)
         guard, d = self.guard, self.decision
         a = Action("a")
-        m = OutcomeLearner("ab")
+        m = OutcomeLearner(tuple("ab"))
         m.record("a")
         saved = m.save()
         for bad in (True, Decimal("0.1"), "1", math.nan, math.inf, -1.1, 1.1):
@@ -300,7 +301,7 @@ class Actions(unittest.TestCase):
         self.assertRaises(ValueError, guard.evaluate_actions, d, [a], influence=0.2)
         self.assertRaises(ValueError, guard.evaluate_actions, d, [a], context=None)
         self.assertRaises(
-            TypeError, guard.evaluate_actions, d, [a], learner=PreferenceLearner("ab")
+            TypeError, guard.evaluate_actions, d, [a], learner=PreferenceLearner(tuple("ab"))
         )
         self.assertRaises(TypeError, guard.evaluate_actions, d, {a})
         self.assertRaises(TypeError, guard.evaluate_actions, d, ["a"])

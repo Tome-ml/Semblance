@@ -2,6 +2,8 @@ from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 
+from .._snapshot import _ordered
+
 
 @dataclass(frozen=True)
 class Preference:
@@ -21,6 +23,7 @@ class Preference:
 
 
 def _choices(choices):
+    _ordered(choices)
     choices = tuple(choices)
     for name in choices:
         if not isinstance(name, str) or not name:
@@ -108,5 +111,10 @@ class PreferenceLearner:
         self._counts[_key(agent, context)] = n, {c: weights[c] for c in self.choices}
 
     def replay(self, observations: Iterable[tuple[str, str, str]]) -> list[Preference]:
+        _ordered(observations)
         fresh = PreferenceLearner(self.choices, retention=self.retention)
-        return [fresh.observe(*observation) for observation in observations]
+        predictions = []
+        for observation in observations:
+            _ordered(observation)
+            predictions.append(fresh.observe(*observation))
+        return predictions

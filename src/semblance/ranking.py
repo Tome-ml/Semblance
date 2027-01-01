@@ -1,8 +1,8 @@
-from collections.abc import Iterable, Mapping, Set
+from collections.abc import Iterable, Mapping
 from typing import NamedTuple
 
 from . import OutcomeLearner, backend
-from ._snapshot import _number
+from ._snapshot import _number, _ordered
 from .learning.outcomes import _context
 
 if backend == "native":
@@ -12,11 +12,6 @@ if backend == "native":
 def _action_name(name):
     if type(name) is not str or not name.strip(" \t\n\r\v\f") or "\0" in name:
         raise ValueError("Expected a nonblank action name without null characters")
-
-
-def _ordered(actions):
-    if type(actions) not in (list, tuple) and isinstance(actions, (Set, str, bytes)):
-        raise TypeError("Supply actions in tie-breaking order")
 
 
 def _ranked(scores):
@@ -59,8 +54,11 @@ def evaluate_actions(
     influence = _number(influence)
     if influence and learner is None:
         raise ValueError("Nonzero influence requires an OutcomeLearner")
-    _ordered(utilities)
-    items = utilities.items() if isinstance(utilities, Mapping) else utilities
+    if isinstance(utilities, Mapping):
+        items = utilities.items()
+    else:
+        _ordered(utilities)
+        items = utilities
     actions = {}
     for name, utility in items:
         _action_name(name)

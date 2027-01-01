@@ -37,7 +37,7 @@ token = model.record("fast")
 model = OutcomeLearner.restore(model.save())
 model.resolve(token, -0.25)
 assert model.predict().feedback == -0.25
-assert PreferenceLearner("ab").observe("one", "", "a").observations == 0
+assert PreferenceLearner(tuple("ab")).observe("one", "", "a").observations == 0
 from semblance import evaluate_actions
 assert evaluate_actions([("fast", 1), ("slow", 2)], learner=model).best == "slow"
 assert "semblance.agent" not in sys.modules and "semblance._native_agent" not in sys.modules
@@ -140,7 +140,7 @@ assert Character("one").respond(Experience(0, "cue", 0, 0)).emotion.arousal == 0
                 self.assertRaises(AttributeError, setattr, owner, name, value)
 
     def test_copy_keeps_pending_feedback_private(self):
-        model = OutcomeLearner("ab", memory_limit=1)
+        model = OutcomeLearner(tuple("ab"), memory_limit=1)
         token = model.record("a")
         other = copy(model)
         other.resolve(token, 1)
@@ -151,7 +151,7 @@ assert Character("one").respond(Experience(0, "cue", 0, 0)).emotion.arousal == 0
             self.assertRaises(AttributeError, setattr, other, field, value)
 
     def test_preference_tables_belong_to_one_copy_and_one_pair_of_names(self):
-        model = PreferenceLearner("ab")
+        model = PreferenceLearner(tuple("ab"))
         model.observe("", "", "a")
         before = model.state("", "")
         copy(model).observe("", "", "b")

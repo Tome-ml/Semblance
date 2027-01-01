@@ -120,12 +120,12 @@ def expected():
                     b.recovered,
                     b.exertion if b.exertion is not None else -1,
                 )
-    pref = PreferenceLearner("abc", retention=0.95)
+    pref = PreferenceLearner(tuple("abc"), retention=0.95)
     for i in range(100):
         p = pref.observe("one", "side", "a" if i % 7 else "b")
         yield p.evidence, p.probabilities["a"], p.uncertainty("a"), p.majority_lower_bound("a")
     for decay in (False, True):
-        learner = OutcomeLearner("abc", memory_limit=2, decay=decay)
+        learner = OutcomeLearner(tuple("abc"), memory_limit=2, decay=decay)
         for i in range(120):
             context = str(i % 2)
             p = learner.predict(context)
@@ -169,8 +169,8 @@ def expected():
                 Experience(0, "a", 0, 0, location="0"), learner, influence=0.4
             ).initiative,
         )
-        learner = OutcomeLearner("abc", memory_limit=2, decay=decay)
-        restricted = learner.predict("port", "ab")
+        learner = OutcomeLearner(tuple("abc"), memory_limit=2, decay=decay)
+        restricted = learner.predict("port", tuple("ab"))
         event = Experience(1, "a", 0, 0, location="port")
         yield (
             restricted.probabilities["a"],
@@ -182,7 +182,7 @@ def expected():
         learner = OutcomeLearner.restore(learner.save())
         learner.resolve(second, 1)
         learner.resolve(first, -1)
-        p = learner.predict("port", "ca")
+        p = learner.predict("port", tuple("ca"))
         yield (
             first,
             second,
@@ -207,7 +207,7 @@ def expected():
 
     guard = Character("guard", learning=True, memory_limit=4, physiology=Profile())
     d = guard.respond(Experience(1, "cargo", -0.2, 0.3, True, danger=0.6))
-    model = OutcomeLearner("zab", memory_limit=2, decay=True)
+    model = OutcomeLearner(tuple("zab"), memory_limit=2, decay=True)
     gate = model.record("b", context="gate")
     model.record("a", 1, "port")
     model.resolve(model.record("z", context="port"), -1)
@@ -261,7 +261,7 @@ def action_rows(inputs, count):
             names, history, danger, influence = "abc", [("c", 1.0)] * 3, 0.0, 0.3
         actor = Character("guard", learning=True)
         d = actor.respond(Experience(0, "cue", 0, 0, danger=danger))
-        model = OutcomeLearner(names, decay=decay)
+        model = OutcomeLearner(tuple(names), decay=decay)
         for key, value in history:
             model.record(key, value)
         model = OutcomeLearner.restore(model.save())
@@ -327,7 +327,7 @@ def goal_rows(count):
     decision = actor.respond(event)
     actor.set_goal(Goal("c", motivation=decision.self_preservation))
     actor.set_goal(Goal("a"))
-    model = OutcomeLearner("xyzw")
+    model = OutcomeLearner(tuple("xyzw"))
     token = None
     for i in range(count):
         if i % 5 == 0:
@@ -391,7 +391,7 @@ def social_rows(count):
     actor = Character("guard", learning=True, memory_limit=4, relationship_limit=4)
     d = actor.respond(Experience(0, "cue", 0, 0, danger=0.4))
     actor.set_goal(Goal("aid"))
-    model = OutcomeLearner("xyz", decay=True)
+    model = OutcomeLearner(tuple("xyz"), decay=True)
     names = "abcdefg"
     for i in range(count):
         who = names[int(rng.random() * 7)]

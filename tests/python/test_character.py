@@ -325,7 +325,7 @@ class Simulation(unittest.TestCase):
         self.assertAlmostEqual(x.uncertainty, 0.25)
         self.assertRaises(ValueError, x.updated, None, 0.9, 1)
         self.assertRaises(ValueError, Expectation, 1, 2, 0.5)
-        model = PreferenceLearner("abc", retention=0.5)
+        model = PreferenceLearner(tuple("abc"), retention=0.5)
         before = model.observe("i", "x", "a")
         self.assertEqual(before, model.predict("i", "y"))
         self.assertEqual(before, model.predict("j", "x"))
@@ -346,7 +346,7 @@ class Simulation(unittest.TestCase):
         self.assertEqual(character.emotion_at(1e308, recovery_rate=0), initial)
         character.context("first", 4, 1)
         self.assertRaises(ValueError, character.context, "other", 3, 0)
-        model = PreferenceLearner("ab")
+        model = PreferenceLearner(tuple("ab"))
         n = 2**53 - 1
         model.restore("a", "x", {"observations": n, "weights": {"a": n, "b": 0}})
         self.assertRaises(ValueError, model.observe, "a", "x", "b")

@@ -1,5 +1,6 @@
 """Portable binary snapshots in the field order used by native/src/state.cpp."""
 
+from collections.abc import Mapping, Set
 from math import isfinite
 from struct import Struct
 from sys import float_info, maxsize
@@ -23,6 +24,13 @@ def _number(value):
     if not _finite(value):
         raise ValueError("Expected a finite value representable as a double")
     return float(value)
+
+
+def _ordered(values):
+    if type(values) not in (list, tuple) and isinstance(
+        values, (str, bytes, bytearray, memoryview, Mapping, Set)
+    ):
+        raise TypeError("Supply an ordered iterable of entries")
 
 
 def _identifier(name, owner=None):

@@ -1,7 +1,8 @@
-from collections.abc import Iterable, Set
+from collections.abc import Iterable
 from typing import NamedTuple
 
 from . import Action, ActionEvaluation, Character, Decision, OutcomeLearner, backend
+from ._snapshot import _ordered
 
 if backend == "native":
     from ._native import _core
@@ -45,8 +46,7 @@ def evaluate_batch(
     """
     if type(best_only) is not bool:
         raise ValueError("Expected boolean best_only")
-    if isinstance(requests, (Set, str, bytes)):
-        raise TypeError("Supply ordered action requests")
+    _ordered(requests)
     items = tuple(requests)
     for row in items:
         if type(row) is not ActionRequest:

@@ -7,7 +7,7 @@ from sys import maxsize
 
 from .._backend import _Owner
 from .._snapshot import _check as _check_snapshot
-from .._snapshot import _checksum, _Reader, _Writer
+from .._snapshot import _checksum, _ordered, _Reader, _Writer
 from .preferences import _choices
 
 
@@ -278,6 +278,7 @@ class OutcomeLearner(_Owner):
         _context(context)
         if available is None:
             return self._choices
+        _ordered(available)
         keys = tuple(available)
         if not keys or any(not isinstance(key, str) for key in keys):
             raise ValueError("Expected named available choices")

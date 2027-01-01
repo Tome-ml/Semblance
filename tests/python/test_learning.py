@@ -10,15 +10,35 @@ from semblance import (
     Experience,
     OutcomeLearner,
     Personality,
+    PreferenceLearner,
     Profile,
 )
 from semblance._snapshot import _checksum
 
 
 class OutcomeLearning(unittest.TestCase):
+    def test_choice_collections_keep_explicit_order(self):
+        for cls in (OutcomeLearner, PreferenceLearner):
+            self.assertEqual(cls(iter(["b", "a"])).choices, ("b", "a"))
+            for invalid in ([], ["a"], ["a", "a"], ["a", None]):
+                self.assertRaises(ValueError, cls, invalid)
+        model = OutcomeLearner(["a", "b"])
+        model.record("b")
+        before = model.save_bytes()
+        for invalid in ("move", b"ab", bytearray(b"ab"), {"a", "b"}, {"a": 1, "b": 2}):
+            self.assertRaises(TypeError, OutcomeLearner, invalid)
+            self.assertRaises(TypeError, PreferenceLearner, invalid)
+            self.assertRaises(TypeError, model.predict, available=invalid)
+        prediction = model.predict(available=iter(["b", "a"]))
+        self.assertEqual(tuple(prediction.probabilities), ("b", "a"))
+        self.assertEqual(model.save_bytes(), before)
+        preferences = PreferenceLearner(["a", "b"])
+        self.assertRaises(TypeError, preferences.replay, ["aba"])
+        self.assertRaises(TypeError, preferences.replay, {("x", "", "a")})
+
     def test_unencodable_names_cannot_displace_pending_feedback(self):
         self.assertRaises(ValueError, OutcomeLearner, ["a", "\ud800"])
-        model = OutcomeLearner("ab", memory_limit=1)
+        model = OutcomeLearner(tuple("ab"), memory_limit=1)
         token = model.record("a", context="夜")
         before = model.save_bytes()
         self.assertRaises(ValueError, model.record, "b", context="\ud800")
@@ -101,7 +121,7 @@ class OutcomeLearning(unittest.TestCase):
         self.assertRaises(ValueError, Personality, valence_sensitivity=value)
 
     def test_commit_uses_full_prior_without_displacing_pending_feedback(self):
-        m = OutcomeLearner("abc", memory_limit=2)
+        m = OutcomeLearner(tuple("abc"), memory_limit=2)
         first = m.record("a", context="gate")
         second = m.record("b", context="port")
         guard = Character("guard", learning=True)
@@ -109,8 +129,8 @@ class OutcomeLearning(unittest.TestCase):
         snapshot = m.save()
         prior = m.predict("gate")
         for _ in range(3):
-            self.assertEqual(m.predict("new", "ab").probabilities, {"a": 0.5, "b": 0.5})
-            m.predict("gate", "bc")
+            self.assertEqual(m.predict("new", tuple("ab")).probabilities, {"a": 0.5, "b": 0.5})
+            m.predict("gate", tuple("bc"))
         self.assertEqual(m.save(), snapshot)
         self.assertEqual(
             guard.respond_choice(event, m, influence=1).initiative, prior.probabilities["a"]
@@ -127,7 +147,7 @@ class OutcomeLearning(unittest.TestCase):
         self.assertEqual(m.predict("gate").evidence["a"], 1)
 
     def test_rejected_operations_preserve_both_states(self):
-        m = OutcomeLearner("ab", memory_limit=1)
+        m = OutcomeLearner(tuple("ab"), memory_limit=1)
         expired = m.record("a")
         token = m.record("b")
         before = m.save()
@@ -153,7 +173,7 @@ class OutcomeLearning(unittest.TestCase):
         self.assertEqual((actor.experience_count, actor.physiology.time), (0, 1))
 
     def test_snapshot_cannot_assign_feedback_before_the_choice(self):
-        model = OutcomeLearner("ab")
+        model = OutcomeLearner(tuple("ab"))
         model.record("a", 1)
         model.record("b")
         model.record("a", 0)
@@ -177,7 +197,7 @@ class OutcomeLearning(unittest.TestCase):
 
     def test_invalid_snapshot_cannot_reopen_completed_feedback(self):
         for decay in (False, True):
-            m = OutcomeLearner("ab", decay=decay)
+            m = OutcomeLearner(tuple("ab"), decay=decay)
             first = m.record("a")
             m.resolve(first, 1)
             for _ in range(7):
@@ -200,7 +220,7 @@ class OutcomeLearning(unittest.TestCase):
 
     def test_unreachable_choice_histories(self):
         for decay in (False, True):
-            model = OutcomeLearner("ab", decay=decay)
+            model = OutcomeLearner(tuple("ab"), decay=decay)
             model.record("a", 1)
             model.record("a", 0.5)
             saved = model.save()
@@ -218,7 +238,7 @@ class OutcomeLearning(unittest.TestCase):
             self.assertEqual(OutcomeLearner.restore(saved).predict(), model.predict())
 
     def test_discounted_support_at_saturation_and_count_limit(self):
-        m = OutcomeLearner("ab", decay=True)
+        m = OutcomeLearner(tuple("ab"), decay=True)
         for _ in range(1000):
             m.record("a", 1)
         data = json.loads(m.save())
@@ -235,7 +255,7 @@ class OutcomeLearning(unittest.TestCase):
 
     def test_outstanding_feedback_shares_the_history_bound(self):
         for decay in (False, True):
-            m = OutcomeLearner("ab", memory_limit=2, decay=decay)
+            m = OutcomeLearner(tuple("ab"), memory_limit=2, decay=decay)
             first, second = m.record("a"), m.record("a")
             for _ in range(9):
                 m.record("a", 1)
@@ -250,7 +270,7 @@ class OutcomeLearning(unittest.TestCase):
                 self.assertEqual(restored.save(), m.save())
 
     def test_independent_evidence_and_delayed_feedback(self):
-        m = OutcomeLearner("abc")
+        m = OutcomeLearner(tuple("abc"))
         first = m.predict()
         self.assertAlmostEqual(first.entropy, math.log(3))
         token = m.record("b")
@@ -269,11 +289,11 @@ class OutcomeLearning(unittest.TestCase):
         self.assertEqual(m.predict().evidence["a"], 0)
         self.assertIsNone(m.predict().expected["a"])
         self.assertEqual(m.predict("new"), first)
-        self.assertEqual(m.predict(available="c").probabilities, {"c": 1})
+        self.assertEqual(m.predict(available=["c"]).probabilities, {"c": 1})
 
     def test_replay_reversal_and_bounds(self):
         for decay in (True, False):
-            m = OutcomeLearner("abcde", memory_limit=2, decay=decay)
+            m = OutcomeLearner(tuple("abcde"), memory_limit=2, decay=decay)
             old = m.record("a", context="old")
             m.record("b", context="other")
             for _ in range(50):

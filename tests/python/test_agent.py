@@ -102,7 +102,7 @@ class Agents(unittest.TestCase):
     def test_bounded_recall_and_forgetting(self):
         for limit in (0, -1, False, 1.5, None, sys.maxsize + 1):
             self.assertRaises(ValueError, Agent, memory_limit=limit)
-        agent = Agent(memory_limit=3, learner=OutcomeLearner("ab"))
+        agent = Agent(memory_limit=3, learner=OutcomeLearner(tuple("ab")))
         token = agent.learner.record("a", context="count")
         agent.observe(Observation("old"))
         first = Observation("count", {"delta": -9}, 2)
@@ -168,7 +168,7 @@ class Agents(unittest.TestCase):
         def sealed(payload):
             return payload + _checksum(payload)
 
-        agent = Agent({"x": 1}, learner=OutcomeLearner("ab"))
+        agent = Agent({"x": 1}, learner=OutcomeLearner(tuple("ab")))
         agent.learner.record("a")
         snapshot = agent.save()
         self.assertRaises(TypeError, Agent.restore, "AG01")

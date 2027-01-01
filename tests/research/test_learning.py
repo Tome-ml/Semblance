@@ -160,7 +160,7 @@ class Learning(unittest.TestCase):
         for name, decay in (("enhanced", True), ("no_decay", False)):
             p = learning.probabilities(x, name, fitted["models"][name])
             self.assertTrue((p[ids == 0] == p[ids == 1]).all())
-            model = OutcomeLearner("012", decay=decay)
+            model = OutcomeLearner(tuple("012"), decay=decay)
             for row, (choice, value, _, _) in zip(p[ids == 0], trials[:-1], strict=True):
                 model.record(str(choice), value)
                 for a, b in zip(row, model.predict().probabilities.values(), strict=True):

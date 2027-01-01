@@ -80,7 +80,10 @@ target_link_libraries(game PRIVATE Semblance::semblance)
 ### Independent learning
 
 Use `OutcomeLearner` to predict the next choice in a context. Give it at least two
-distinct, nonempty choice names. Use UTF-8 text for choices and contexts. Omit the
+distinct, nonempty choice names. In Python, pass an ordered iterable of names to
+either learner and to `predict(available=...)`. Lists and generators work. To use
+single letters, write `["a", "b"]` or `tuple("ab")`. A bare string, binary buffer,
+mapping or set is invalid. Use UTF-8 text for choices and contexts. Omit the
 context to use one history for all choices. The learner needs no character or clock.
 Its configuration is fixed at construction. A copy has independent feedback tokens.
 

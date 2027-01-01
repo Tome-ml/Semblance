@@ -57,7 +57,7 @@ class Goals(unittest.TestCase):
         guard = self.guard
         guard.set_goal(Goal("aid", motivation=0.5))
         guard.set_goal(Goal("other"))
-        model = OutcomeLearner("abc", memory_limit=2)
+        model = OutcomeLearner(tuple("abc"), memory_limit=2)
         token = model.record("b", context="dock")
         model.record("a", 1, "gate")
         options = [

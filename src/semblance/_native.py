@@ -8,7 +8,7 @@ from sys import maxsize
 import _semblance_native as _core
 
 from ._backend import _Owner
-from ._snapshot import _check_revision, _identifier
+from ._snapshot import _check_revision, _identifier, _ordered
 from .actions import Action as _Action
 from .actions import ActionEvaluation, Goal, _restore_goals
 from .adaptation import Adaptation, _Adaptation
@@ -21,7 +21,6 @@ from .learning.expectations import Expectation
 from .memory import Experience, SocialSignal
 from .personality import Personality
 from .physiology import Measurement, Physiology, Profile, valid
-from .ranking import _ordered
 from .social import (
     Interaction,
     Relationship,
