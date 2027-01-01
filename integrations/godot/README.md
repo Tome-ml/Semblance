@@ -1,8 +1,8 @@
 # Semblance for Godot
 
-Predict a player's next choice from earlier rounds. Call this code inside a method
-after [installing the addon](#installation). The learner is a `RefCounted` object.
-Keep it between calls. It needs no scene or simulation clock.
+Use `SemblanceOutcomeLearner` to predict the player's next route. After
+[installing the addon](#installation), run this example inside a method. Keep a
+reference to this `RefCounted` object between trips. It needs no scene or simulation clock.
 
 ```gdscript
 var routes := SemblanceOutcomeLearner.new()
@@ -17,8 +17,8 @@ if token == 0:
     return
 ```
 
-The game recorded the player's actual route. It decides which routes are available
-and what the trip was worth. The prediction leaves the history unchanged.
+The ferry is closed, so the forecast covers only the bridge and tunnel. The game
+records the route the player took and keeps the token until the trip ends.
 
 ## Installation
 
@@ -50,11 +50,11 @@ on Ubuntu 24.04 with glibc 2.39. Compatibility with older Linux distributions is
 
 ## Independent learning
 
-Use nonblank UTF-8 names without embedded nulls for choices and actions. The empty
-context `""` selects shared history. Supply at least two distinct choices in an `Array` or
-`PackedStringArray`. Omit the context to share one history, or use a string to keep
-histories separate. Omit the available list to predict over all configured choices.
-An explicit list must contain at least one known choice and no duplicates.
+Supply at least two distinct choices in an `Array` or `PackedStringArray`. Use
+nonblank UTF-8 names without embedded nulls for choices and actions. Omit the context
+or pass `""` for shared history. A named context such as `"rush"` keeps its own history.
+`predict` reads that history without changing it. The available list defaults to all
+choices. An explicit list must be a nonempty subset without duplicates.
 
 The [choice model](../../README.md#independent-learning) predicts what the player
 will pick. Its `expected` values estimate past consequences, with `null` for a choice
@@ -122,8 +122,8 @@ decides what to do and records the actual choice.
 
 Use one `SemblancePreferences` per context for categorical counts. Give it at least
 two categories, indexed from zero. Each starts with one permanent prior count.
-`observe` returns the prediction from before the observation. It multiplies previous
-observed counts by `retention` (0 to 1, default 1) before adding the new count.
+`observe` returns the prediction from before the update. It multiplies the observed
+counts by `retention` (0 to 1, default 1) before adding the new count.
 
 ```gdscript
 var modes := SemblancePreferences.new()
@@ -160,12 +160,12 @@ print(depot.recall("delivery"))
 ```
 
 Call `configure()` for an empty agent. Declare state names in the initial dictionary.
-Use `get_value(name)` for one value, `set_value(name, value)` to assign it or
+Read a value with `get_value(name)`. Use `set_value(name, value)` to replace it or
 `increment(name, delta)` to add to it. In `update(assignments, increments)`, each
 name can appear only once. If any change fails, the entire update is rejected.
 Bounds are optional inclusive pairs. State and observation names, including labels,
-follow the same UTF-8 rules as choices. Use finite numbers
-that fit a double exactly. Booleans are rejected.
+follow the same UTF-8 rules as choices. Use finite numbers that fit a double
+exactly. Booleans are rejected.
 
 `observe(label, values, position)` needs only a label. The optional position uses
 your game's units and cannot decrease. Equal positions keep call order. Omitting a
@@ -239,7 +239,7 @@ for key in priorities:
         return
 ```
 
-## Evaluate a petition
+### Evaluate a petition
 
 Only the duke can grant tax relief, so mark that action unavailable. Identify Alice in
 the evaluation options or on the action itself. Give time in absolute simulation seconds.
@@ -279,9 +279,9 @@ the character.
 
 Use `inspect()` for the full state. If you only need the NPC's mood or recent history,
 call `emotion_at(time)` or `recent_experiences(limit)`. See
-[Using Semblance](../../README.md#using-semblance) for scheduling and tie handling.
+[Character simulation](../../README.md#character-simulation) for scheduling and tie handling.
 
-### Batch evaluation
+#### Batch evaluation
 
 To evaluate several NPCs in one call, pass their requests to
 `SemblanceCharacter.evaluate_batch`. Each request accepts the same `options` as an individual
@@ -298,7 +298,7 @@ print(batch.results)
 
 Pass `true` for the winning action names in request order. Omit it for full results.
 
-## Goals and relationships
+### Goals and relationships
 
 In `action.goals`, give each goal a weight from −1 to 1. To mark Martin's influence goal
 halfway complete, call `martin.update_goal("influence", {"progress": 0.5})`. This replaces
@@ -324,7 +324,7 @@ if martin.observe(outcome).is_empty():
 print(martin.relationship("Alice").trust)
 ```
 
-## Learning and delayed feedback
+### Learning and delayed feedback
 
 To enable Bayesian learning, set `profile.learning = true` before you configure the character.
 For an untagged experience, omit `outcome` until you know what happened. Use `true` for
@@ -341,7 +341,7 @@ and pass a `SemblanceOutcomeLearner` and `context` in the evaluation options. Co
 the learner with the available action names. Character influence is limited to [0, 1].
 Record the executed action as in [Feedback and saves](#feedback-and-saves).
 
-## Saving and restoring
+### Saving and restoring
 
 Save the character's `PackedByteArray` separately from the learner's. Godot uses the
 same character snapshot format as Python and C++. Learners use the SDK's binary
@@ -358,7 +358,8 @@ print(restored.inspect().emotion)
 ```
 
 Use the 0.11 addon or later to read `SC07` character saves. They keep physiological
-measurements separate from outcomes you report through `learn()`.
+measurements separate from outcomes you report through `learn()`. See
+[save compatibility](../../DESIGN.md#save-compatibility) for earlier revisions.
 
 A failed restore leaves the current object intact. Use UTF-8 without embedded nulls
 when exchanging text with Godot. If Godot cannot represent the text or you try to inspect
