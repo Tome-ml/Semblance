@@ -6,7 +6,8 @@ from sys import maxsize
 from types import MappingProxyType
 
 from ._backend import _Owner
-from ._snapshot import _check, _memory_limit, _name, _number, _ordered, _Reader, _Writer
+from ._snapshot import _check, _Reader, _Writer
+from ._validation import _memory_limit, _name, _number, _ordered
 from .learning.outcomes import OutcomeLearner
 
 type NamedValues = Mapping[str, float] | Iterable[tuple[str, float]]

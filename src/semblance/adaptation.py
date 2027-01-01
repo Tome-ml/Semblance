@@ -5,9 +5,8 @@ from dataclasses import dataclass
 from sys import float_info
 from typing import NamedTuple
 
-from ._snapshot import _MAX_COUNT, _identifier
+from ._validation import _MAX_COUNT, _identifier, valid
 from .memory import _remember
-from .physiology import valid
 
 _ADAPTATION_LIMIT = 32
 _ADAPTATION_HALF_LIFE = 3600

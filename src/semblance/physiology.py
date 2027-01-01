@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import exp, isfinite, log
 from random import Random
 
-from ._snapshot import _finite, _text
+from ._validation import _finite, _valid_context, valid
 from .emotion import _unit as unit
 
 LN2 = log(2)
@@ -19,10 +19,6 @@ _FOLLOWUP_END = 61
 _MEASUREMENT_RETENTION = 0.95
 _RECOVERY_ADJUSTMENT = 0.2
 _RESPONSE_ADJUSTMENT = 0.2
-
-
-def valid(x, lo, hi):
-    return (type(x) is float or _finite(x)) and lo <= x <= hi
 
 
 @dataclass(frozen=True)
@@ -55,10 +51,6 @@ class Profile:
             rng.uniform(0.8, 1.2),
             recovery=rng.uniform(0.9, 1.1) * cls.recovery,
         )
-
-
-def _valid_context(key):
-    return _text(key) and 1 <= len(key) <= 64
 
 
 def _validate_body(now, demand, exertion):

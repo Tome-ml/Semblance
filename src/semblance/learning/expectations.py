@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from .._snapshot import _MAX_COUNT
+from .._validation import _MAX_COUNT
 
 
 @dataclass(frozen=True)

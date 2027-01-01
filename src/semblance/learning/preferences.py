@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 
-from .._snapshot import _MAX_COUNT, _name, _ordered
+from .._validation import _MAX_COUNT, _choices, _name, _ordered
 
 
 @dataclass(frozen=True)
@@ -20,16 +20,6 @@ class Preference:
         """Posterior standard deviation of the choice probability."""
         p = self.probabilities[choice]
         return (p * (1 - p) / (self.evidence + (len(self.probabilities) + 1))) ** 0.5
-
-
-def _choices(choices, *, legacy=False):
-    _ordered(choices)
-    choices = tuple(choices)
-    for name in choices:
-        _name(name, legacy=legacy)
-    if len(choices) < 2 or len(set(choices)) != len(choices):
-        raise ValueError("Provide at least two distinct choices")
-    return choices
 
 
 class PreferenceLearner:

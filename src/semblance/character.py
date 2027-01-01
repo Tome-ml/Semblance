@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from sys import float_info
 
-from ._snapshot import _identifier, _name, _ordered, _text
+from ._validation import _identifier, _name, _ordered, _text, valid
 from .actions import (
     _GOAL_LIMIT,
     Action,
@@ -28,7 +28,6 @@ from .physiology import (
     Physiology,
     Profile,
     _validate_body,
-    valid,
 )
 from .social import _RELATIONSHIP_LIMIT, Interaction, Relationship, SocialMemory
 

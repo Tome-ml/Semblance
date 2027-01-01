@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from . import Action, ActionEvaluation, Character, Decision, OutcomeLearner, backend
-from ._snapshot import _name, _ordered
+from ._validation import _name, _ordered
 
 if backend == "native":
     from ._native import _core

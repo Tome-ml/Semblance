@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping
 from typing import NamedTuple
 
 from . import OutcomeLearner, backend
-from ._snapshot import _name, _number, _ordered
+from ._validation import _name, _number, _ordered
 
 if backend == "native":
     import _semblance_native as _core

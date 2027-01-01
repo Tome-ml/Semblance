@@ -3,8 +3,7 @@ from collections.abc import Mapping
 from dataclasses import KW_ONLY, MISSING, asdict, dataclass, field
 from typing import NamedTuple
 
-from ._snapshot import _identifier, _name, _ordered
-from .physiology import valid
+from ._validation import _identifier, _name, _ordered, valid
 from .ranking import _ranked
 from .social import Relationship
 

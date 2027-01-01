@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
-from ._snapshot import _finite
-from .physiology import valid
+from ._validation import _finite, valid
 
 
 @dataclass(frozen=True)

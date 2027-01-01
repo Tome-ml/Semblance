@@ -3,7 +3,7 @@ from collections.abc import Iterable
 import _semblance_native as _core
 
 from .._backend import _copy_docs
-from .._snapshot import _MAX_COUNT, _name
+from .._validation import _MAX_COUNT, _name
 from .outcomes import Forecast, _check
 from .outcomes import OutcomeLearner as _Outcomes
 

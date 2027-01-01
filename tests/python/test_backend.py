@@ -33,7 +33,7 @@ import semblance
 assert set(semblance.__all__) <= set(dir(semblance))
 assert "semblance.character" not in sys.modules
 os.environ["SEMBLANCE_BACKEND"] = "invalid-after-selection"
-from semblance import OutcomeLearner, PreferenceLearner, backend
+from semblance import OutcomeLearner, backend
 
 assert backend == {semblance.backend!r}
 assert OutcomeLearner is semblance.OutcomeLearner
@@ -44,6 +44,8 @@ token = model.record("fast")
 model = OutcomeLearner.restore(model.save())
 model.resolve(token, -0.25)
 assert model.predict().feedback == -0.25
+assert "semblance.learning.preferences" not in sys.modules
+from semblance import PreferenceLearner
 assert PreferenceLearner(tuple("ab")).observe("one", "", "a").observations == 0
 from semblance import evaluate_actions
 assert evaluate_actions([("fast", 1), ("slow", 2)], learner=model).best == "slow"

@@ -1,6 +1,6 @@
 from . import OutcomeLearner, backend
 from ._backend import _copy_docs
-from ._snapshot import _memory_limit, _name
+from ._validation import _memory_limit, _name
 from .agent import Agent as _Agent
 from .agent import Bounds, NamedValues, Observation, _bounds, _pairs
 

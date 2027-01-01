@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from ._snapshot import _finite
+from ._validation import _finite
 
 _DEMAND_HALF_LIFE = 12
 _VALENCE_LOAD = 0.45

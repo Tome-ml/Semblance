@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from ._snapshot import _finite
+from ._validation import _finite, valid
 from .actions import Action as Action
 from .actions import ActionEvaluation as ActionEvaluation
 from .actions import ActionScore as ActionScore
@@ -9,7 +9,6 @@ from .actions import GoalContribution as GoalContribution
 from .actions import SocialContribution as SocialContribution
 from .appraisal import Appraisal
 from .emotion import Emotion, _unit
-from .physiology import valid
 
 # Pickles and annotations refer to these records through semblance.decisions
 for _record in (Action, ActionEvaluation, ActionScore, Goal, GoalContribution, SocialContribution):

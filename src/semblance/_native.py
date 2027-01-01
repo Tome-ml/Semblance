@@ -7,14 +7,15 @@ from dataclasses import replace
 import _semblance_native as _core
 
 from ._backend import _copy_docs, _Owner
-from ._snapshot import (
+from ._snapshot import _check_revision
+from ._validation import (
     _MAX_COUNT,
-    _check_revision,
     _identifier,
     _memory_limit,
     _name,
     _ordered,
     _text,
+    valid,
 )
 from .actions import Action as _Action
 from .actions import ActionEvaluation, Goal, _restore_goals
@@ -27,7 +28,7 @@ from .learning._native import OutcomeLearner
 from .learning.expectations import Expectation
 from .memory import Experience, SocialSignal
 from .personality import Personality
-from .physiology import Measurement, Physiology, Profile, _validate_body, valid
+from .physiology import Measurement, Physiology, Profile, _validate_body
 from .social import (
     _RELATIONSHIP_LIMIT,
     Interaction,

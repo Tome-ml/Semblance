@@ -1,7 +1,8 @@
 from itertools import islice
 from sys import maxsize
 
-from ._snapshot import _MAX_COUNT, _check_revision, _identifier, _Reader
+from ._snapshot import _check_revision, _Reader
+from ._validation import _MAX_COUNT, _identifier, _valid_context
 from .actions import _GOAL_LIMIT, Goal
 from .adaptation import (
     _ADAPTATION_HALF_LIFE,
@@ -22,7 +23,6 @@ from .physiology import (
     Measurement,
     Physiology,
     Profile,
-    _valid_context,
 )
 from .social import _CUE_LIMIT, _INTERACTION_LIMIT, _MIN_SIGNAL_WEIGHT, _RELATIONSHIP_LIMIT
 

@@ -2,9 +2,8 @@ from collections import deque
 from dataclasses import dataclass
 from sys import float_info
 
-from ._snapshot import _MAX_COUNT, _finite, _memory_limit, _text
+from ._validation import _MAX_COUNT, _finite, _memory_limit, _text, _valid_context, valid
 from .learning.expectations import Expectation
-from .physiology import _valid_context, valid
 
 _PLACE_LIMIT = 32
 _DWELL_GAP = 3
