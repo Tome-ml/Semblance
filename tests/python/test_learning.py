@@ -106,6 +106,7 @@ class OutcomeLearning(unittest.TestCase):
             self.assertRaises(ValueError, OutcomeLearner, ["a", bad])
             self.assertRaises(ValueError, PreferenceLearner, ["a", bad])
             self.assertRaises(ValueError, preferences.observe, "", bad, choices[0])
+            self.assertRaises(ValueError, model.record, bad)
             self.assertRaises(ValueError, model.record, choices[0], context=bad)
             self.assertRaises(ValueError, model.forget, bad)
             self.assertRaises(ValueError, model.predict, bad)

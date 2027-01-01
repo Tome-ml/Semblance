@@ -3,7 +3,7 @@ from collections.abc import Iterable
 import _semblance_native as _core
 
 from .._backend import _copy_docs
-from .._validation import _MAX_COUNT, _name
+from .._validation import _MAX_COUNT, _text
 from .outcomes import Forecast, _check
 from .outcomes import OutcomeLearner as _Outcomes
 
@@ -18,14 +18,16 @@ class OutcomeLearner(_Outcomes):
 
     def _context(self, context):
         # The SDK checks existing context keys against its own snapshot
-        _name(context, shared=True, legacy=True)
+        if type(context) is not str or not _text(context):
+            raise ValueError("Expected a UTF-8 context")
 
     def predict(self, context: str = "", available=None) -> Forecast:
         return self._core.predict(context, self._available(context, available))
 
     def record(self, choice: str, consequence: float | None = None, context: str = "") -> int:
         self._context(context)
-        _name(choice, legacy=True)
+        if type(choice) is not str or not _text(choice):
+            raise ValueError("Expected a UTF-8 choice")
         if consequence is not None:
             _check(consequence)
         return self._core.record(choice, consequence, context)
