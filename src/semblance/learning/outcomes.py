@@ -92,7 +92,7 @@ class _Context:
     def features(self, choice):
         trace = self.traces.get(choice)
         if trace is None:
-            return (0.0,) * 13
+            return (0.0,) * len(_PARAMETERS[False][1])
         repeat = choice == self.previous
         value = (self.feedback or 0.0) if repeat else 0.0
         # Softmax cancels the shared denominator of the smoothed transition rates
@@ -562,6 +562,7 @@ class OutcomeLearner(_Owner):
             raise ValueError("Invalid outcome snapshot") from exc
 
 
+# transfer-1 development fits in evaluation/results/learning.json, in _Context.features order
 _PARAMETERS = (
     (
         1,

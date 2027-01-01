@@ -121,8 +121,12 @@ context folds it into the action's history. Feedback for an older choice enters
 that history on arrival. `expected` divides the weighted sum of past consequences
 by `1 + evidence` and is absent (`None`) without evidence. This estimate describes
 recorded outcomes. It cannot establish what an untried action would achieve.
-With `decay=True`, each update to an action's outcome history multiplies its old
-evidence by 0.95 and the predictor uses the corresponding fitted coefficients.
+
+The [development fit](evaluation/results/learning.json) pairs each set of coefficients
+with its own retention. The default keeps all historical evidence. With `decay=True`,
+each known outcome entering an action's history discounts its earlier evidence by 0.95.
+Neither setting discounts choice counts or transitions. The [protocol](evaluation/protocols/learning.json)
+defines the repetition features and the order of the feedback terms.
 
 The default `memory_limit` keeps up to 32 contexts and 32 pending tokens separately.
 Recording in a new context at capacity evicts the least recently recorded context.
@@ -133,6 +137,7 @@ For categorical counts without feedback, `PreferenceLearner` keeps a table for
 each pair of agent and context strings. Use `""` for both to share one table.
 Each choice starts with one permanent prior count. `observe` returns the prediction
 before discounting observed counts by `retention` and adding the new choice.
+This learner accepts any retention in [0, 1] and defaults to 1.
 One C++ `Preferences` instance holds one table, indexed from zero.
 
 ### Ranking actions

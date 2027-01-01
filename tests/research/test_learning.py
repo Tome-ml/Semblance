@@ -1,4 +1,5 @@
 import json
+import math
 import sys
 import unittest
 from importlib.util import find_spec
@@ -97,13 +98,39 @@ class Learning(unittest.TestCase):
             self.assertRegex(report[key], "^[a-f0-9]{64}$")
         from semblance.learning.outcomes import _PARAMETERS
 
-        for name, (rate, weights) in zip(("no_decay", "enhanced"), _PARAMETERS, strict=True):
-            if name == "enhanced":
-                self.assertEqual(rate, report["fit"]["retention"])
-            for fitted, runtime in zip(
-                report["fit"]["models"][name].values(), weights, strict=True
-            ):
-                self.assertAlmostEqual(fitted, runtime, delta=1e-7)
+        fit = report["fit"]
+        native = (ROOT / "native/src/outcomes.cpp").read_text(encoding="utf8")
+        # Read the decimal initializer without exporting model internals in the SDK
+        table = native.split("constexpr Parameters parameters[] =", 1)[1].split(";", 1)[0]
+        rows = json.loads(table.replace("{", "[").replace("}", "]"))
+        for i, name in enumerate(("no_decay", "enhanced")):
+            retention = fit["retention"] if i else 1
+            weights = tuple(fit["models"][name].values())
+            self.assertEqual(_PARAMETERS[i], (retention, weights))
+            self.assertEqual(rows[i], [retention, list(weights)])
+        self.assertEqual(len(rows), len(_PARAMETERS))
+        self.assertEqual(len(rows), 2)
+
+    def test_choice_features_follow_the_protocol(self):
+        from semblance.learning.outcomes import _PARAMETERS, _Context
+
+        for rate, _ in _PARAMETERS:
+            state = _Context()
+            for token, (key, outcome) in enumerate(zip("abaaa", [1, 0, -0.5, 0.25, -0.75]), 1):
+                state.record(key, outcome, token, rate)
+            support = (rate + 1) * rate + 1
+            self.assertEqual(
+                state.features("a"),
+                (
+                    math.log1p(4), 1, math.log(3), 3 / 6, 1, math.log1p(2),
+                    0, 0.75,
+                    (rate * rate + 0.25) / (1 + support),
+                    rate / (1 + support),
+                    0.5 * rate / (1 + rate),
+                    0.25, 0,
+                ),
+            )
+            self.assertEqual(state.features("unknown"), (0,) * 13)
 
     @unittest.skipUnless(find_spec("numpy"), "Only the offline evaluation uses NumPy")
     def test_complete_transfer_evaluation(self):
@@ -119,6 +146,11 @@ class Learning(unittest.TestCase):
             self.assertEqual(result["environment"]["backend"], "python")
         self.assertEqual((env["numpy"], env["scipy"]), (learning.np.__version__, scipy.__version__))
         self.assertEqual((env["openblas_threads"], report["seed"]), ("1", learning.SEED))
+        fit = report["fit"]
+        index = learning.RATES.index(fit["retention"])
+        discounted = learning.BASE + tuple(f"{name}{index}" for name in learning.PAST)
+        self.assertEqual(tuple(fit["models"]["no_decay"]), learning.FEATURES)
+        self.assertEqual(tuple(fit["models"]["enhanced"]), discounted)
         models = {
             *learning.SIMPLE,
             *learning.ABLATIONS,

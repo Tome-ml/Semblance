@@ -23,6 +23,7 @@ struct Parameters {
     std::array<double, 13> weights;
 };
 
+// transfer-1 development fits, indexed by decay in the feature order below
 constexpr Parameters parameters[] = {
     {1,
      {0.17184758155939212, -0.14927475934749204, 0.5194286557293483, 1.6962636230866002,
