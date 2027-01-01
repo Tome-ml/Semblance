@@ -24,7 +24,7 @@ class Agent(_Agent):
             raise TypeError("Expected an OutcomeLearner")
         self._attach(
             _core.Agent(
-                list(_pairs(initial)),
+                _pairs(initial),
                 _bounds(bounds),
                 learner._core if learner is not None else None,
                 _memory_limit(memory_limit),
@@ -49,7 +49,7 @@ class Agent(_Agent):
         return self._core.inspect()
 
     def update(self, assignments: NamedValues = (), *, increments: NamedValues = ()) -> None:
-        self._core.update(list(_pairs(assignments)), list(_pairs(increments)))
+        self._core.update(_pairs(assignments), _pairs(increments))
 
     def observe(self, event: Observation) -> None:
         if type(event) is not Observation:

@@ -16,13 +16,16 @@ def _pairs(values):
     items = values.items() if isinstance(values, Mapping) else values
     if isinstance(items, (str, bytes, bytearray, memoryview)):
         raise TypeError("Supply a mapping or name and value pairs")
+    pairs = []
     for name, value in items:
         _name(name)
-        yield name, _number(value)
+        pairs.append((name, _number(value)))
+    return pairs
 
 
 def _sorted_values(values):
-    pairs = sorted(_pairs(values))
+    pairs = _pairs(values)
+    pairs.sort()
     result = dict(pairs)
     if len(result) != len(pairs):
         raise ValueError("Duplicate name")
@@ -81,7 +84,7 @@ class Agent:
         self._position = None
         if learner is not None and not isinstance(learner, OutcomeLearner):
             raise TypeError("Expected an OutcomeLearner")
-        self._learner = copy(learner)
+        self._learner = None if learner is None else copy(learner)
 
     def __copy__(self):
         agent = type(self).__new__(type(self))
