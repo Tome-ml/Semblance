@@ -1,3 +1,4 @@
+import inspect
 import math
 import pickle
 import unittest
@@ -104,8 +105,11 @@ class Actions(unittest.TestCase):
         self.assertNotEqual(social, score)
         self.assertEqual(ActionScore(**asdict(social)), social)
         self.assertEqual(len(fields(score)), 15)
+        self.assertEqual(tuple(inspect.signature(ActionScore).parameters), score.__match_args__)
         self.assertEqual(score.__getstate__(), (None, asdict(score)))
         self.assertEqual(pickle.loads(pickle.dumps(social)), social)
+        # Protocol 2 NEWOBJ from 0.5 supplied positional fields without a BUILD step
+        self.assertEqual(ActionScore.__new__(ActionScore, *tuple(score)), score)
         legacy = ActionScore.__new__(ActionScore)
         legacy.__setstate__((None, dict(zip(score.__match_args__[:13], score, strict=True))))
         self.assertEqual(legacy, score)

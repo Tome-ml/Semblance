@@ -166,6 +166,13 @@ class ActionScore:
     social_utility: float = _ScoreField(13, 0.0)
     social: SocialContribution | None = _ScoreField(14, None)
 
+    def __new__(cls, *args, **kwargs):
+        score = object.__new__(cls)
+        # The 0.5 named tuple pickle passes all fields to __new__ and skips __init__
+        if len(args) == 13 and not kwargs:
+            object.__setattr__(score, "_values", args + (0.0, None))
+        return score
+
     def __init__(
         self,
         name: str,
@@ -206,6 +213,9 @@ class ActionScore:
                 social,
             ),
         )
+
+    # Keep the public constructor signature visible to inspect.signature
+    __new__.__wrapped__ = __init__
 
     # Preserve the slotted pickle layout from 0.6.0
     def __getstate__(self):
@@ -378,23 +388,24 @@ def _score_actions(
 
         if best_score is None or score > best_score:
             best, best_score = action.name, score
-        scores.append(
-            ActionScore(
-                action.name,
-                score,
-                action.bias,
-                preservation,
-                cooperation,
-                hesitation,
-                avoidance,
-                withdrawal,
-                initiative,
-                learned,
-                probability,
-                goal_utility,
-                details,
-                social_utility,
-                social,
-            )
+        # All fields are known here. Bypass the legacy pickle argument check
+        row = object.__new__(ActionScore)
+        row.__init__(
+            action.name,
+            score,
+            action.bias,
+            preservation,
+            cooperation,
+            hesitation,
+            avoidance,
+            withdrawal,
+            initiative,
+            learned,
+            probability,
+            goal_utility,
+            details,
+            social_utility,
+            social,
         )
+        scores.append(row)
     return ActionEvaluation(best, tuple(scores), tuple(excluded))
