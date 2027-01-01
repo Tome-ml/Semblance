@@ -7,6 +7,10 @@ double number(nb::handle value) {
     if (!PyFloat_CheckExact(value.ptr()) && !PyLong_CheckExact(value.ptr()))
         throw nb::value_error("Expected an int or float");
     const double x = PyFloat_AsDouble(value.ptr());
+    if (PyErr_ExceptionMatches(PyExc_OverflowError)) {
+        PyErr_Clear();
+        throw nb::value_error("Input integer is outside the double range");
+    }
     if (PyErr_Occurred())
         throw nb::python_error();
     if (PyLong_CheckExact(value.ptr()) && (x >= 0x1p53 || x <= -0x1p53) &&

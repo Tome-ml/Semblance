@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from sys import float_info
 
-from ._snapshot import _identifier, _name
+from ._snapshot import _MAX_COUNT, _identifier, _name, _ordered, _text
 from .actions import (
     _GOAL_LIMIT,
     Action,
@@ -21,7 +21,7 @@ from .learning.expectations import Expectation
 from .learning.outcomes import OutcomeLearner
 from .memory import Experience, Memory, SocialSignal
 from .personality import Personality
-from .physiology import _MEASUREMENT_PREFIXES, _RECOVERY, Measurement, Physiology, Profile, valid
+from .physiology import _MEASUREMENT_PREFIXES, _RECOVERY, Measurement, Physiology, Profile, _validate_body, valid
 from .social import Interaction, Relationship, SocialMemory
 
 _NEUTRAL = Expectation()
@@ -70,6 +70,11 @@ class CharacterState:
     adaptation_time: float
     last_adaptation_id: int
     adaptations: tuple[Adaptation, ...]
+
+
+def _validate_channel(label, witnessed):
+    if not _text(label) or not label or type(witnessed) is not bool:
+        raise ValueError("Expected a named binary outcome with an explicit evidence channel")
 
 
 class Character:
@@ -295,6 +300,7 @@ class Character:
         self._adaptation = state
 
     def expectation(self, label: str, *, witnessed: bool = False) -> Expectation:
+        _validate_channel(label, witnessed)
         return self._expectations.get((label, witnessed), _NEUTRAL)
 
     def learn(
@@ -307,8 +313,6 @@ class Character:
         weight: float = 1.0,
     ) -> Expectation:
         """With learning enabled, update the expectation without replaying the event."""
-        if not isinstance(label, str) or not label or type(witnessed) is not bool:
-            raise ValueError("Expected a named binary outcome with an explicit evidence channel")
         prior = self.expectation(label, witnessed=witnessed)
         posterior = prior.updated(adverse, retention, weight)
         if not self.learning:
@@ -346,7 +350,9 @@ class Character:
         self, now: float, demand: float = 0.0, exertion: float | None = None
     ) -> None:
         body = self.physiology
-        if body is not None:
+        if body is None:
+            _validate_body(now, demand, exertion)
+        else:
             adjustment = (
                 self._measurement_prior(_RECOVERY + body.context).influence
                 if body.context
@@ -383,6 +389,8 @@ class Character:
     def receive(
         self, signal: SocialSignal, *, recall: bool = True, expectation: Expectation | None = None
     ) -> Decision | None:
+        if type(recall) is not bool:
+            raise ValueError("Expected a boolean recall flag")
         if not isinstance(signal, SocialSignal):
             raise TypeError("Expected a SocialSignal")
         if (
@@ -411,6 +419,8 @@ class Character:
 
         An untagged binary outcome updates Bayesian expectations when learning is enabled.
         """
+        if type(recall) is not bool:
+            raise ValueError("Expected a boolean recall flag")
         if not isinstance(event, Experience):
             raise TypeError("respond expects an Experience")
         before = self.emotion_at(event.time_seconds)
@@ -521,6 +531,11 @@ class Character:
         decisions: bool = False,
         recall: bool = True,
     ) -> list[Emotion] | list[Decision]:
+        _ordered(observations)
+        if type(recall) is not bool or type(decisions) is not bool or (
+            learning is not None and type(learning) is not bool
+        ):
+            raise ValueError("Expected boolean replay flags")
         limit, capacity, enabled = self._replay_options()
         body = self.physiology
         fresh = type(self)(
@@ -564,7 +579,7 @@ class Character:
         learned = self.expectation(event.label)
         prior = prior if self.learning and prior is not None else learned
         learn_outcome = self.learning and not tag and event.adverse_outcome is not None
-        if learn_outcome and learned.observations >= 2**53 - 1:
+        if learn_outcome and learned.observations >= _MAX_COUNT:
             raise ValueError("Observation count limit reached")
         trace = self._history.recall(event)
         self.advance_physiology(event.time_seconds)

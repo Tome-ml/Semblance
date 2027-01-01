@@ -5,12 +5,11 @@ from dataclasses import dataclass
 from sys import float_info
 from typing import NamedTuple
 
-from ._snapshot import _identifier
+from ._snapshot import _MAX_COUNT, _identifier
 from .memory import _remember
 from .physiology import valid
 
 _LIMIT = 32
-_MAX_ID = 2**53 - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +141,7 @@ class _Adaptation:
                 magic != "SA01"
                 or type(enabled) is not bool
                 or type(last) is not int
-                or not 0 <= last <= _MAX_ID
+                or not 0 <= last <= _MAX_COUNT
                 or not valid(clock, 0, float_info.max)
                 or not isinstance(rows, list)
                 or len(rows) > _LIMIT

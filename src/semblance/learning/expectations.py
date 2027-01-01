@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from .._snapshot import _MAX_COUNT
+
 
 @dataclass(frozen=True)
 class Expectation:
@@ -13,7 +15,7 @@ class Expectation:
         support = self.support
         if (
             type(self.observations) is not int
-            or not 0 <= self.observations < 2**53
+            or not 0 <= self.observations <= _MAX_COUNT
             or type(support) not in (float, int)
             or not 0 <= support <= self.observations
             or type(self.adverse) not in (float, int)

@@ -1,6 +1,6 @@
 from dataclasses import dataclass
-from math import isfinite
 
+from ._snapshot import _finite
 from .actions import Action as Action
 from .actions import ActionEvaluation as ActionEvaluation
 from .actions import ActionScore as ActionScore
@@ -9,6 +9,7 @@ from .actions import GoalContribution as GoalContribution
 from .actions import SocialContribution as SocialContribution
 from .appraisal import Appraisal
 from .emotion import Emotion, _unit
+from .physiology import valid
 
 # Pickles and annotations refer to these records through semblance.decisions
 for _record in (Action, ActionEvaluation, ActionScore, Goal, GoalContribution, SocialContribution):
@@ -48,9 +49,9 @@ def performance(
     """Estimate relative task costs without predicting success."""
     a, e = appraisal, emotion
     strain = body.strain if body else 0.0
-    exertion = (body.exertion or 0.0) if body else 0.0
+    exertion = body.exertion if body and body.exertion is not None else 0.0
     if not all(
-        0 <= x <= 1
+        valid(x, 0, 1)
         for x in (
             proficiency,
             resilience,
@@ -68,7 +69,7 @@ def performance(
             traits.agency,
             traits.caution,
         )
-    ) or not (-1 <= expectation <= 1 and isfinite(a.remembered_adversity)):
+    ) or not (valid(expectation, -1, 1) and _finite(a.remembered_adversity)):
         raise ValueError("Invalid task performance input")
     control = 0.7 * a.control + 0.3 * traits.agency
     threat = _unit(a.danger + 0.15 * expectation)

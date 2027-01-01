@@ -206,7 +206,9 @@ overflow, the entire update leaves state unchanged. `inspect()` returns a copy s
 
 Labels and value names follow the same UTF-8 rules as choices, with no character limit.
 Numbers must fit a finite double exactly. Python accepts built-in floats and integers,
-excluding booleans. An observation owns a copy of its values in name order.
+excluding booleans. For example, `2**53 + 2` is exact and `2**53 + 1` is not.
+Learning counts and feedback tokens stop at `2**53 - 1` so consecutive integers
+stay distinct. An observation owns a copy of its values in name order.
 Optional positions can represent turns or another game clock. They may repeat
 in call order and cannot decrease.
 

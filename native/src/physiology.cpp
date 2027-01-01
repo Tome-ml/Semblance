@@ -44,9 +44,9 @@ void Character::advance_body(double now, double demand, std::optional<double> ex
 
 void Character::advance_profile(double now, double demand, std::optional<double> exertion,
                                 std::optional<double> adjustment) {
+    require(std::isfinite(now) && valid(demand) && valid(exertion.value_or(0)));
     if (!physiology)
         return;
-    require(std::isfinite(now) && valid(demand) && valid(exertion.value_or(0)));
     if (!physiology->time || now < *physiology->time)
         return reset_body(now);
     auto &b = *physiology;

@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 
-from .._snapshot import _name, _ordered
+from .._snapshot import _MAX_COUNT, _name, _ordered
 
 
 @dataclass(frozen=True)
@@ -38,14 +38,18 @@ def _key(agent, context):
     return agent, context
 
 
+def _retention(value):
+    if type(value) not in (float, int) or not 0 <= value <= 1:
+        raise ValueError("Retention must be between zero and one")
+    return value
+
+
 class PreferenceLearner:
     """Each agent starts with one permanent Dirichlet count per choice in each context."""
 
     def __init__(self, choices: Iterable[str], *, retention: float = 1.0):
         self.choices = _choices(choices)
-        if type(retention) not in (float, int) or not 0 <= retention <= 1:
-            raise ValueError("Retention must be between zero and one")
-        self.retention = retention
+        self.retention = _retention(retention)
         self._counts: dict[tuple[str, str], tuple[int, dict[str, float]]] = {}
 
     def __copy__(self):
@@ -70,16 +74,17 @@ class PreferenceLearner:
         if type(choice) is not str or choice not in self.choices:
             raise ValueError("Unknown choice")
         prediction = self.predict(agent, context)
-        if prediction.observations >= 2**53 - 1:
+        if prediction.observations >= _MAX_COUNT:
             raise ValueError("Preference count limit reached")
         weights = (
             self._counts[agent, context][1]
             if prediction.observations
             else dict.fromkeys(self.choices, 0.0)
         )
-        if self.retention != 1:
+        retention = _retention(self.retention)
+        if retention != 1:
             for category in weights:
-                weights[category] *= self.retention
+                weights[category] *= retention
         weights[choice] += 1
         self._counts[agent, context] = prediction.observations + 1, weights
         return prediction
@@ -97,7 +102,7 @@ class PreferenceLearner:
         n, weights = state.get("observations"), state.get("weights")
         if (
             type(n) is not int
-            or not 0 <= n <= 2**53 - 1
+            or not 0 <= n <= _MAX_COUNT
             or not isinstance(weights, dict)
             or weights.keys() != set(self.choices)
             or any(type(w) not in (int, float) or not 0 <= w <= n for w in weights.values())

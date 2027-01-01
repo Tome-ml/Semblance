@@ -5,6 +5,7 @@ from math import isfinite
 from struct import Struct
 from sys import float_info, maxsize
 
+_MAX_COUNT = 2**53 - 1
 _UINT = Struct("<Q")
 _REALS = tuple(Struct(f"<{n}d") for n in range(8))
 _REAL = _REALS[1]
@@ -26,6 +27,20 @@ def _number(value):
     return float(value)
 
 
+def _memory_limit(limit):
+    if type(limit) is not int or not 1 <= limit <= maxsize:
+        raise ValueError("Expected a positive memory limit that fits sys.maxsize")
+    return limit
+
+
+def _text(value):
+    if not isinstance(value, str):
+        return False
+    if not value.isascii():
+        value.encode("utf8")
+    return True
+
+
 def _ordered(values):
     if type(values) not in (list, tuple) and isinstance(
         values, (str, bytes, bytearray, memoryview, Mapping, Set)
@@ -34,12 +49,10 @@ def _ordered(values):
 
 
 def _name(value, *, shared=False, legacy=False):
-    if type(value) is not str or (not value and not shared):
+    if type(value) is not str or (not value and not shared) or not _text(value):
         raise ValueError("Expected a UTF-8 name")
     if not legacy and (value.isspace() or "\0" in value):
         raise ValueError("Names cannot be blank or contain null characters")
-    if not value.isascii():
-        value.encode("utf8")
 
 
 def _identifier(name, owner=None):

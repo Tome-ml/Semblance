@@ -1,8 +1,8 @@
 from sys import maxsize
 
-from ._snapshot import _check_revision, _identifier, _Reader
+from ._snapshot import _check_revision, _identifier, _MAX_COUNT, _Reader
 from .actions import Goal
-from .adaptation import _MAX_ID, _Adaptation, _Trace
+from .adaptation import _Adaptation, _Trace
 from .emotion import Emotion
 from .learning.expectations import Expectation
 from .memory import Experience, SocialSignal
@@ -45,7 +45,7 @@ class _CharacterReader(_Reader):
         consequence, location, other = (
             (self.optional(), self.text(), self.text()) if self.revision >= 2 else (None, "", "")
         )
-        tag = self.number(_MAX_ID) if self.revision >= 5 else 0
+        tag = self.number(_MAX_COUNT) if self.revision >= 5 else 0
         signal = prior = None
         if self.revision >= 6:
             if self.flag():
@@ -129,7 +129,7 @@ class _CharacterReader(_Reader):
         c._social.restore_rows(["SR01", c.character_id, capacity, last, ids, rows], c.character_id)
 
     def adaptation(self, c, origin):
-        enabled, clock, last = self.flag(), self.real(), self.number(_MAX_ID)
+        enabled, clock, last = self.flag(), self.real(), self.number(_MAX_COUNT)
         rows = []
         for _ in self.rows(32):
             label = self.text()
@@ -173,7 +173,7 @@ def restore(cls, data):
     c._state._emotion = Emotion(*emotion)
     social._social_time, social._social_load = r.optional(), r.real()
     c.physiology = r.physiology()
-    origin = (r.number(count), r.number(_MAX_ID)) if r.revision >= 6 and r.flag() else None
+    origin = (r.number(count), r.number(_MAX_COUNT)) if r.revision >= 6 and r.flag() else None
     _check(origin != (0, 0))
     bound = limit or maxsize
     retained = min(count, bound)

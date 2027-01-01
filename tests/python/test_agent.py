@@ -52,7 +52,7 @@ class Agents(unittest.TestCase):
             self.assertRaises(ValueError, Agent, {key: 0})
             self.assertRaises(ValueError, Observation, key)
             self.assertRaises(ValueError, Observation, "ok", {key: 1})
-        for bad in (math.nan, math.inf, -math.inf, True, "1", 2**53 + 1, 10**400):
+        for bad in (math.nan, math.inf, -math.inf, True, "1", 2**53 + 1, -(2**53 + 1), 2**63 - 1, 10**400):
             self.assertRaises(ValueError, Agent, {"v": bad})
             self.assertRaises(ValueError, Observation, "sample", {"v": bad})
             self.assertRaises(ValueError, Observation, "sample", position=bad)
@@ -63,6 +63,15 @@ class Agents(unittest.TestCase):
             self.assertRaises(ValueError, Agent, {"v": 0}, bounds=bounds)
         self.assertRaises(TypeError, Agent, learner=object())
         self.assertEqual(Agent({"x" * 64: 2**53}).get("x" * 64), 2**53)
+
+        for exact in (2**53 + 2, -(2**63), 2**63):
+            agent = Agent({"x": exact})
+            agent.observe(Observation("clock", position=exact))
+            restored = Agent.restore(agent.save())
+            self.assertEqual(restored.get("x"), exact)
+            self.assertEqual(restored.position, exact)
+        for interval in (b"01", {0, 1}, {0: 1, 1: 2}):
+            self.assertRaises(TypeError, Agent, {"x": 0}, bounds={"x": interval})
 
     def test_atomic_update(self):
         maximum = sys.float_info.max

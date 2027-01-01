@@ -20,6 +20,18 @@ from semblance._snapshot import _checksum
 
 
 class OutcomeLearning(unittest.TestCase):
+    def test_preference_retention_changes_before_update(self):
+        model = PreferenceLearner(["a", "b"])
+        model.observe("", "", "a")
+        before = model.state("", "")
+        for invalid in (True, -1, 2, math.nan, Decimal("0.5")):
+            model.retention = invalid
+            self.assertRaises(ValueError, model.observe, "", "", "b")
+            self.assertEqual(model.state("", ""), before)
+        model.retention = 0.5
+        model.observe("", "", "b")
+        self.assertEqual(model.state("", "")["weights"], {"a": 0.5, "b": 1})
+
     def test_choice_collections_keep_explicit_order(self):
         for cls in (OutcomeLearner, PreferenceLearner):
             self.assertEqual(cls(iter(["b", "a"])).choices, ("b", "a"))

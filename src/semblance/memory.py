@@ -2,7 +2,7 @@ from collections import deque
 from dataclasses import dataclass
 from sys import float_info
 
-from ._snapshot import _finite
+from ._snapshot import _MAX_COUNT, _finite, _memory_limit, _text
 from .learning.expectations import Expectation
 from .physiology import valid
 
@@ -24,7 +24,7 @@ class SocialSignal:
     def __post_init__(self):
         if type(self.use_trust) is not bool:
             raise ValueError("Expected a boolean trust flag")
-        if not all(isinstance(x, str) and x for x in (self.event_id, self.source, self.recipient)):
+        if not all(_text(x) and x for x in (self.event_id, self.source, self.recipient)):
             raise ValueError("Missing social observation identity")
         if not isinstance(self.expression, str) or self.expression not in _SOCIAL_STIMULUS:
             raise ValueError("Unknown expression")
@@ -73,9 +73,9 @@ class Experience:
         return self.label, self.location, self.other_id
 
     def __post_init__(self):
-        if type(self.adaptation_id) is not int or not 0 <= self.adaptation_id < 2**53:
+        if type(self.adaptation_id) is not int or not 0 <= self.adaptation_id <= _MAX_COUNT:
             raise ValueError("Invalid adaptation ID")
-        if not isinstance(self.label, str) or not self.label:
+        if not _text(self.label) or not self.label:
             raise ValueError("Missing experience label")
         if not (
             _finite(self.time_seconds)
@@ -91,7 +91,7 @@ class Experience:
             raise ValueError("External stimulus must be between -1 and 1")
         if self.adverse_outcome is not None and type(self.adverse_outcome) is not bool:
             raise ValueError("An observed outcome must be true, false or unknown")
-        if not isinstance(self.location, str) or not isinstance(self.other_id, str):
+        if not _text(self.location) or not _text(self.other_id):
             raise ValueError("Location and other_id must be strings")
         if self.consequence is not None and (
             not valid(self.consequence, -1, 1) or self.adverse_outcome is not None
@@ -113,8 +113,8 @@ def _remember(entries, key, value, limit):
 
 class Memory:
     def __init__(self, memory_limit):
-        if memory_limit is not None and (type(memory_limit) is not int or memory_limit < 1):
-            raise ValueError("memory_limit must be a positive integer or None")
+        if memory_limit is not None:
+            _memory_limit(memory_limit)
         self.events = deque(maxlen=memory_limit)
         self.experience_count = 0
         self._traces: dict[tuple[str, str, str], tuple[float, float, float, float, float]] = {}
@@ -123,7 +123,7 @@ class Memory:
     def context(self, key: str, now: float, demand: float) -> tuple[float, float]:
         """Return prior exposure without treating repeated polls as separate visits"""
         if (
-            not isinstance(key, str)
+            not _text(key)
             or not 0 < len(key) <= 64
             or not _finite(now)
             or not valid(demand, 0, 1)

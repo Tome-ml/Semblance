@@ -488,7 +488,6 @@ private:
         double retention(double now) const;
     };
     static constexpr size_t adaptation_limit = 32;
-    static constexpr uint64_t max_id = (1ULL << 53) - 1;
     // An SA01 import can restart adaptation IDs within an existing history
     uint64_t import_count = 0, import_id = 0;
     uint64_t last_id = 0;

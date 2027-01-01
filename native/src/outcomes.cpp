@@ -1,3 +1,4 @@
+#include "internal.hpp"
 #include "serialization.hpp"
 #include <algorithm>
 #include <cmath>
@@ -180,7 +181,7 @@ uint64_t OutcomeLearner::record(const std::string &choice, std::optional<double>
 
 void OutcomeLearner::validate_record(const std::string &choice, std::optional<double> value) const {
     require(std::ranges::find(choices, choice) != choices.end() &&
-            std::abs(value.value_or(0)) <= 1 && token < (1ULL << 53) - 1);
+            std::abs(value.value_or(0)) <= 1 && token < detail::max_count);
 }
 
 void OutcomeLearner::commit(const std::string &choice, std::optional<double> value,

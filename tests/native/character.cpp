@@ -93,6 +93,10 @@ Character check_character(bool compare) {
           recalled.emotion.arousal > fresh.emotion.arousal && recalled.avoidance > fresh.avoidance);
 
     Character boundary("a");
+    const auto unchanged = boundary.save();
+    rejects([&] { boundary.advance(1, 1, 0, 2); });
+    rejects([&] { boundary.advance(1, 1, 0, {}, -1); });
+    check(boundary.save() == unchanged);
     Character intense("a", {.arousal_sensitivity = 1e308});
     for (int i = 0; i < 2; ++i)
         check(intense.observe({0, "shock", 0, 10}).arousal == 1);

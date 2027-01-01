@@ -6,6 +6,8 @@
 #include <stdexcept>
 
 namespace semblance::detail {
+inline constexpr uint64_t max_count = (1ULL << 53) - 1;
+
 inline bool identifier(std::string_view name) {
     return name.size() <= 64 && name.find_first_not_of(' ') != name.npos &&
            std::ranges::all_of(name, [](unsigned char c) { return c >= 32 && c <= 126; });

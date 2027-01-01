@@ -2,7 +2,7 @@ from collections.abc import Iterable
 
 import _semblance_native as _core
 
-from .._snapshot import _name
+from .._snapshot import _MAX_COUNT, _name
 from .outcomes import Forecast, _check
 from .outcomes import OutcomeLearner as _Outcomes
 
@@ -23,15 +23,14 @@ class OutcomeLearner(_Outcomes):
 
     def record(self, choice: str, consequence: float | None = None, context: str = "") -> int:
         self._context(context)
-        if type(choice) is not str:
-            raise ValueError("Invalid choice")
+        _name(choice, legacy=True)
         if consequence is not None:
             _check(consequence)
         return self._core.record(choice, consequence, context)
 
     def resolve(self, token: int, consequence: float) -> None:
         _check(consequence)
-        if type(token) is not int or not 0 < token < 2**53:
+        if type(token) is not int or not 0 < token <= _MAX_COUNT:
             raise ValueError("Invalid feedback token")
         self._core.resolve(token, consequence)
 

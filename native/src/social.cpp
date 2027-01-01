@@ -84,7 +84,7 @@ bool Character::interact(const Interaction &e) {
             people.erase(people.begin());
         people.emplace_back().other_id = e.other_id;
     } else {
-        require(it->direct.count + it->witnessed.count < max_id, "Observation count limit reached");
+        require(it->direct.count + it->witnessed.count < detail::max_count, "Observation count limit reached");
         std::rotate(it, it + 1, people.end());
     }
     auto &r = people.back();

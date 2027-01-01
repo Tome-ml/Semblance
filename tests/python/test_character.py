@@ -21,6 +21,25 @@ from semblance import (
 
 
 class Runtime(unittest.TestCase):
+    def test_portable_character_inputs(self):
+        self.assertRaises(ValueError, Character, "a", memory_limit=2**63)
+        self.assertRaises(ValueError, Experience, 0, "\ud800", 0, 0)
+        self.assertRaises(ValueError, Measurement, 0, "\ud800", 0)
+        for body in (None, Profile()):
+            c = Character("a", physiology=body, learning=True)
+            c.advance(0)
+            before = c.save()
+            self.assertRaises(ValueError, c.advance, 1, exertion=True)
+            self.assertRaises(ValueError, c.advance, 1, physiological_demand=math.nan)
+            self.assertRaises(ValueError, c.advance, 10**400)
+            self.assertRaises(ValueError, c.context, "\ud800", 1, 0)
+            self.assertRaises(ValueError, c.learn, "\ud800", True)
+            self.assertRaises(ValueError, c.expectation, "cue", witnessed=1)
+            self.assertRaises(ValueError, c.respond, Experience(1, "cue", 0, 0), recall=1)
+            if body:
+                self.assertRaises(ValueError, c.physiology.cue, False, 0.5)
+            self.assertEqual(c.save(), before)
+
     def test_inspect_explain_and_record_executed_choice(self):
         guard = Character("guard", learning=True, adaptation=True, physiology=Profile())
         guard.set_goal(Goal("protect"))
@@ -450,8 +469,10 @@ class Simulation(unittest.TestCase):
         self.assertLess(after.uncertainty, prior.uncertainty)
         self.assertIsNone(c.measure(sample))
         c.measure(Measurement(320, "load", 0.8, True))
-        c.measure(Measurement(380, "load", 0.1, True, followup=True))
-        self.assertLess(c.expectation(label).influence, after.influence)
+        prior, slow, recovered = c.measure(Measurement(380, "load", 0.1, True, followup=True))
+        self.assertEqual(prior, after)
+        self.assertFalse(slow)
+        self.assertLess(recovered.influence, after.influence)
         self.assertEqual(agents[1].expectation(label).observations, 0)
 
 

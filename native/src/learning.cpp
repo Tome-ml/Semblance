@@ -9,7 +9,7 @@ double Expectation::uncertainty() const {
 }
 
 Expectation Expectation::updated(bool outcome, double retention, double weight) const {
-    require(consistent() && observations + 1 < (1ULL << 53) && valid(retention) && valid(weight) &&
+    require(consistent() && observations < max_count && valid(retention) && valid(weight) &&
             weight > 0);
     return {adverse * retention + weight * outcome, support * retention + weight, observations + 1};
 }
@@ -44,7 +44,7 @@ double Preference::majority_lower_bound(size_t choice) const {
 }
 
 Preference Preferences::observe(size_t choice) {
-    require(choice < weights.size() && observations < (1ULL << 53) - 1);
+    require(choice < weights.size() && observations < max_count);
     auto prior = predict();
     if (retention != 1)
         for (auto &x : weights)

@@ -147,11 +147,11 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
     auto state = emotion_at(e.time);
     if (e.adaptation_id)
         require(adapting && identifier(e.label) && e.adaptation_id > last_id &&
-                    e.adaptation_id <= max_id && !e.consequence && !(e.source && e.source->signal),
+                    e.adaptation_id <= detail::max_count && !e.consequence && !(e.source && e.source->signal),
                 "Expected enabled adaptation with an increasing ID and no signed consequence or "
                 "social signal");
     else if (learning && e.outcome)
-        require(expectation(e.label).observations < max_id, "Observation count limit reached");
+        require(expectation(e.label).observations < detail::max_count, "Observation count limit reached");
     auto trace = std::find_if(trace_order.begin(), trace_order.end(), [&](size_t slot) {
         const auto &t = traces[slot];
         return t.key == e.label && t.location == e.location && t.other_id == e.other_id;

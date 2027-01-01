@@ -4,13 +4,12 @@ from math import ceil
 from sys import float_info
 from typing import NamedTuple
 
-from ._snapshot import _identifier
+from ._snapshot import _MAX_COUNT, _identifier
 from .emotion import _unit
 from .memory import _SOCIAL_STIMULUS, Experience, _remember
 from .physiology import valid
 
 _LIMIT = 64
-_MAX_COUNT = 2**53 - 1
 
 
 @dataclass(frozen=True, slots=True)

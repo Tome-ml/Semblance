@@ -44,5 +44,5 @@ class TaskPerformance(unittest.TestCase):
             e = Emotion(arousal=load, fear=load, distress=load, anger=load)
             result = performance(Personality(agency=c), a, e, p, r, load, 1 - 2 * ease, body)
             self.assertTrue(all(0 <= v <= 1 for v in vars(result).values()))
-        for bad in (-0.1, 1.1, float("nan"), float("inf")):
+        for bad in (True, False, -0.1, 1.1, float("nan"), float("inf")):
             self.assertRaises(ValueError, performance, Personality(), a, e, bad, 0.5, 0.5)

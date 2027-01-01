@@ -86,7 +86,7 @@ Preferences Preferences::restore(std::string_view bytes) {
     Reader in(bytes, "SP01");
     double rate;
     in(rate);
-    const auto count = in.number((1ULL << 53) - 1);
+    const auto count = in.number(detail::max_count);
     check(in.data.size() % 8 == 0);
     Preferences p(in.data.size() / 8, rate);
     p.observations = count;
@@ -107,7 +107,7 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
     auto limit = in.number(SIZE_MAX);
     bool decay;
     in(decay);
-    auto token = in.number((1ULL << 53) - 1);
+    auto token = in.number(detail::max_count);
     std::vector<std::string> choices;
     for (auto n = in.number(in.data.size() / 8); n; --n)
         in(choices.emplace_back());
@@ -354,7 +354,7 @@ Character Character::restore(std::string_view bytes) {
         in(imported);
         if (imported) {
             c.import_count = in.number(count);
-            c.import_id = in.number(max_id);
+            c.import_id = in.number(detail::max_count);
             check(c.import_count || c.import_id);
         }
     }
@@ -379,7 +379,7 @@ Character Character::restore(std::string_view bytes) {
         visits.last = c.history.size();
         ++visits.count;
         if (revision >= 5) {
-            event.adaptation_id = in.number(max_id);
+            event.adaptation_id = in.number(detail::max_count);
             if (event.adaptation_id) {
                 check(identifier(event.label) && event.time >= 0 && !event.consequence);
                 if (n <= local) {
@@ -518,7 +518,6 @@ Character Character::restore(std::string_view bytes) {
         c.people.reserve(size);
         double previous = 0;
         uint64_t total = 0;
-        constexpr uint64_t maximum = (1ULL << 53) - 1;
         for (auto n = size; n; --n) {
             Relationship r;
             in(r.other_id, r.last_time.emplace(), r.last_witnessed_recipient);
@@ -528,7 +527,7 @@ Character Character::restore(std::string_view bytes) {
             previous = *r.last_time;
             for (auto channel : {&r.direct, &r.witnessed}) {
                 auto &a = *channel;
-                a.count = in.number(maximum);
+                a.count = in.number(detail::max_count);
                 evidence_io(in, a);
                 check(a.exposure >= 0 && a.exposure <= a.count &&
                       bool(a.exposure) == bool(a.count) && a.reliability >= 0 &&
@@ -553,7 +552,7 @@ Character Character::restore(std::string_view bytes) {
                 }
             }
             auto observations = r.direct.count + r.witnessed.count;
-            check(observations && observations <= maximum &&
+            check(observations && observations <= detail::max_count &&
                   bool(r.witnessed.count) == r.last_witnessed_recipient.has_value());
             if (auto &target = r.last_witnessed_recipient)
                 check(identifier(*target) && *target != r.other_id && *target != c.identity);
@@ -567,7 +566,7 @@ Character Character::restore(std::string_view bytes) {
     }
     if (revision >= 5) {
         in(c.adapting, c.adaptation_time);
-        c.last_id = in.number(max_id);
+        c.last_id = in.number(detail::max_count);
         check(c.adaptation_time >= 0 && latest <= c.last_id &&
               (c.last_id || ((revision >= 6 || c.adapting) && c.adaptation_time == 0)));
         if (first || local <= retained)

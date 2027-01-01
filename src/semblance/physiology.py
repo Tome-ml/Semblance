@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import exp, isfinite, log
 from random import Random
 
-from ._snapshot import _finite
+from ._snapshot import _finite, _text
 from .emotion import _unit as unit
 
 LN2 = log(2)
@@ -55,6 +55,13 @@ class Profile:
             rng.uniform(0.8, 1.2),
             recovery=rng.uniform(0.9, 1.1) * cls.recovery,
         )
+
+
+def _validate_body(now, demand, exertion):
+    if not _finite(now) or not valid(demand, 0, 1) or (
+        exertion is not None and not valid(exertion, 0, 1)
+    ):
+        raise ValueError("Invalid physiological time, demand or exertion")
 
 
 class Physiology:
@@ -126,14 +133,9 @@ class Physiology:
 
     def advance(self, now, demand=0.0, exertion=None, *, adjustment=0.0):
         """Apply demand and exertion over the elapsed interval. An earlier time resets the body."""
-        if (
-            not _finite(now)
-            or not valid(demand, 0, 1)
-            or not valid(adjustment, -1, 1)
-            or exertion is not None
-            and not valid(exertion, 0, 1)
-        ):
-            raise ValueError("Invalid demand, time or adaptation")
+        _validate_body(now, demand, exertion)
+        if not valid(adjustment, -1, 1):
+            raise ValueError("Invalid adjustment")
         if self.time is None or now < self.time:
             return self.reset(now)
         dt = now - self.time
@@ -164,7 +166,7 @@ class Physiology:
         self.exertion = exertion
 
     def cue(self, now, intensity, familiarity=0.0, tendency=0.0):
-        if not (valid(intensity, -1, 1) and valid(familiarity, 0, 1) and valid(tendency, -1, 1)):
+        if not (_finite(now) and valid(intensity, -1, 1) and valid(familiarity, 0, 1) and valid(tendency, -1, 1)):
             raise ValueError("Invalid external cue")
         if self.time != now:
             self.advance(now)
@@ -205,7 +207,7 @@ class Measurement:
         if (
             not _finite(self.time)
             or not valid(self.excess, 0, 1)
-            or not isinstance(self.context, str)
+            or not _text(self.context)
             or not 0 < len(self.context) <= 64
             or any(
                 type(flag) is not bool

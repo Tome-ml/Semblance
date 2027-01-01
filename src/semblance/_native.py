@@ -3,24 +3,23 @@
 import json
 from collections.abc import Iterable
 from dataclasses import replace
-from sys import maxsize
 
 import _semblance_native as _core
 
 from ._backend import _Owner
-from ._snapshot import _check_revision, _identifier, _name, _ordered
+from ._snapshot import _MAX_COUNT, _check_revision, _identifier, _memory_limit, _name, _text, _ordered
 from .actions import Action as _Action
 from .actions import ActionEvaluation, Goal, _restore_goals
 from .adaptation import Adaptation, _Adaptation
 from .character import Character as _Character
-from .character import CharacterState
+from .character import CharacterState, _validate_channel
 from .decisions import Decision
 from .emotion import Emotion
 from .learning._native import OutcomeLearner
 from .learning.expectations import Expectation
 from .memory import Experience, SocialSignal
 from .personality import Personality
-from .physiology import Measurement, Physiology, Profile, valid
+from .physiology import Measurement, Physiology, Profile, _validate_body, valid
 from .social import (
     Interaction,
     Relationship,
@@ -76,7 +75,7 @@ class _Body(Physiology):
     def advance(self, now, demand=0.0, exertion=None, *, adjustment=0.0):
         if not valid(adjustment, -1, 1):
             raise ValueError("Invalid adjustment")
-        _validate_body(demand, exertion)
+        _validate_body(now, demand, exertion)
         self._core.advance_profile(now, demand, exertion, adjustment)
 
     def cue(self, now, intensity, familiarity=0.0, tendency=0.0):
@@ -103,10 +102,8 @@ class Character(_Owner, _Character):
         relationship_limit: int = 64,
         adaptation: bool = False,
     ):
-        if memory_limit is not None and (
-            type(memory_limit) is not int or not 1 <= memory_limit <= maxsize
-        ):
-            raise ValueError("memory_limit must be a positive integer or None")
+        if memory_limit is not None:
+            _memory_limit(memory_limit)
         if type(adaptation) is not bool:
             raise ValueError("Expected a boolean adaptation flag")
         self._core = _core.State(
@@ -249,7 +246,7 @@ class Character(_Owner, _Character):
     def resolve_adaptation(self, event_id: int, time_seconds: float, adverse: bool) -> None:
         if (
             type(event_id) is not int
-            or not 0 < event_id < 2**53
+            or not 0 < event_id <= _MAX_COUNT
             or type(time_seconds) not in (int, float)
             or type(adverse) is not bool
         ):
@@ -270,6 +267,7 @@ class Character(_Owner, _Character):
             self._core.import_adaptation(state)
 
     def expectation(self, label: str, *, witnessed: bool = False) -> Expectation:
+        _validate_channel(label, witnessed)
         return self._core.expectation(label, witnessed)
 
     def learn(
@@ -281,10 +279,9 @@ class Character(_Owner, _Character):
         retention: float = 1.0,
         weight: float = 1.0,
     ) -> Expectation:
+        _validate_channel(label, witnessed)
         if (
-            not isinstance(label, str)
-            or type(adverse) is not bool
-            or type(witnessed) is not bool
+            type(adverse) is not bool
             or not valid(retention, 0, 1)
             or not valid(weight, 0, 1)
         ):
@@ -301,8 +298,8 @@ class Character(_Owner, _Character):
     def advance_physiology(
         self, now: float, demand: float = 0.0, exertion: float | None = None
     ) -> None:
+        _validate_body(now, demand, exertion)
         if self.physiology is not None:
-            _validate_body(demand, exertion)
             self._core.advance_body(now, demand, exertion)
 
     def advance(
@@ -314,14 +311,11 @@ class Character(_Owner, _Character):
         physiological_demand: float | None = None,
         exertion: float | None = None,
     ) -> None:
-        if self.physiology is not None:
-            _validate_body(
-                demand if physiological_demand is None else physiological_demand, exertion
-            )
+        _validate_body(time_seconds, demand if physiological_demand is None else physiological_demand, exertion)
         self._core.advance(time_seconds, recovery_rate, demand, physiological_demand, exertion)
 
     def context(self, key: str, now: float, demand: float) -> tuple[float, float]:
-        if not isinstance(key, str):
+        if not _text(key):
             raise ValueError("Invalid context observation")
         return self._core.context(key, now, demand)
 
@@ -331,6 +325,8 @@ class Character(_Owner, _Character):
     def respond(
         self, event: Experience, *, recall: bool = True, expectation: Expectation | None = None
     ) -> Decision:
+        if type(recall) is not bool:
+            raise ValueError("Expected a boolean recall flag")
         if not isinstance(event, Experience):
             raise TypeError("respond expects an Experience")
         if self.learning and expectation is not None:
@@ -354,6 +350,8 @@ class Character(_Owner, _Character):
     def receive(
         self, signal: SocialSignal, *, recall: bool = True, expectation: Expectation | None = None
     ) -> Decision | None:
+        if type(recall) is not bool:
+            raise ValueError("Expected a boolean recall flag")
         if not isinstance(signal, SocialSignal) or (
             expectation is not None and not isinstance(expectation, Expectation)
         ):
@@ -395,11 +393,6 @@ class Character(_Owner, _Character):
 
     def _replay_options(self):
         return self._core.replay_options()
-
-
-def _validate_body(demand, exertion):
-    if not valid(demand, 0, 1) or (exertion is not None and not valid(exertion, 0, 1)):
-        raise ValueError("Invalid demand or exertion")
 
 
 for _method_name, _method in vars(Character).items():

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from sys import maxsize
 from types import MappingProxyType
 
-from ._snapshot import _check, _checksum, _name, _number, _ordered, _Reader, _Writer
+from ._snapshot import _check, _checksum, _memory_limit, _name, _number, _ordered, _Reader, _Writer
 from .learning.outcomes import OutcomeLearner
 
 type NamedValues = Mapping[str, float] | Iterable[tuple[str, float]]
@@ -35,12 +35,6 @@ def _bounds(bounds):
             _name(name)
             result[name] = _number(low), _number(high)
     return result
-
-
-def _memory_limit(limit):
-    if type(limit) is not int or not 1 <= limit <= maxsize:
-        raise ValueError("Expected a positive observation limit")
-    return limit
 
 
 @dataclass(frozen=True, slots=True, init=False)

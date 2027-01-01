@@ -7,7 +7,7 @@ from sys import maxsize
 
 from .._backend import _Owner
 from .._snapshot import _check as _check_snapshot
-from .._snapshot import _checksum, _name, _ordered, _Reader, _Writer
+from .._snapshot import _checksum, _MAX_COUNT, _memory_limit, _name, _ordered, _Reader, _Writer
 from .preferences import _choices
 
 
@@ -222,8 +222,9 @@ class OutcomeLearner(_Owner):
     decay = property(lambda self: self._decay)
 
     def _configure(self, choices, limit, decay, *, legacy=False):
-        if type(limit) is not int or not 1 <= limit <= maxsize or type(decay) is not bool:
-            raise ValueError("Invalid memory limit or decay flag")
+        _memory_limit(limit)
+        if type(decay) is not bool:
+            raise ValueError("Expected a boolean decay flag")
         self._choices = _choices(choices, legacy=legacy)
         self._limit = limit
         self._decay = decay
@@ -280,7 +281,9 @@ class OutcomeLearner(_Owner):
             return self._choices
         _ordered(available)
         keys = tuple(available)
-        if not keys or any(type(key) is not str for key in keys):
+        for key in keys:
+            _name(key, legacy=True)
+        if not keys:
             raise ValueError("Expected named available choices")
         return keys
 
@@ -323,7 +326,7 @@ class OutcomeLearner(_Owner):
 
     def _validate_record(self, choice, consequence, context):
         self._context(context)
-        if type(choice) is not str or choice not in self._choices or self._token >= 2**53 - 1:
+        if type(choice) is not str or choice not in self._choices or self._token >= _MAX_COUNT:
             raise ValueError("Invalid choice, context or observation count")
         if consequence is not None:
             _check(consequence)
@@ -416,7 +419,7 @@ class OutcomeLearner(_Owner):
     def _from_binary(cls, data: bytes) -> "OutcomeLearner":
         magic = b"SO02" if data.startswith(b"SO02") else b"SO01"
         reader = _Reader(data, magic)
-        limit, decay, token = reader.number(maxsize), reader.flag(), reader.number(2**53 - 1)
+        limit, decay, token = reader.number(maxsize), reader.flag(), reader.number(_MAX_COUNT)
         choices = [reader.text() for _ in reader.rows()]
         contexts = []
         for _ in reader.rows(limit):
@@ -499,7 +502,7 @@ class OutcomeLearner(_Owner):
             if (
                 version not in ("SO01", "SO02")
                 or type(token) is not int
-                or not 0 <= token < 2**53
+                or not 0 <= token <= _MAX_COUNT
                 or max(len(contexts), len(pending)) > limit
             ):
                 raise ValueError("Invalid outcome snapshot")
