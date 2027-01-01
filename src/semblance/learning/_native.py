@@ -14,6 +14,9 @@ class OutcomeLearner(_Outcomes):
         self._configure(choices, memory_limit, decay)
         self._core = _core.Outcomes(self._choices, memory_limit, decay)
 
+    def __copy__(self):
+        return self._from_core(self._core.copy())
+
     def _context(self, context):
         # The SDK checks existing context keys against its own snapshot
         _name(context, shared=True, legacy=True)

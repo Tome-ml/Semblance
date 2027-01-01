@@ -1,5 +1,6 @@
 from collections import deque
 from collections.abc import Iterable, Mapping
+from copy import copy
 from dataclasses import dataclass
 from sys import maxsize
 from types import MappingProxyType
@@ -74,11 +75,21 @@ class Agent:
                 raise ValueError("Initial value outside its bounds")
         self._events = deque(maxlen=_memory_limit(memory_limit))
         self._position = None
-        self._learner = None
-        if learner is not None:
-            if not isinstance(learner, OutcomeLearner):
-                raise TypeError("Expected an OutcomeLearner")
-            self._learner = OutcomeLearner.restore(learner.save())
+        if learner is not None and not isinstance(learner, OutcomeLearner):
+            raise TypeError("Expected an OutcomeLearner")
+        self._learner = copy(learner)
+
+    def __copy__(self):
+        agent = type(self).__new__(type(self))
+        agent._state = self._state.copy()
+        agent._bounds = self._bounds.copy()
+        agent._events = self._events.copy()
+        agent._position = self._position
+        agent._learner = copy(self._learner)
+        return agent
+
+    def __deepcopy__(self, memo):
+        return self.__copy__()
 
     @property
     def learner(self) -> OutcomeLearner | None:

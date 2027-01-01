@@ -31,6 +31,11 @@ class Agent(_Agent):
             )
         )
 
+    def __copy__(self):
+        agent = type(self).__new__(type(self))
+        agent._attach(self._core.copy())
+        return agent
+
     def _attach(self, core):
         self._core = core
         learner = core.learner

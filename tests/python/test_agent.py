@@ -2,6 +2,7 @@ import math
 import pickle
 import sys
 import unittest
+from copy import copy, deepcopy
 from struct import pack
 
 from semblance import Agent, Character, Observation, OutcomeLearner, backend
@@ -193,6 +194,43 @@ class Agents(unittest.TestCase):
         view.resolve(4, 1)
         self.assertEqual(view.predict("new").feedback, 1)
         self.assertIsNone(agent.learner.predict("new").feedback)
+
+    def test_copies_own_transitions_and_pending_feedback(self):
+        source = OutcomeLearner(["z", "a"], memory_limit=2, decay=True)
+        source.record("z", -0.5, "z")
+        source.record("a", 0.25, "a")
+        old = source.record("z", context="z")
+        latest = source.record("z", context="z")
+        saved = source.save_bytes()
+        agent = Agent({"x": 1}, bounds={"x": (0, 2)}, learner=source, memory_limit=2)
+        event = Observation("first", {"x": 1}, 2)
+        agent.observe(event)
+        for duplicate in (copy, deepcopy):
+            other = duplicate(agent)
+            self.assertEqual(other.save(), agent.save())
+            self.assertRaises(ValueError, other.increment, "x", 2)
+            other.increment("x", 1)
+            other.observe(Observation("second", position=3))
+            other.observe(Observation("third"))
+            self.assertEqual(agent.recall(), (event,))
+            self.assertEqual(agent.get("x"), 1)
+            self.assertEqual(agent.position, 2)
+            for model in (duplicate(source), other.learner):
+                self.assertEqual(model.save_bytes(), saved)
+                self.assertRaises(ValueError, model.resolve, old, math.nan)
+                model.resolve(latest, 1)
+                model.resolve(old, -1)
+                self.assertRaises(ValueError, model.resolve, old, 0)
+                self.assertEqual(model.predict("z").feedback, 1)
+                self.assertEqual(model.predict("z").evidence["z"], 1.95)
+                self.assertEqual(model.record("a", context="new"), latest + 1)
+                self.assertEqual(model.predict("a").observations, 0)
+                model.record("z", 0.5, "z")
+                self.assertEqual(source.save_bytes(), saved)
+                self.assertEqual(agent.learner.save_bytes(), saved)
+        agent.learner.resolve(old, 1)
+        source.resolve(old, -1)
+        self.assertNotEqual(agent.learner.predict("z").expected, source.predict("z").expected)
 
     def test_corrupt_snapshots(self):
         def sealed(payload):

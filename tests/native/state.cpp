@@ -47,6 +47,11 @@ static void check_agent() {
     agent.observe({"tie", {}, -1});
     agent.observe({"gap"});
     auto saved = agent.save();
+    auto independent = agent;
+    independent.learner()->resolve(token, -1);
+    independent.increment("x", -1);
+    independent.observe({"new"});
+    check(agent.save() == saved && independent.learner()->predict().feedback == -1);
     auto copy = Agent::restore(saved);
     check(copy.position() == -1 && !copy.latest()->position && copy.latest()->label == "gap");
     rejects([&] { copy.observe({"early", {}, -2}); });

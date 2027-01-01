@@ -11,6 +11,7 @@ NB_MODULE(_semblance_native, m) {
     nb::object forecast_type = nb::module_::import_("semblance").attr("Forecast");
     nb::class_<OutcomeLearner>(m, "Outcomes")
         .def(nb::init<std::vector<std::string>, size_t, bool>())
+        .def("copy", [](const OutcomeLearner &model) { return model; })
         .def("record", &OutcomeLearner::record)
         .def("resolve", &OutcomeLearner::resolve)
         .def("forget", &OutcomeLearner::forget)
@@ -60,6 +61,7 @@ NB_MODULE(_semblance_native, m) {
                               learner ? std::optional{*learner} : std::nullopt, limit);
              }),
              "initial"_a, "bounds"_a, "learner"_a.none(), "limit"_a)
+        .def("copy", [](const Agent &agent) { return agent; })
         .def("get", &Agent::get)
         .def("inspect", &Agent::inspect)
         .def("update", &Agent::update)

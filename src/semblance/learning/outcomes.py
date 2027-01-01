@@ -1,6 +1,6 @@
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from math import exp, log, log1p
 from sys import maxsize
@@ -234,6 +234,22 @@ class OutcomeLearner(_Owner):
         self._contexts: dict[str, _Context] = {}
         self._pending: dict[int, tuple[str, str]] = {}
         self._token = 0
+
+    def __copy__(self):
+        model = type(self).__new__(type(self))
+        model._choices = self._choices
+        model._limit = self._limit
+        model._decay = self._decay
+        model._token = self._token
+        model._pending = self._pending.copy()
+        model._contexts = {}
+        for key, state in self._contexts.items():
+            traces = {
+                choice: replace(trace, transitions=trace.transitions.copy())
+                for choice, trace in state.traces.items()
+            }
+            model._contexts[key] = replace(state, traces=traces)
+        return model
 
     def __setstate__(self, state):
         # Python pickles through 0.9.1 stored the configuration under public names
