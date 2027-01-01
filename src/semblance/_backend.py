@@ -1,21 +1,22 @@
 def _select():
     import os
-    from importlib.util import find_spec
 
     requested = os.environ.get("SEMBLANCE_BACKEND", "auto")
     if requested == "python":
         return requested
     if requested not in ("auto", "native"):
         raise ValueError("Set SEMBLANCE_BACKEND to auto, python or native")
-    if find_spec("_semblance_native") is None:
+    try:
+        import _semblance_native as extension
+    except ModuleNotFoundError as error:
+        if error.name != "_semblance_native":
+            raise
         if requested == "native":
             raise ImportError(
                 "Native Semblance is unavailable. Install the matching native wheel or select SEMBLANCE_BACKEND=python"
-            )
+            ) from error
         return "python"
     from pathlib import Path
-
-    import _semblance_native as extension
 
     # A checkout can shadow an older installed wheel
     root = Path(__file__).resolve().parents[1]
@@ -29,9 +30,12 @@ def _select():
         from importlib.metadata import version
 
         expected = version("tome-ml-semblance")
-    if getattr(extension, "version", None) != expected or not all(
-        callable(getattr(extension, name, None))
-        for name in ("Agent", "Outcomes", "evaluate_actions", "bind_character")
+    if (
+        getattr(extension, "version", None) != expected
+        or not callable(getattr(extension, "Agent", None))
+        or not callable(getattr(extension, "bind_character", None))
+        or not callable(getattr(extension, "evaluate_actions", None))
+        or not hasattr(getattr(extension, "Outcomes", None), "pending_feedback")
     ):
         raise ImportError(
             f"Incompatible Semblance extension. Install version {expected} or select SEMBLANCE_BACKEND=python"

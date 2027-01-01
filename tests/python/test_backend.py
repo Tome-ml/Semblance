@@ -99,6 +99,12 @@ for name in semblance.__all__:
             extension.write_text('version = "0.0"')
             check("native", "Incompatible Semblance")
             check("auto", "Incompatible Semblance")
+            if semblance.backend == "native":
+                import _semblance_native
+
+                extension.write_text(f"version = {_semblance_native.version!r}")
+                check("native", "Incompatible Semblance")
+                check("auto", "Incompatible Semblance")
             extension.write_text('raise RuntimeError("initialization failed")')
             check("python")
             check("auto", "initialization failed")
@@ -176,10 +182,18 @@ assert "semblance.character" not in sys.modules
         sample = Measurement(1, "gate", 0.3, True)
         actor.measure(sample)
         body = deepcopy(actor.physiology)
+        self.assertEqual(body.snapshot(), actor.physiology.snapshot())
+        self.assertEqual(body.pending, sample)
+        self.assertEqual(body.last_sample, actor.physiology.last_sample)
         self.assertEqual(body.previous, {"gate": sample})
         body.reset()
         self.assertEqual(actor.physiology.previous, {"gate": sample})
         self.assertEqual(actor.physiology.pending, sample)
+        actor.advance(2, demand=0.7, exertion=0.5)
+        detached = pickle.loads(pickle.dumps(actor.physiology))
+        self.assertEqual(detached.snapshot(), actor.physiology.snapshot())
+        self.assertIsInstance(detached, semblance.Physiology)
+        self.assertFalse(hasattr(actor.physiology, "save"))
         if semblance.backend == "native":
             for owner, name, value in (
                 (actor, "character_id", "other"),

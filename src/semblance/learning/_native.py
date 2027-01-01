@@ -37,7 +37,7 @@ class OutcomeLearner(_Outcomes):
         self._core.resolve(token, consequence)
 
     def pending_feedback(self) -> tuple[tuple[int, str, str], ...]:
-        return tuple((t, *pair) for t, pair in self._core.pending().items())
+        return self._core.pending_feedback()
 
     def forget(self, context: str = "") -> bool:
         self._context(context)

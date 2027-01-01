@@ -59,12 +59,12 @@ nb::object Records::body_profile(const Profile &p) const {
     return api.attr("Profile")(p.resting, p.sensitivity, p.onset, p.recovery, p.strain, p.physical,
                                p.coupling);
 }
+nb::object Records::personality(const Personality &t) const {
+    return api.attr("Personality")(t.valence_sensitivity, t.arousal_sensitivity, t.half_life,
+                                   t.agency, t.affiliation, t.caution, t.social_susceptibility);
+}
 nb::object Records::inspect(const Character &c) const {
     auto s = c.inspect();
-    const auto &t = s.personality;
-    auto personality =
-        api.attr("Personality")(t.valence_sensitivity, t.arousal_sensitivity, t.half_life, t.agency,
-                                t.affiliation, t.caution, t.social_susceptibility);
     nb::object body = nb::none();
     if (s.physiology) {
         auto &b = *s.physiology;
@@ -75,7 +75,7 @@ nb::object Records::inspect(const Character &c) const {
                                   s.last_sample, s.pending ? measurement(*s.pending) : nb::none());
     }
     return api.attr("CharacterState")(
-        s.character_id, personality, s.time, mood(s.emotion), body, s.learning, s.recall_outcomes,
+        s.character_id, personality(s.personality), s.time, mood(s.emotion), body, s.learning, s.recall_outcomes,
         s.experience_count, s.retained, s.memory_limit ? nb::cast(s.memory_limit) : nb::none(),
         s.latest ? event(*s.latest) : nb::none(), nb::tuple(nb::cast(s.contexts)), goals(s.goals),
         records(s.relationships, [&](auto &r) { return relation(r); }), s.relationship_limit,

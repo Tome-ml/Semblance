@@ -8,6 +8,13 @@ nb::tuple StateAccess::configuration(const OutcomeLearner &model) {
     return nb::make_tuple(nb::tuple(nb::cast(model.choices)), model.limit, model.decay);
 }
 
+nb::tuple StateAccess::pending_feedback(const OutcomeLearner &model) {
+    return records(model.pending, [](const auto &entry) {
+        const auto &[token, pair] = entry;
+        return nb::make_tuple(token, pair.first, pair.second);
+    });
+}
+
 nb::tuple StateAccess::outcomes(const OutcomeLearner &model) {
     nb::object dict = nb::module_::import_("builtins").attr("dict");
     nb::dict contexts;
@@ -110,36 +117,29 @@ void StateAccess::bind(nb::class_<Character> &cls, const Records &r) {
                      return nb::none();
                  return nb::make_tuple(r.estimate(before), adverse, r.estimate(*after));
              })
-        .def("body",
-             [r](const Character &c, bool history) {
-                 auto &b = c.physiology.value();
-                 nb::dict previous;
-                 if (history)
-                     for (auto &m : c.samples)
-                         previous[nb::cast(m.context)] = r.measurement(m);
-                 nb::dict body;
-                 body["time"] = b.time;
-                 body["acute"] = b.acute;
-                 body["strain"] = b.strain;
-                 body["peak"] = b.peak;
-                 body["demand"] = b.demand;
-                 body["exertion"] = b.exertion;
-                 body["context"] = c.body_context.empty() ? nb::none() : nb::cast(c.body_context);
-                 body["last_sample"] = c.last_sample;
-                 body["pending"] = c.pending ? r.measurement(*c.pending) : nb::none();
-                 body["previous"] = previous;
-                 return body;
-             })
-        .def("configuration",
-             [r](const Character &c) {
-                 const auto &t = c.traits();
-                 return nb::make_tuple(
-                     c.id(),
-                     r.api.attr("Personality")(t.valence_sensitivity, t.arousal_sensitivity,
-                                               t.half_life, t.agency, t.affiliation, t.caution,
-                                               t.social_susceptibility),
-                     c.physiology ? r.body_profile(c.physiology->profile) : nb::none());
-             })
+        .def_prop_ro("body_time", [](const Character &c) { return c.physiology.value().time; })
+        .def_prop_ro("body_acute", [](const Character &c) { return c.physiology.value().acute; })
+        .def_prop_ro("body_strain", [](const Character &c) { return c.physiology.value().strain; })
+        .def_prop_ro("body_peak", [](const Character &c) { return c.physiology.value().peak; })
+        .def_prop_ro("body_demand", [](const Character &c) { return c.physiology.value().demand; })
+        .def_prop_ro("body_exertion", [](const Character &c) { return c.physiology.value().exertion; })
+        .def_prop_ro("body_context", [](const Character &c) {
+            return c.body_context.empty() ? nb::none() : nb::cast(c.body_context);
+        })
+        .def_prop_ro("body_last_sample", [](const Character &c) { return c.last_sample; })
+        .def_prop_ro("body_pending", [r](const Character &c) {
+            return c.pending ? r.measurement(*c.pending) : nb::none();
+        })
+        .def_prop_ro("body_previous", [r](const Character &c) {
+            nb::dict previous;
+            for (const auto &m : c.samples)
+                previous[nb::cast(m.context)] = r.measurement(m);
+            return previous;
+        })
+        .def("configuration", [r](const Character &c) {
+            return nb::make_tuple(c.id(), r.personality(c.traits()),
+                                  c.physiology ? r.body_profile(c.physiology->profile) : nb::none());
+        })
         .def("replay_options",
              [](const Character &c) {
                  return nb::make_tuple(c.limit ? nb::cast(c.limit) : nb::none(), c.capacity,

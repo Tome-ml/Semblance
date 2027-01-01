@@ -65,13 +65,14 @@ class _Body(Physiology):
         raise AttributeError("Update the character through advance, measure, cue or reset")
 
     def __reduce__(self):
-        return Physiology, (self.profile,), self._core.body(True)
+        fields = (
+            "time", "acute", "strain", "peak", "demand", "exertion", "context",
+            "last_sample", "pending", "previous",
+        )
+        return Physiology, (self.profile,), {key: getattr(self, key) for key in fields}
 
     def __getattr__(self, key):
-        try:
-            return self._core.body(key == "previous")[key]
-        except KeyError:
-            raise AttributeError(key) from None
+        return getattr(self._core, "body_" + key)
 
     def reset(self, now=None):
         self._core.reset_body(now)

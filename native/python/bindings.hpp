@@ -53,6 +53,7 @@ struct Records {
     nb::object adapt(const Adaptation &a) const;
     nb::tuple goals(const std::vector<Goal> &items) const;
     nb::object measurement(const Measurement &m) const;
+    nb::object personality(const Personality &t) const;
     nb::object body_profile(const Profile &p) const;
     nb::object inspect(const Character &c) const;
     nb::object scores(const ActionEvaluation &value, nb::handle d, nb::handle items) const;
@@ -62,6 +63,7 @@ struct Records {
 namespace semblance {
 struct StateAccess {
     static nb::tuple configuration(const OutcomeLearner &model);
+    static nb::tuple pending_feedback(const OutcomeLearner &model);
     static nb::tuple outcomes(const OutcomeLearner &model);
     static OutcomeLearner learner(nb::bytes data);
     static nb::tuple adaptation(const Character &c);

@@ -6,6 +6,11 @@ using namespace semblance::binding;
 
 static void bind_character();
 
+template <class T> static nb::bytes snapshot(const T &owner) {
+    const auto bytes = owner.save();
+    return nb::bytes(bytes.data(), bytes.size());
+}
+
 NB_MODULE(_semblance_native, m) {
     m.attr("version") = SEMBLANCE_VERSION;
     nb::object forecast_type = nb::module_::import_("semblance").attr("Forecast");
@@ -15,12 +20,8 @@ NB_MODULE(_semblance_native, m) {
         .def("record", &OutcomeLearner::record)
         .def("resolve", &OutcomeLearner::resolve)
         .def("forget", &OutcomeLearner::forget)
-        .def("save_bytes",
-             [](const OutcomeLearner &model) {
-                 auto bytes = model.save();
-                 return nb::bytes(bytes.data(), bytes.size());
-             })
-        .def("pending", &OutcomeLearner::pending_feedback)
+        .def("save_bytes", &snapshot<OutcomeLearner>)
+        .def("pending_feedback", &StateAccess::pending_feedback)
         .def("configuration", &StateAccess::configuration)
         .def("predict",
              [forecast_type](const OutcomeLearner &o, const std::string &context,
@@ -85,11 +86,7 @@ NB_MODULE(_semblance_native, m) {
         .def_prop_ro(
             "learner", [](Agent &agent) { return agent.learner(); },
             nb::rv_policy::reference_internal)
-        .def("save",
-             [](const Agent &agent) {
-                 auto bytes = agent.save();
-                 return nb::bytes(bytes.data(), bytes.size());
-             })
+        .def("save", &snapshot<Agent>)
         .def_static("restore",
                     [](nb::bytes data) { return Agent::restore({data.c_str(), data.size()}); });
     m.def("bind_character", &bind_character);
@@ -111,11 +108,7 @@ static void bind_character() {
                             body ? std::optional{profile(*body)} : std::nullopt, recall, capacity,
                             adapt);
        }))
-        .def("save",
-             [](const Character &c) {
-                 auto bytes = c.save();
-                 return nb::bytes(bytes.data(), bytes.size());
-             })
+        .def("save", &snapshot<Character>)
         .def_static(
             "restore",
             [](nb::bytes bytes) { return Character::restore({bytes.c_str(), bytes.size()}); })
