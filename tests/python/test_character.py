@@ -337,6 +337,18 @@ class Simulation(unittest.TestCase):
         self.assertEqual(actor.latest.external_prior, override)
         self.assertEqual(actor.replay(actor.memory, decisions=True), [choice])
 
+    def test_external_prior_leaves_local_evidence_in_its_own_channel(self):
+        actor = Character("a", learning=True, memory_limit=1)
+        actor.learn("cue", False, weight=0.5)
+        witnessed = actor.learn("cue", True, witnessed=True)
+        cue = Experience(1, "cue", 0, 0, True, weight=0.25, external_prior=Expectation(9, 10))
+        actor.respond(cue)
+        self.assertEqual(actor.expectation("cue"), Expectation(1, 2, 1.5))
+        actor = Character.restore(actor.save())
+        actor.observe(replace(cue, time_seconds=2, adverse_outcome=False))
+        self.assertEqual(actor.expectation("cue"), Expectation(1, 3, 2.5))
+        self.assertEqual(actor.expectation("cue", witnessed=True), witnessed)
+
     def test_invalid_prior_does_not_consume_an_event(self):
         actor = Character("a", learning=True, physiology=Profile())
         actor.advance(0)

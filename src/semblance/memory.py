@@ -150,9 +150,10 @@ class Memory:
         return familiarity, residual
 
     def recall(self, event: Experience) -> tuple[float, float, float, float]:
-        when, count, impact, evidence, feeling = self._traces.get(
-            event.memory_key, (event.time_seconds, 0.0, 0.0, 0.0, 0.0)
-        )
+        trace = self._traces.get(event.memory_key)
+        if trace is None:
+            return 0.0, 0.0, 0.0, 0.0
+        when, count, impact, evidence, feeling = trace
         decay = 0.5 ** ((event.time_seconds - when) / _TRACE_HALF_LIFE)
         return count * decay, impact * decay, evidence * decay, feeling * decay
 

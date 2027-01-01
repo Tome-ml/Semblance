@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from sys import float_info
 
-from ._snapshot import _MAX_COUNT, _identifier, _name, _ordered, _text
+from ._snapshot import _identifier, _name, _ordered, _text
 from .actions import (
     _GOAL_LIMIT,
     Action,
@@ -585,13 +585,17 @@ class Character:
             if adaptation is None:
                 raise ValueError("Enable adaptation before submitting tagged events or feedback")
             adaptation.validate(event)
-        learned = self.expectation(event.label)
-        prior = prior if self.learning and prior is not None else learned
-        learn_outcome = self.learning and not tag and event.adverse_outcome is not None
-        if learn_outcome and learned.observations >= _MAX_COUNT:
-            raise ValueError("Observation count limit reached")
+        # An external prior affects the response but never replaces local evidence
+        key = event.label, False
+        learned = self._expectations.get(key, _NEUTRAL)
+        if not self.learning or prior is None:
+            prior = learned
+        posterior = None
+        if self.learning and not tag and event.adverse_outcome is not None:
+            posterior = learned.updated(event.adverse_outcome, 1.0, 1.0)
         trace = self._history.recall(event)
-        self.advance_physiology(event.time_seconds)
+        if self.physiology is not None:
+            self.advance_physiology(event.time_seconds)
         appraisal = None
         if decide:
             history = trace
@@ -610,8 +614,8 @@ class Character:
             )
         elif self.physiology is not None:
             self.physiology.cue(event.time_seconds, event._cue())
-        if learn_outcome:
-            self.learn(event.label, event.adverse_outcome)
+        if posterior is not None:
+            self._expectations[key] = posterior
         emotion = self._state.respond(event, before, appraisal, prior if self.learning else None)
         self._history.record(event, trace, learning=self.learning)
         if tag:

@@ -150,7 +150,7 @@ Appraisal Character::appraise(const Experience &e, const Expectation &prior, dou
             -impact / (1 + evidence)};
 }
 
-Emotion Character::record(const Experience &e, const Expectation &prior, Appraisal *a,
+Emotion Character::record(const Experience &e, std::optional<Expectation> external, Appraisal *a,
                           bool use_memory) {
     validate(e);
     require(count != UINT64_MAX, "Experience count limit reached");
@@ -161,9 +161,13 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
                     !(e.source && e.source->signal),
                 "Expected enabled adaptation with an increasing ID and no signed consequence or "
                 "social signal");
-    else if (learning && e.outcome)
-        require(expectation(e.label).observations < detail::max_count,
-                "Observation count limit reached");
+    const auto learned = expectation(e.label);
+    const auto &prior = learning && external                      ? *external
+                        : learning && e.source && e.source->prior ? *e.source->prior
+                                                                  : learned;
+    std::optional<Expectation> posterior;
+    if (learning && !e.adaptation_id && e.outcome)
+        posterior = learned.updated(*e.outcome);
     auto trace = std::find_if(trace_order.begin(), trace_order.end(), [&](size_t slot) {
         const auto &t = traces[slot];
         return t.key == e.label && t.location == e.location && t.other_id == e.other_id;
@@ -209,12 +213,11 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
     auto value = e.consequence;
     if (e.adaptation_id)
         adapt(e.label, e.adaptation_id, e.time, e.weight, e.outcome);
-    if (e.outcome && !e.adaptation_id) {
-        if (learning)
-            learn(e.label, *e.outcome);
-        else
-            value = *e.outcome ? -1. : 0.;
-    } else if (!value && e.valence)
+    if (posterior)
+        beliefs[false].insert_or_assign(e.label, *posterior);
+    else if (e.outcome && !e.adaptation_id)
+        value = *e.outcome ? -1. : 0.;
+    else if (!value && e.valence)
         feeling -= e.weight * std::clamp(e.valence, -1., 1.);
     if (value) {
         impact -= e.weight * *value;
@@ -241,7 +244,10 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
     next.feeling = feeling;
     std::rotate(trace, trace + 1, trace_order.end());
     history.push_back(e); // The input may alias the event about to be evicted
-    if (e.source)
+    if (learning && external)
+        history.back().source = std::make_shared<const ExperienceSource>(
+            ExperienceSource{e.source ? e.source->signal : std::nullopt, external});
+    else if (e.source)
         history.back().source = std::make_shared<const ExperienceSource>(*e.source);
     if (limit && history.size() > limit)
         history.pop_front();
@@ -252,24 +258,14 @@ Emotion Character::record(const Experience &e, const Expectation &prior, Apprais
 }
 
 Emotion Character::observe(const Experience &e) {
-    const auto prior =
-        learning && e.source && e.source->prior ? *e.source->prior : expectation(e.label);
-    return record(e, prior, nullptr, false);
+    return record(e, {}, nullptr, false);
 }
 
 Decision Character::respond(const Experience &e, bool use_memory,
                             std::optional<Expectation> external) {
     require(!external || external->consistent());
-    const auto prior = learning && external                      ? *external
-                       : learning && e.source && e.source->prior ? *e.source->prior
-                                                                 : expectation(e.label);
     Appraisal appraisal;
-    const auto state = record(e, prior, &appraisal, use_memory);
-    if (learning && external) {
-        auto &source = history.back().source;
-        source = std::make_shared<const ExperienceSource>(
-            ExperienceSource{source ? source->signal : std::nullopt, external});
-    }
+    const auto state = record(e, external, &appraisal, use_memory);
     return tendencies(appraisal, state);
 }
 

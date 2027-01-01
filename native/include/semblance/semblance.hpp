@@ -510,7 +510,7 @@ private:
     static void validate(const Experience &);
     Appraisal appraise(const Experience &, const Expectation &, double mass, double impact,
                        double evidence, double feeling);
-    Emotion record(const Experience &, const Expectation &, Appraisal *, bool recall);
+    Emotion record(const Experience &, std::optional<Expectation>, Appraisal *, bool recall);
 };
 
 struct Preference {
