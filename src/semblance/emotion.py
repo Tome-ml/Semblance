@@ -95,15 +95,15 @@ class EmotionalState:
         scale = 1 + _PRIOR_GAIN * (prior.probability - 0.5) if prior is not None else 1.0
         scale *= experience.weight
         gain = appraisal.gain() if appraisal else 1.0
-        valence = (
-            before.valence
-            + float(experience.valence_delta) * self.personality.valence_sensitivity * (scale * gain)
+        traits = self.personality
+        valence = before.valence + float(experience.valence_delta) * traits.valence_sensitivity * (
+            scale * gain
         )
         if appraisal and experience.arousal_delta > 0:
             gain = appraisal.gain(arousal=True)
         arousal = self._arousal(
             before.arousal,
-            float(experience.arousal_delta) * self.personality.arousal_sensitivity * (scale * gain),
+            float(experience.arousal_delta) * traits.arousal_sensitivity * (scale * gain),
         )
         valence = max(-1.0, min(1.0, valence))
         fear, anger, distress = before.fear, before.anger, before.distress
