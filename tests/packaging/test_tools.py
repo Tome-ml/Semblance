@@ -1,7 +1,11 @@
+import contextlib
+import io
+import runpy
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -52,6 +56,24 @@ class DeveloperTools(unittest.TestCase):
         self.assertIn("60s  Alice  Martin recommends defer", broken)
         self.assertIn("720s  Robert  trust +0.000", broken)
         self.assertEqual(broken.count("Martin recommends"), 2)
+
+    def test_play_exits_cleanly_on_interrupt(self):
+        def interrupted():
+            raise KeyboardInterrupt
+            yield
+
+        for name in ("court", "harbor"):
+            demo = str(ROOT / f"examples/{name}.py")
+            with (
+                self.subTest(name),
+                patch.object(sys, "argv", [demo, "--play"]),
+                patch.object(sys, "stdin", interrupted()),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                try:
+                    runpy.run_path(demo, run_name="__main__")
+                except KeyboardInterrupt:
+                    self.fail("Ctrl+C escaped the example")
 
     def test_benchmark_runs_without_a_dataset(self):
         command = [sys.executable, ROOT / "benchmarks/benchmark.py", "--npcs", "2", "--ticks"]
