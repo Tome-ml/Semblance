@@ -67,7 +67,10 @@ class Observation:
 
 
 class Agent(_Owner):
-    """Own named state and optionally a private copy of an outcome learner."""
+    """Store host-defined values independently of retained observations.
+
+    The agent owns a copy of any supplied learner. Resolve its tokens on that copy.
+    """
 
     def __init__(
         self,
@@ -115,7 +118,7 @@ class Agent(_Owner):
         return self._position
 
     def observe(self, event: Observation) -> None:
-        """Remember an observation without changing state or recording feedback."""
+        """Remember an observation without changing named values or recording feedback."""
         if type(event) is not Observation:
             raise TypeError("Expected an Observation")
         if (
@@ -179,6 +182,7 @@ class Agent(_Owner):
         self._state.update(changes)
 
     def save(self) -> bytes:
+        """Save retained observations and state, including the agent's own learner."""
         history = self.memory_limit != 1 or (not self._events and self._position is not None)
         out = _Writer(b"AG02" if history else b"AG01")
         out.number(len(self._state))
@@ -213,6 +217,7 @@ class Agent(_Owner):
 
     @classmethod
     def restore(cls, data: bytes) -> "Agent":
+        """Resume a Python or C++ agent snapshot with the selected backend."""
         if not isinstance(data, bytes):
             raise TypeError("Agent.restore expects snapshot bytes")
         history = data.startswith(b"AG02")

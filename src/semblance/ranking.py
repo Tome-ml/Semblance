@@ -40,7 +40,7 @@ def evaluate_actions(
 ) -> Ranking:
     """Rank host utilities without recording a choice. None excludes an action.
 
-    Influence adds that many utility units times the predicted choice probability.
+    Each score adds influence times the predicted choice probability to the utility.
     """
     if learner is not None and not isinstance(learner, OutcomeLearner):
         raise TypeError("Expected an OutcomeLearner")

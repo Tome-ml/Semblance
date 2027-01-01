@@ -40,6 +40,7 @@ struct Appraisal {
     }
 };
 
+// Tendencies describe the character's response before the host selects an action
 struct Decision {
     Appraisal appraisal;
     Emotion emotion;
@@ -229,6 +230,7 @@ public:
     double triangular(double radius);
 };
 
+// The latest feedback stays separate from expected until the next choice in this context
 struct Forecast {
     std::map<std::string, double> probabilities, evidence;
     std::map<std::string, std::optional<double>> expected;
@@ -239,7 +241,7 @@ struct Forecast {
 };
 
 struct Ranking;
-// A missing utility excludes the action. Ties follow input order.
+// Missing utilities exclude actions and ties follow input order
 using Utilities = std::vector<std::pair<std::string, std::optional<double>>>;
 
 class OutcomeLearner {
@@ -311,6 +313,7 @@ struct Ranking {
     std::vector<UtilityScore> ranked() const;
 };
 
+// Rank host utilities without recording a choice or requiring a Character
 Ranking evaluate_actions(const Utilities &utilities, const OutcomeLearner *learner = nullptr,
                          const std::string &context = {}, double influence = 0);
 
@@ -330,10 +333,12 @@ public:
     double get(const std::string &name) const;
     void set(const std::string &name, double value) { update({{name, value}}); }
     void increment(const std::string &name, double delta) { update({}, {{name, delta}}); }
-    // Each dimension may appear once across both lists. Rejection leaves all values intact.
+    // Each dimension may appear once across both lists
+    // Any failed change leaves the whole state intact
     void update(const NamedValues &assignments, const NamedValues &increments = {});
     std::map<std::string, double> inspect() const { return state; }
-    // Missing positions leave the last explicit position in effect. Ties use call order.
+    // Observations leave named values and the learner unchanged
+    // Explicit positions must be nondecreasing and ties follow call order
     void observe(Observation event);
     const std::optional<Observation> &latest() const { return last; }
     size_t memory_limit() const { return limit; }
@@ -341,6 +346,7 @@ public:
     // Removing observations leaves the last explicit position and learner intact
     size_t forget(std::string label);
     std::optional<double> position() const { return cursor; }
+    // Borrow the agent's own copy, or nullptr if no learner was supplied
     OutcomeLearner *learner() { return model ? &*model : nullptr; }
     const OutcomeLearner *learner() const { return model ? &*model : nullptr; }
     std::string save() const;
@@ -358,7 +364,6 @@ private:
 };
 
 // Detached state with times in simulation seconds
-// See Decision for tendencies
 struct CharacterState {
     std::string character_id;
     Personality personality;

@@ -315,6 +315,7 @@ class OutcomeLearner(_Owner):
         return keys
 
     def predict(self, context: str = "", available=None) -> Forecast:
+        """Forecast the next choice among available options without updating this context."""
         keys = self._available(context, available)
         probabilities, state = self._distribution(context, keys)
         if state is None:
@@ -395,7 +396,7 @@ class OutcomeLearner(_Owner):
             state.traces[choice].update(consequence, _PARAMETERS[self._decay][0])
 
     def _revision(self):
-        # Forgetting can leave gaps in the original clock. Never recycle a feedback token.
+        # Preserve gaps left by forgotten contexts to avoid reusing tokens
         states = self._contexts.values()
         latest = next(reversed(states)).token if states else 0
         if latest != self._token or (
@@ -405,6 +406,7 @@ class OutcomeLearner(_Owner):
         return "SO01"
 
     def save(self) -> str:
+        """Return a text snapshot. Use save_bytes() to exchange data with the SDK."""
         contexts = list(self._contexts.items())
         return self._encode(self._revision(), self._token, contexts, self._pending)
 
@@ -482,7 +484,7 @@ class OutcomeLearner(_Owner):
             (reader.number(token), [reader.text(), reader.text()]) for _ in reader.rows(limit)
         ]
         _check_snapshot(reader.pos == reader.end)
-        # Native maps use key order. Python evicts by the last recording token.
+        # Restore eviction order from recording tokens because native maps sort by key
         contexts.sort(key=lambda item: item[1].token)
         return cls._restore((magic.decode(), choices, limit, decay, token, contexts, pending))
 

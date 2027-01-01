@@ -17,6 +17,8 @@ for _record in (Action, ActionEvaluation, ActionScore, Goal, GoalContribution, S
 
 @dataclass(frozen=True)
 class Decision:
+    """A character's response and the tendencies used to score available actions."""
+
     appraisal: Appraisal
     emotion: Emotion
     self_preservation: float

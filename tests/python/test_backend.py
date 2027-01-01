@@ -131,7 +131,7 @@ from semblance import Agent, OutcomeLearner
 restored = pickle.loads({pickle.dumps(agent)!r})
 assert type(restored) is Agent and type(restored.learner) is OutcomeLearner
 assert restored.save() == {agent.save()!r}
-# The 0.10 reducer stored the bound restore method on the native class.
+# The 0.10 reducer stored the bound restore method on the native class
 from semblance._native_agent import Agent as LegacyAgent
 assert LegacyAgent.restore(restored.save()).save() == restored.save()
 learner = restored.learner

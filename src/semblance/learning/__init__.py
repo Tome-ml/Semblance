@@ -1,1 +1,1 @@
-"""Binary expectations and categorical choice predictions"""
+"""Online choice prediction and binary outcome expectations."""

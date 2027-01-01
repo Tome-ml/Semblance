@@ -140,7 +140,7 @@ class _ScoreField:
 
 @dataclass(frozen=True)
 class ActionScore:
-    """The score combines behavior (including bias), learning and two utilities.
+    """Break down a character's action score. The behavioral term includes bias.
 
     The learned term is probability times influence. Goal and social contributions
     are summed separately and each total is clamped to [-1, 1].

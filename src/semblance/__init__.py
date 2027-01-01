@@ -1,3 +1,5 @@
+"""Online choice prediction and optional character simulation for games."""
+
 from importlib import import_module as _import_module
 from typing import TYPE_CHECKING
 
@@ -42,7 +44,7 @@ if TYPE_CHECKING:
     from .social import Interaction as Interaction
     from .social import Relationship as Relationship
 
-# Keep the published pickle paths independent of the selected backend.
+# Keep the published pickle paths independent of the selected backend
 _restore_action.__module__ = _restore_owner.__module__ = __name__
 
 _EXPORTS = {
@@ -99,7 +101,7 @@ def __dir__():
     return sorted(globals().keys() | _EXPORTS.keys())
 
 
-# The extension imports Forecast during initialization.
+# The extension imports Forecast during initialization
 backend = _select()
 if backend == "native":
     _EXPORTS.update(

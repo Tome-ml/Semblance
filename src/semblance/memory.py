@@ -42,7 +42,7 @@ class SocialSignal:
 
 @dataclass(frozen=True)
 class Experience:
-    """An event timestamped in simulation seconds.
+    """A character event with emotional changes and a timestamp in simulation seconds.
 
     Supply a binary adverse_outcome or a signed consequence in [-1, 1]. Omit both
     for an unknown outcome. Experimental adaptation requires a printable ASCII
@@ -127,7 +127,7 @@ class Memory:
         self._contexts = {}
 
     def context(self, key: str, now: float, demand: float) -> tuple[float, float]:
-        """Return prior exposure without treating repeated polls as separate visits"""
+        """Return prior exposure without treating repeated polls as separate visits."""
         if not _valid_context(key) or not _finite(now) or not valid(demand, 0, 1):
             raise ValueError("Invalid context observation")
         latest = next(reversed(self._contexts), None)
