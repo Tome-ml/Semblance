@@ -26,11 +26,18 @@ class Backend(unittest.TestCase):
     def test_independent_learning_in_fresh_process(self):
         root = Path(semblance.__file__).resolve().parent.parent
         script = f"""
+import os
 import sys
 sys.path.insert(0, {str(root)!r})
+import semblance
+assert set(semblance.__all__) <= set(dir(semblance))
+assert "semblance.character" not in sys.modules
+os.environ["SEMBLANCE_BACKEND"] = "invalid-after-selection"
 from semblance import OutcomeLearner, PreferenceLearner, backend
 
 assert backend == {semblance.backend!r}
+assert OutcomeLearner is semblance.OutcomeLearner
+assert OutcomeLearner.restore.__doc__
 model = OutcomeLearner(["slow", "fast"])
 assert model.predict().probabilities == {{"slow": 0.5, "fast": 0.5}}
 token = model.record("fast")
@@ -49,6 +56,13 @@ for name in ("character", "memory", "personality", "emotion", "social", "physiol
     assert "semblance." + name not in sys.modules, name
 from semblance import Character, Experience
 assert Character("one").respond(Experience(0, "cue", 0, 0)).emotion.arousal == 0
+assert Character.restore.__doc__
+assert (Character.__module__ == "semblance._native") == (backend == "native")
+assert (Agent.__module__ == "semblance._native_agent") == (backend == "native")
+assert semblance.ActionScore.__module__ == "semblance.decisions"
+assert not hasattr(semblance, "unknown_export")
+for name in semblance.__all__:
+    assert getattr(semblance, name) is vars(semblance)[name]
 """
         subprocess.run([sys.executable, "-I", "-c", script], check=True)
 
@@ -88,6 +102,40 @@ assert Character("one").respond(Experience(0, "cue", 0, 0)).emotion.arousal == 0
             extension.write_text('raise RuntimeError("initialization failed")')
             check("python")
             check("auto", "initialization failed")
+            extension.write_text("import missing_extension_dependency")
+            for mode in ("auto", "native"):
+                check(mode, "missing_extension_dependency")
+
+    def test_agent_pickle_loads_without_the_extension(self):
+        model = OutcomeLearner(["slow", "fast"])
+        token = model.record("fast")
+        agent = semblance.Agent(learner=model)
+        agent.observe(semblance.Observation("sample", position=3))
+        root = Path(semblance.__file__).resolve().parent.parent
+        script = f"""
+import pickle
+import sys
+sys.path.insert(0, {str(root)!r})
+sys.modules["_semblance_native"] = None
+from semblance import Agent, OutcomeLearner
+
+restored = pickle.loads({pickle.dumps(agent)!r})
+assert type(restored) is Agent and type(restored.learner) is OutcomeLearner
+assert restored.save() == {agent.save()!r}
+# The 0.10 reducer stored the bound restore method on the native class.
+from semblance._native_agent import Agent as LegacyAgent
+assert LegacyAgent.restore(restored.save()).save() == restored.save()
+learner = restored.learner
+del restored
+learner.resolve({token}, 0.75)
+assert learner.predict().feedback == 0.75
+assert "semblance.character" not in sys.modules
+"""
+        subprocess.run(
+            [sys.executable, "-I", "-c", script],
+            env=dict(os.environ, SEMBLANCE_BACKEND="python"),
+            check=True,
+        )
 
     def test_replay_uses_restored_configuration(self):
         options = dict(

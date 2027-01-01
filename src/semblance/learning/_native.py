@@ -2,14 +2,13 @@ from collections.abc import Iterable
 
 import _semblance_native as _core
 
+from .._backend import _copy_docs
 from .._snapshot import _MAX_COUNT, _name
 from .outcomes import Forecast, _check
 from .outcomes import OutcomeLearner as _Outcomes
 
 
 class OutcomeLearner(_Outcomes):
-    __doc__ = _Outcomes.__doc__
-
     def __init__(self, choices: Iterable[str], *, memory_limit: int = 32, decay: bool = False):
         self._configure(choices, memory_limit, decay)
         self._core = _core.Outcomes(self._choices, memory_limit, decay)
@@ -66,6 +65,4 @@ class OutcomeLearner(_Outcomes):
         return model
 
 
-for _method_name, _method in vars(OutcomeLearner).items():
-    if not _method_name.startswith("_") and callable(_method):
-        _method.__doc__ = getattr(_Outcomes, _method_name).__doc__
+_copy_docs(OutcomeLearner, _Outcomes)

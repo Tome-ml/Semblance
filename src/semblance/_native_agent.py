@@ -1,13 +1,14 @@
-import _semblance_native as _core
-
+from . import OutcomeLearner, backend
+from ._backend import _copy_docs
 from ._snapshot import _memory_limit, _name
 from .agent import Agent as _Agent
 from .agent import Bounds, NamedValues, Observation, _bounds, _pairs
-from .learning._native import OutcomeLearner
+
+if backend == "native":
+    import _semblance_native as _core
 
 
 class Agent(_Agent):
-    __doc__ = _Agent.__doc__
     latest = property(lambda self: self._core.latest)
     memory_limit = property(lambda self: self._core.memory_limit)
     position = property(lambda self: self._core.position, doc=_Agent.position.__doc__)
@@ -70,6 +71,9 @@ class Agent(_Agent):
 
     @classmethod
     def restore(cls, data: bytes) -> "Agent":
+        # Released pickles reference this class method even on Python-only installations
+        if backend == "python":
+            return _Agent.restore(data)
         if not isinstance(data, bytes):
             raise TypeError("Agent.restore expects snapshot bytes")
         agent = cls.__new__(cls)
@@ -77,6 +81,4 @@ class Agent(_Agent):
         return agent
 
 
-for _method_name, _method in vars(Agent).items():
-    if not _method_name.startswith("_") and callable(_method):
-        _method.__doc__ = getattr(_Agent, _method_name).__doc__
+_copy_docs(Agent, _Agent)

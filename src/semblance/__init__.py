@@ -1,115 +1,108 @@
+from importlib import import_module as _import_module
 from typing import TYPE_CHECKING
 
 from ._backend import _restore_action as _restore_action
 from ._backend import _restore_owner as _restore_owner
 from ._backend import _select
-from .learning.expectations import Expectation
-from .learning.outcomes import Forecast, OutcomeLearner
-from .learning.preferences import Preference, PreferenceLearner
 
 if TYPE_CHECKING:
-    from .actions import (
-        Action,
-        ActionEvaluation,
-        ActionScore,
-        Goal,
-        GoalContribution,
-        SocialContribution,
-    )
-    from .adaptation import Adaptation
-    from .agent import Agent, Observation
-    from .appraisal import Appraisal
-    from .batch import ActionRequest, evaluate_batch
-    from .character import BodyState, Character, CharacterState
-    from .decisions import Decision, Performance, performance
-    from .emotion import Emotion
-    from .memory import Experience, SocialSignal
-    from .personality import Personality
-    from .physiology import Measurement, Physiology, Profile
-    from .ranking import Ranking, UtilityScore, evaluate_actions
-    from .social import Interaction, Relationship
+    from .agent import Agent as Agent
+    from .agent import Observation as Observation
+    from .ranking import evaluate_actions as evaluate_actions
+    from .ranking import Ranking as Ranking
+    from .ranking import UtilityScore as UtilityScore
+    from .batch import ActionRequest as ActionRequest
+    from .batch import evaluate_batch as evaluate_batch
+    from .character import BodyState as BodyState
+    from .character import Character as Character
+    from .character import CharacterState as CharacterState
+    from .adaptation import Adaptation as Adaptation
+    from .personality import Personality as Personality
+    from .memory import Experience as Experience
+    from .emotion import Emotion as Emotion
+    from .appraisal import Appraisal as Appraisal
+    from .decisions import Decision as Decision
+    from .decisions import Goal as Goal
+    from .decisions import GoalContribution as GoalContribution
+    from .decisions import Action as Action
+    from .decisions import ActionScore as ActionScore
+    from .decisions import ActionEvaluation as ActionEvaluation
+    from .memory import SocialSignal as SocialSignal
+    from .social import Interaction as Interaction
+    from .social import Relationship as Relationship
+    from .decisions import SocialContribution as SocialContribution
+    from .learning.expectations import Expectation as Expectation
+    from .learning.preferences import Preference as Preference
+    from .learning.preferences import PreferenceLearner as PreferenceLearner
+    from .learning.outcomes import Forecast as Forecast
+    from .learning.outcomes import OutcomeLearner as OutcomeLearner
+    from .physiology import Measurement as Measurement
+    from .physiology import Physiology as Physiology
+    from .physiology import Profile as Profile
+    from .decisions import Performance as Performance
+    from .decisions import performance as performance
 
-backend = _select()
-if not TYPE_CHECKING and backend == "native":
-    from .learning._native import OutcomeLearner
-
+# Keep the published pickle paths independent of the selected backend.
 _restore_action.__module__ = _restore_owner.__module__ = __name__
 
-__all__ = [
-    "backend",
-    "Agent",
-    "Observation",
-    "evaluate_actions",
-    "Ranking",
-    "UtilityScore",
-    "ActionRequest",
-    "evaluate_batch",
-    "BodyState",
-    "Character",
-    "CharacterState",
-    "Adaptation",
-    "Personality",
-    "Experience",
-    "Emotion",
-    "Appraisal",
-    "Decision",
-    "Goal",
-    "GoalContribution",
-    "Action",
-    "ActionScore",
-    "ActionEvaluation",
-    "SocialSignal",
-    "Interaction",
-    "Relationship",
-    "SocialContribution",
-    "Expectation",
-    "Preference",
-    "PreferenceLearner",
-    "Forecast",
-    "OutcomeLearner",
-    "Measurement",
-    "Physiology",
-    "Profile",
-    "Performance",
-    "performance",
-]
+_EXPORTS = {
+    "Agent": ".agent",
+    "Observation": ".agent",
+    "evaluate_actions": ".ranking",
+    "Ranking": ".ranking",
+    "UtilityScore": ".ranking",
+    "ActionRequest": ".batch",
+    "evaluate_batch": ".batch",
+    "BodyState": ".character",
+    "Character": ".character",
+    "CharacterState": ".character",
+    "Adaptation": ".adaptation",
+    "Personality": ".personality",
+    "Experience": ".memory",
+    "Emotion": ".emotion",
+    "Appraisal": ".appraisal",
+    "Decision": ".decisions",
+    "Goal": ".decisions",
+    "GoalContribution": ".decisions",
+    "Action": ".decisions",
+    "ActionScore": ".decisions",
+    "ActionEvaluation": ".decisions",
+    "SocialSignal": ".memory",
+    "Interaction": ".social",
+    "Relationship": ".social",
+    "SocialContribution": ".decisions",
+    "Expectation": ".learning.expectations",
+    "Preference": ".learning.preferences",
+    "PreferenceLearner": ".learning.preferences",
+    "Forecast": ".learning.outcomes",
+    "OutcomeLearner": ".learning.outcomes",
+    "Measurement": ".physiology",
+    "Physiology": ".physiology",
+    "Profile": ".physiology",
+    "Performance": ".decisions",
+    "performance": ".decisions",
+}
+__all__ = ["backend", *_EXPORTS]
 
 
 def __getattr__(name):
-    if name not in __all__:
+    module = _EXPORTS.get(name)
+    if module is None:
         raise AttributeError(name)
-    if name == "Agent" and backend == "native":
-        from . import _native_agent as module
-    elif name in ("Agent", "Observation"):
-        from . import agent as module
-    elif name in ("ActionRequest", "evaluate_batch"):
-        from . import batch as module
-    elif name in ("evaluate_actions", "Ranking", "UtilityScore"):
-        from . import ranking as module
-    elif backend == "native" and name in ("Character", "Action"):
-        from . import _native as module
-    elif name in ("BodyState", "Character", "CharacterState"):
-        from . import character as module
-    elif name in ("Experience", "SocialSignal"):
-        from . import memory as module
-    elif name == "Personality":
-        from . import personality as module
-    elif name in ("Measurement", "Physiology", "Profile"):
-        from . import physiology as module
-    elif name in ("Interaction", "Relationship"):
-        from . import social as module
-    elif name == "Adaptation":
-        from . import adaptation as module
-    elif name == "Appraisal":
-        from . import appraisal as module
-    elif name == "Emotion":
-        from . import emotion as module
-    else:
-        from . import decisions as module
-
-    value = globals()[name] = getattr(module, name)
+    value = globals()[name] = getattr(_import_module(module, __name__), name)
     return value
 
 
 def __dir__():
     return sorted(set(globals()) | set(__all__))
+
+
+# The extension imports Forecast during initialization.
+backend = _select()
+if backend == "native":
+    _EXPORTS.update(
+        Agent="._native_agent",
+        Action="._native",
+        Character="._native",
+        OutcomeLearner=".learning._native",
+    )

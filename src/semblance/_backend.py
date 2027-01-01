@@ -29,7 +29,10 @@ def _select():
         from importlib.metadata import version
 
         expected = version("tome-ml-semblance")
-    if getattr(extension, "version", None) != expected:
+    if getattr(extension, "version", None) != expected or not all(
+        callable(getattr(extension, name, None))
+        for name in ("Agent", "Outcomes", "evaluate_actions", "bind_character")
+    ):
         raise ImportError(
             f"Incompatible Semblance extension. Install version {expected} or select SEMBLANCE_BACKEND=python"
         )
@@ -39,6 +42,10 @@ def _select():
 # Resolve the owner at load time so native pickles also work without the extension
 def _restore_owner(data):
     if isinstance(data, bytes):
+        if data.startswith(b"AG"):
+            from . import Agent
+
+            return Agent.restore(data)
         from . import Character
 
         return Character.restore(data)
@@ -53,6 +60,16 @@ def _restore_action(state):
     action = object.__new__(Action)
     action.__setstate__(state)
     return action
+
+
+def _copy_docs(adapter, reference):
+    if not adapter.__doc__:
+        adapter.__doc__ = reference.__doc__
+    for name, method in vars(adapter).items():
+        if isinstance(method, classmethod):
+            method = method.__func__
+        if not name.startswith("_") and callable(method):
+            method.__doc__ = getattr(reference, name).__doc__
 
 
 class _Owner:

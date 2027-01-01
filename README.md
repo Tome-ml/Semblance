@@ -54,6 +54,7 @@ listed below, then run `python -m pip install ./native/python`.
 Set `SEMBLANCE_BACKEND` before importing Semblance. Choose `python` to skip the extension
 or `native` to require it. The default, `auto`, falls back to Python only if the extension
 is missing. After import, `semblance.backend` tells you which backend is running.
+Changing the environment variable after import has no effect.
 
 ### C++20
 
@@ -225,7 +226,8 @@ rewinds the last explicit position. The learner has its own independent limit.
 Observations never trigger learning or select actions. If supplied, the agent owns an
 independent copy of the learner. The game decides what outcome to report and keeps any
 token it needs to match later feedback. Agent snapshots include retained observations
-and pending feedback. The default uses `AG01`. A larger history or a position retained
+and pending feedback. Python pickles of an `Agent` use the backend selected when you
+load them. The default snapshot uses `AG01`. A larger history or a position retained
 after forgetting the last observation requires `AG02`. Python and C++ can resume
 each other's snapshots. Portable memory limits fit a positive signed 64-bit integer
 on supported 64-bit systems. A standalone C++ learner also supports opaque byte keys

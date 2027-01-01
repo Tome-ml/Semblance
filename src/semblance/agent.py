@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from sys import maxsize
 from types import MappingProxyType
 
+from ._backend import _Owner
 from ._snapshot import _check, _checksum, _memory_limit, _name, _number, _ordered, _Reader, _Writer
 from .learning.outcomes import OutcomeLearner
 
@@ -64,7 +65,7 @@ class Observation:
         return Observation, (self.label, dict(self.values), self.position)
 
 
-class Agent:
+class Agent(_Owner):
     """Own named state and optionally a private copy of an outcome learner."""
 
     def __init__(
@@ -94,9 +95,6 @@ class Agent:
         agent._position = self._position
         agent._learner = copy(self._learner)
         return agent
-
-    def __deepcopy__(self, memo):
-        return self.__copy__()
 
     @property
     def learner(self) -> OutcomeLearner | None:
@@ -249,6 +247,3 @@ class Agent:
         else:
             _check(reader.pos == reader.end)
         return agent
-
-    def __reduce__(self):
-        return type(self).restore, (self.save(),)

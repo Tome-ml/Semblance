@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import _semblance_native as _core
 
-from ._backend import _Owner
+from ._backend import _Owner, _copy_docs
 from ._snapshot import (
     _MAX_COUNT,
     _check_revision,
@@ -94,7 +94,6 @@ class _Body(Physiology):
 
 
 class Character(_Owner, _Character):
-    __doc__ = _Character.__doc__
     character_id = property(lambda self: self._character_id)
     personality = property(lambda self: self._personality)
     physiology = property(lambda self: self._physiology)
@@ -402,6 +401,5 @@ class Character(_Owner, _Character):
         return self._core.replay_options()
 
 
-for _method_name, _method in vars(Character).items():
-    if not _method_name.startswith("_") and callable(_method):
-        _method.__doc__ = getattr(_Character, _method_name).__doc__
+_copy_docs(_Body, Physiology)
+_copy_docs(Character, _Character)
