@@ -48,7 +48,7 @@ class EmotionalState:
             raise ValueError("Expected finite time and a recovery rate between zero and one")
         if self._emotion_time is None:
             return self._emotion
-        elapsed = time_seconds - self._emotion_time
+        elapsed = float(time_seconds) - self._emotion_time
         if elapsed < 0:
             raise ValueError("Time cannot precede the last observation")
         if elapsed == 0 or recovery_rate == 0:
@@ -67,7 +67,7 @@ class EmotionalState:
         traits = self.personality
         drive = demand * traits.arousal_sensitivity / _DEMAND_HALF_LIFE
         if drive and self._emotion_time is not None and time_seconds > self._emotion_time:
-            dt = time_seconds - self._emotion_time
+            dt = float(time_seconds) - self._emotion_time
             rate = recovery_rate / traits.recovery_half_life_seconds + drive
             retained = 0.5 ** (dt * rate)
             load = (1 - retained) * drive / rate
@@ -97,13 +97,13 @@ class EmotionalState:
         gain = appraisal.gain() if appraisal else 1.0
         valence = (
             before.valence
-            + experience.valence_delta * self.personality.valence_sensitivity * (scale * gain)
+            + float(experience.valence_delta) * self.personality.valence_sensitivity * (scale * gain)
         )
         if appraisal and experience.arousal_delta > 0:
             gain = appraisal.gain(arousal=True)
         arousal = self._arousal(
             before.arousal,
-            experience.arousal_delta * self.personality.arousal_sensitivity * (scale * gain),
+            float(experience.arousal_delta) * self.personality.arousal_sensitivity * (scale * gain),
         )
         valence = max(-1.0, min(1.0, valence))
         fear, anger, distress = before.fear, before.anger, before.distress

@@ -35,6 +35,19 @@ class Runtime(unittest.TestCase):
         self.assertLess(posterior.probability, prior.probability)
         self.assertEqual(other.save(), before[1])
 
+    def test_large_exact_integers_follow_binary64_arithmetic(self):
+        effect = 2**800
+        actor = Character("a", Personality(effect, effect), learning=True, physiology=Profile())
+        start = -(2**1023)
+        state = actor.observe(Experience(start, "cue", -effect, effect, True))
+        self.assertEqual((state.valence, state.arousal), (-1, 1))
+        self.assertGreater(actor.expectation("cue").probability, 0.5)
+        actor.context("room", start, 1)
+        actor.advance(-start, demand=1)
+        self.assertEqual(actor.context("room", -start, 0), (0, 0))
+        self.assertEqual(actor.physiology.time, -start)
+        self.assertEqual(Character.restore(actor.save()).save(), actor.save())
+
     def test_portable_character_inputs(self):
         self.assertRaises(ValueError, Character, "a", memory_limit=2**63)
         self.assertRaises(ValueError, Experience, 0, "\ud800", 0, 0)

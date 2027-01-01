@@ -134,7 +134,7 @@ class Memory:
         if latest is not None and now < self._contexts[latest][0]:
             raise ValueError("Out of order context")
         when, exposure, pressure = self._contexts.get(key, (now, 0.0, 0.0))
-        dt = now - when
+        dt = float(now) - when
         residual = pressure * 0.5 ** (dt / _PRESSURE_HALF_LIFE)
         gain = 1 / _DWELL_HALF_LIFE if dt <= _DWELL_GAP and latest == key else 0.0
         rate = gain + 1 / _EXPOSURE_HALF_LIFE

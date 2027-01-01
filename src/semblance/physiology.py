@@ -146,7 +146,7 @@ class Physiology:
             raise ValueError("Invalid adjustment")
         if self.time is None or now < self.time:
             return self.reset(now)
-        dt = now - self.time
+        dt = float(now) - self.time
         self.time = now
         if demand or exertion:
             self.pending = None
