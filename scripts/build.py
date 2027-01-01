@@ -1,4 +1,4 @@
-"""Build and test Semblance without changing the active Python environment"""
+"""Build and test Semblance without changing the active Python environment."""
 
 import argparse
 import json
@@ -232,25 +232,29 @@ def main():
     mode.add_argument(
         "--native-only", action="store_true", help="Skip the Python build and parity tests"
     )
-    mode.add_argument("--python-only", action="store_true")
-    parser.add_argument("--clean", action="store_true")
+    mode.add_argument("--python-only", action="store_true", help="Build and test only Python")
+    parser.add_argument(
+        "--clean", action="store_true", help="Recreate this checkout's semblance-build folder"
+    )
     parser.add_argument(
         "--bindings", action="store_true", help="Also build and test the optional CPython wheel"
     )
     parser.add_argument(
-        "--test", action="store_true", help="Run both CTest tests (default with both interfaces)"
+        "--test", action="store_true", help="Test SDK parity (automatic with both interfaces)"
     )
     parser.add_argument(
         "--package", action="store_true", help="Stage versioned artifacts from a clean commit"
     )
     parser.add_argument("--check-tag", help="Only check this tag against the package version")
-    parser.add_argument("--build-dir", type=Path, default=ROOT / "build")
+    parser.add_argument(
+        "--build-dir", type=Path, default=ROOT / "build", help="Parent of the build workspace"
+    )
     parser.add_argument(
         "--dist-dir", type=Path, help="Override the Python or release output directory"
     )
-    parser.add_argument("--install-prefix", type=Path)
-    parser.add_argument("--cmake")
-    parser.add_argument("--generator")
+    parser.add_argument("--install-prefix", type=Path, help="SDK installation directory")
+    parser.add_argument("--cmake", help="Path to the CMake executable")
+    parser.add_argument("--generator", help="CMake generator for the SDK and bindings")
     args = parser.parse_args()
     if args.bindings and (args.native_only or args.python_only):
         parser.error("--bindings requires both interfaces")

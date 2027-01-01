@@ -1,12 +1,12 @@
 # Reporting a security issue
 
-Keep suspected vulnerabilities private. This includes problems with published builds
-and the release process.
+Report suspected vulnerabilities privately, including problems with published builds
+or the release process.
 
-If you need a private way to reach a maintainer,
+If you need a maintainer's contact details,
 [open a public issue](https://github.com/Tome-ml/Semblance/issues/new) titled
-**Private reporting channel requested**. Ask only how to get in touch privately.
-Leave technical details and attachments out of the public issue.
+**Private reporting channel requested**. Leave technical details and attachments
+out of the public issue.
 
 ## What to include in the private report
 

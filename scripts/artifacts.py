@@ -1,4 +1,4 @@
-"""Verify Semblance packages using only the Python standard library"""
+"""Verify Semblance packages using only the Python standard library."""
 
 import argparse
 import hashlib
@@ -446,15 +446,15 @@ def verify(out, commit, repository, *, pins=None, destination=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    parser.add_argument("--commit", required=True)
+    parser.add_argument("directory", type=Path, help="Directory containing the release files")
+    parser.add_argument("--commit", required=True, help="Expected source commit")
     parser.add_argument(
         "--repository", help="Expected owner/repo (omit for a local build without a remote)"
     )
     parser.add_argument("--godot", type=Path, help="Assemble the two tested platform installs")
-    parser.add_argument("--tag")
-    parser.add_argument("--pins", type=Path)
-    parser.add_argument("--extract", type=Path)
+    parser.add_argument("--tag", help="Check the tag against the project version")
+    parser.add_argument("--pins", type=Path, help="Trusted copy of the release pins")
+    parser.add_argument("--extract", type=Path, help="Extract the verified SDK here")
     args = parser.parse_args()
     check_versions(args.tag)
     if args.godot:

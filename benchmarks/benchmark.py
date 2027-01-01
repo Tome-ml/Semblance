@@ -1,4 +1,4 @@
-"""Measure Python NPC update costs on the current machine."""
+"""Measure learning and character simulation through the Python API."""
 
 import argparse
 import gc

@@ -20,6 +20,27 @@ Native builds require CMake 3.22+ and a C++20 compiler. The
 [Godot guide](integrations/godot/README.md#building-from-source) covers building the addon.
 Use the [existing benchmarks](benchmarks/README.md) to measure performance changes.
 
+## Finding the implementation
+
+Start with the [design guide](DESIGN.md) for the model assumptions and save formats.
+
+In [`src/semblance/`](src/semblance/), `__init__.py` selects the public exports.
+Keep standalone learners in `learning/`. Use `agent.py` for host-defined state and
+`ranking.py` for host utilities.
+
+[`Character`](src/semblance/character.py) applies experiences. `appraisal.py` interprets
+them using personality and prior evidence. For action scoring, `actions.py` uses the
+tendencies from `decisions.py`. `batch.py` evaluates requests across characters.
+
+Keep [the SDK header](native/include/semblance/semblance.hpp) stable for
+`Semblance::semblance` consumers. Private headers belong in `native/src/`. Handle
+Python object ownership in `native/python/`. Keep engine code and export fixtures in
+[`integrations/godot/`](integrations/godot/).
+
+Standalone learning must work without importing character modules. Before moving a
+Python type, check historical pickles and imports under `evaluation/`. For example,
+existing saves refer to `ActionScore` through `semblance.decisions`.
+
 ## Changes and regression tests
 
 Match the surrounding code. Indent Python and C++ with four spaces and CMake and YAML
@@ -31,7 +52,8 @@ both backends, cover it in `tests/python/` and `tests/native/`. When both backen
 reach the same decision, add a case to `tests/parity/` and compare numeric results using
 the existing tolerances.
 
-If you change snapshots, check that you can still load a save from an earlier release.
+If you change snapshots, load an earlier save and compare the next update in both
+backends. Preserve field order in public C++ aggregates for positional callers.
 
 ## Checks
 
@@ -52,6 +74,7 @@ python -I scripts/build.py --test --bindings
 On Windows, pass your installed Visual Studio generator to `--generator` if it differs
 from the bindings' default of `Visual Studio 17 2022`.
 
+Set the package version only in the root [`pyproject.toml`](pyproject.toml).
 For release changes, simulate publication locally with `python -I tests/packaging/test_release.py`.
 
 You can check an installed SDK without rebuilding it. Point the standalone consumer at the
@@ -67,7 +90,10 @@ For research changes, install the dependencies with `python -m pip install --gro
 Set `PYTHONPATH=src` and `OPENBLAS_NUM_THREADS=1` before running
 `python -m unittest discover -s tests/research`. Check that the suite passes without skips.
 
-Keep raw data out of Git. Use the evaluation scripts to regenerate any affected reports.
+Keep raw data out of Git. A source hash mismatch means the checkout differs from
+the recorded evaluation. Compare the files with the revision that produced the report.
+Preserve the [dataset provenance](evaluation/provenance.json) and frozen protocols.
+Regenerate reports through the evaluation scripts without editing recorded hashes.
 
 ## Pull requests
 

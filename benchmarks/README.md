@@ -1,8 +1,8 @@
 # Runtime costs
 
-If your game calls Semblance from Python, use [benchmark.py](benchmark.py). Its timings
-include the cost of converting Python values when you use the native extension.
-[benchmark.cpp](benchmark.cpp) calls the C++ SDK directly. Neither benchmark needs game
+Choose the benchmark that matches how your game calls Semblance. With the native
+backend, [benchmark.py](benchmark.py) includes the cost of converting Python values.
+[benchmark.cpp](benchmark.cpp) calls the C++ SDK directly. Both run without game
 assets or research data.
 
 ## Choose a workload
@@ -14,7 +14,7 @@ assets or research data.
 | `--batch` | Compare individual calls with batches returning all scores or names only |
 | `--goals` | Score linked actions and measure goal updates and persistence separately |
 | `--relationships 4` | Score social actions and time direct or witnessed interactions |
-| `--learning` | Predict and record choices, including separate timings for delayed feedback |
+| `--learning` | Time choice prediction and recording, then delayed feedback separately |
 | `--adaptation 4` | Look up cues and update risk with immediate or delayed evidence |
 | `--runtime 8` | Read state after eight events and time snapshot round trips separately |
 
