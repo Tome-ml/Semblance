@@ -81,9 +81,10 @@ target_link_libraries(game PRIVATE Semblance::semblance)
 
 Use `OutcomeLearner` to predict the next choice in a context. Give it at least two
 distinct choice names. In Python, pass an ordered iterable of names to
-either learner and to `predict(available=...)`. Lists and generators work. To use
-single letters, write `["a", "b"]` or `tuple("ab")`. A bare string, binary buffer,
-mapping or set is invalid.
+either learner and to `predict(available=...)`. Lists and generators work.
+Pass `options.keys()` to use a dictionary's insertion order. To use single letters,
+write `["a", "b"]` or `tuple("ab")`. A bare string, binary buffer, mapping or set
+is invalid.
 
 Use nonblank UTF-8 names without null characters. This applies to actions and choices,
 including preferences. Use the same rules for named histories.
@@ -137,8 +138,8 @@ For categorical counts without feedback, `PreferenceLearner` keeps a table for
 each pair of agent and context strings. Use `""` for both to share one table.
 Each choice starts with one permanent prior count. `observe` returns the prediction
 before discounting observed counts by `retention` and adding the new choice.
-This learner accepts any retention in [0, 1] and defaults to 1. It keeps each table
-until you discard the learner.
+Choices stay fixed. You can change `retention` within [0, 1] between observations.
+It defaults to 1. Tables persist for the lifetime of the learner.
 One C++ `Preferences` instance holds one table, indexed from zero.
 
 ### Ranking actions

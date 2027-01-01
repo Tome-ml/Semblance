@@ -32,31 +32,45 @@ def _choices(choices, *, legacy=False):
     return choices
 
 
-def _key(agent, context):
-    _name(agent, shared=True)
-    _name(context, shared=True)
-    return agent, context
-
-
-def _retention(value):
-    if type(value) not in (float, int) or not 0 <= value <= 1:
-        raise ValueError("Retention must be between zero and one")
-    return value
-
-
 class PreferenceLearner:
     """Each agent starts with one permanent Dirichlet count per choice in each context."""
 
     def __init__(self, choices: Iterable[str], *, retention: float = 1.0):
-        self.choices = _choices(choices)
-        self.retention = _retention(retention)
+        self._choices = _choices(choices)
+        self.retention = retention
         self._counts: dict[tuple[str, str], tuple[int, dict[str, float]]] = {}
+
+    choices = property(lambda self: self._choices)
+
+    @property
+    def retention(self):
+        return self._retention
+
+    @retention.setter
+    def retention(self, value):
+        if type(value) not in (float, int) or not 0 <= value <= 1:
+            raise ValueError("Retention must be between zero and one")
+        self._retention = value
+
+    def __setstate__(self, state):
+        if "choices" in state:
+            state["_choices"] = state.pop("choices")
+            self.retention = state.pop("retention")
+        self.__dict__.update(state)
+
+    def _key(self, agent, context):
+        key = agent, context
+        # Pickles can contain names that are no longer valid for new histories
+        if type(agent) is not str or type(context) is not str or key not in self._counts:
+            _name(agent, shared=True)
+            _name(context, shared=True)
+        return key
 
     def __copy__(self):
         return deepcopy(self)
 
     def predict(self, agent: str, context: str) -> Preference:
-        state = self._counts.get(_key(agent, context))
+        state = self._counts.get(self._key(agent, context))
         if state is None:
             return Preference(dict.fromkeys(self.choices, 1 / len(self.choices)), 0, 0)
         n, weights = state
@@ -81,7 +95,7 @@ class PreferenceLearner:
             if prediction.observations
             else dict.fromkeys(self.choices, 0.0)
         )
-        retention = _retention(self.retention)
+        retention = self.retention
         if retention != 1:
             for category in weights:
                 weights[category] *= retention
@@ -90,7 +104,7 @@ class PreferenceLearner:
         return prediction
 
     def state(self, agent: str, context: str) -> dict:
-        n, weights = self._counts.get(_key(agent, context), (0, {}))
+        n, weights = self._counts.get(self._key(agent, context), (0, {}))
         return {
             "observations": n,
             "weights": weights.copy() if weights else dict.fromkeys(self.choices, 0),
@@ -110,7 +124,7 @@ class PreferenceLearner:
             or (n and max(weights.values()) < 1)
         ):
             raise ValueError("Invalid preference counts")
-        self._counts[_key(agent, context)] = n, {c: weights[c] for c in self.choices}
+        self._counts[self._key(agent, context)] = n, {c: weights[c] for c in self.choices}
 
     def replay(self, observations: Iterable[tuple[str, str, str]]) -> list[Preference]:
         _ordered(observations)

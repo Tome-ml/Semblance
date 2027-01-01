@@ -25,14 +25,35 @@ class OutcomeLearning(unittest.TestCase):
         model.observe("", "", "a")
         before = model.state("", "")
         for invalid in (True, -1, 2, math.nan, Decimal("0.5")):
-            model.retention = invalid
-            self.assertRaises(ValueError, model.observe, "", "", "b")
+            self.assertRaises(ValueError, setattr, model, "retention", invalid)
+            self.assertEqual(model.retention, 1)
             self.assertEqual(model.state("", ""), before)
+        self.assertRaises(AttributeError, setattr, model, "choices", ("a", "x"))
         model.retention = 0.5
         model.observe("", "", "b")
         self.assertEqual(model.state("", "")["weights"], {"a": 0.5, "b": 1})
 
+    def test_preference_pickle_keeps_existing_keys(self):
+        model = PreferenceLearner.__new__(PreferenceLearner)
+        model.__setstate__(
+            {
+                "choices": ("a", "b"),
+                "retention": 0.5,
+                "_counts": {(" ", "a\0"): (1, {"a": 1, "b": 0})},
+            }
+        )
+        self.assertEqual(model.observe(" ", "a\0", "b").observations, 1)
+        self.assertEqual(model.state(" ", "a\0")["weights"], {"a": 0.5, "b": 1})
+        self.assertRaises(ValueError, model.observe, " ", "new", "b")
+
     def test_choice_collections_keep_explicit_order(self):
+        options = {"b": 1, "a": 1}
+        model = OutcomeLearner(options.keys())
+        self.assertEqual(model.choices, ("b", "a"))
+        self.assertEqual(
+            tuple(model.predict(available=options.keys()).probabilities), model.choices
+        )
+        self.assertEqual(evaluate_actions(options.items()).best, "b")
         for cls in (OutcomeLearner, PreferenceLearner):
             self.assertEqual(cls(iter(["b", "a"])).choices, ("b", "a"))
             for invalid in ([], ["a"], ["a", "a"], ["a", None]):

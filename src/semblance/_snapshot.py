@@ -1,6 +1,6 @@
 """Portable binary snapshots in the field order used by native/src/state.cpp."""
 
-from collections.abc import Mapping, Set
+from collections.abc import Mapping, MappingView, Set
 from math import isfinite
 from struct import Struct
 from sys import float_info, maxsize
@@ -42,9 +42,10 @@ def _text(value):
 
 
 def _ordered(values):
-    if type(values) not in (list, tuple) and isinstance(
-        values, (str, bytes, bytearray, memoryview, Mapping, Set)
-    ):
+    # Dictionary keys and items preserve insertion order despite their set operations
+    if type(values) in (list, tuple) or isinstance(values, MappingView):
+        return
+    if isinstance(values, (str, bytes, bytearray, memoryview, Mapping, Set)):
         raise TypeError("Supply an ordered iterable of entries")
 
 
