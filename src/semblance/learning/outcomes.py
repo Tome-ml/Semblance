@@ -198,13 +198,17 @@ class _Context:
             for x in (t.harm, t.losses, t.support, t.gain):
                 if type(x) not in (float, int):
                     raise ValueError("Invalid evidence")
+            has_exit = key == self.previous
             for k, n in t.transitions.items():
                 if type(n) is not int or not 1 <= n <= incoming[k]:
                     raise ValueError("Invalid transition")
                 incoming[k] -= n
                 outgoing -= n
-            if outgoing:
-                raise ValueError("Invalid transition count")
+                if self.traces[k].when > t.when:
+                    has_exit = True
+            if outgoing or not has_exit:
+                raise ValueError("Invalid transition history")
+        return visits
 
 
 def _check(value):
@@ -542,6 +546,7 @@ class OutcomeLearner(_Owner):
             model._token = token
             prior = 0
             clocks = set()
+            exact_visits = set()
             observations = 0
             for key, state in contexts:
                 _name(key, shared=True, legacy=True)
@@ -554,7 +559,10 @@ class OutcomeLearner(_Owner):
                     or observations > state.token
                 ):
                     raise ValueError("Invalid context")
-                state.validate(choices, decay)
+                visits = state.validate(choices, decay)
+                # Only an uninterrupted initial context has local visits equal to global tokens
+                if state.n == state.token:
+                    exact_visits = visits
                 model._contexts[key] = state
                 clocks.add(state.token)
                 prior = state.token
@@ -580,6 +588,7 @@ class OutcomeLearner(_Owner):
                     eligible = trace.count - (choice == s.previous) - count
                     if (
                         t in clocks
+                        or (s.n == s.token and t != trace.when and t in exact_visits)
                         or (count == trace.count and t < trace.when)
                         or t > s.token - (s.n - trace.when)
                         or trace.support > _max_support(eligible, decay)

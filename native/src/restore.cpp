@@ -121,7 +121,7 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
     OutcomeLearner model(std::move(choices), limit, decay, true);
     model.token = token;
     std::map<uint64_t, uint64_t> clocks;
-    std::vector<uint64_t> visits;
+    std::vector<uint64_t> visits, exact_visits;
     using Entry = std::pair<std::string_view, uint64_t>;
     std::vector<Entry> incoming;
     for (auto n = in.rows(limit); n; --n) {
@@ -188,6 +188,9 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
         check(std::ranges::adjacent_find(visits) == visits.end());
         const uint64_t last_other = visits.size() > 1 ? visits[visits.size() - 2] : 0;
         check(s.run == s.n - last_other);
+        // Local visits match global tokens only in an uninterrupted initial context
+        if (s.n == s.token)
+            visits.swap(exact_visits);
         auto previous = s.traces.find(s.previous);
         check(!remaining && !repeated && previous != s.traces.end() &&
               previous->second.when == s.n);
@@ -195,12 +198,17 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
         check(s.run == 1 || (row.contains(s.previous) && row.at(s.previous) >= s.run - 1));
         for (const auto &[key, t] : s.traces)
             incoming.emplace_back(key, t.count);
-        for (const auto &[key, t] : s.traces)
+        for (const auto &[key, t] : s.traces) {
+            bool has_exit = key == s.previous;
             for (const auto &[next, weight] : t.transitions) {
                 auto it = std::ranges::lower_bound(incoming, next, {}, &Entry::first);
                 check(it != incoming.end() && it->first == next && weight <= it->second);
                 it->second -= weight;
+                if (!has_exit && s.traces.at(next).when > t.when)
+                    has_exit = true;
             }
+            check(has_exit);
+        }
     }
     uint64_t observations = 0;
     for (const auto &[id, count] : clocks) {
@@ -223,6 +231,8 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
             const auto trace = s.traces.find(key);
             check(id < s.token && !clocks.contains(id) && trace != s.traces.end());
             const auto &t = trace->second;
+            if (s.n == s.token && id != t.when)
+                check(!std::ranges::binary_search(exact_visits, id));
             auto outgoing = t.count - (key == s.previous);
             auto pending = ++unresolved[&t];
             // If every occurrence is pending, the last token must reach the last local visit

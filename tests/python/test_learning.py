@@ -293,6 +293,36 @@ class OutcomeLearning(unittest.TestCase):
         bad = raw.replace(b"z", b"a")
         self.assertRaises(ValueError, OutcomeLearner.restore, bad + _checksum(bad))
 
+    def test_pending_token_cannot_claim_another_choices_last_visit(self):
+        model = OutcomeLearner(tuple("ab"))
+        model.record("a")
+        model.record("b", 1)
+        model.record("a", 0)
+        fields = json.loads(model.save())
+        fields[-1][0][0] = 2
+        self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(fields))
+        binary = model.save_bytes()
+        payload = binary[:-33] + pack("<Q", 2) + binary[-25:-8]
+        self.assertRaises(ValueError, OutcomeLearner.restore, payload + _checksum(payload))
+
+        # A different context shifts the global token without changing local visit numbers
+        mixed = OutcomeLearner(tuple("ab"))
+        mixed.record("a", 1, "other")
+        token = mixed.record("a")
+        mixed.record("b", 1)
+        mixed.record("a", 0)
+        for saved in (mixed.save(), mixed.save_bytes()):
+            OutcomeLearner.restore(saved).resolve(token, 1)
+
+    def test_last_departure_must_reach_a_later_visit(self):
+        model = OutcomeLearner(tuple("abc"))
+        for choice in "abc":
+            model.record(choice, 0)
+        fields = json.loads(model.save())
+        traces = fields[5][0][1]["traces"]
+        traces["a"]["when"], traces["b"]["when"] = 2, 1
+        self.assertRaises(ValueError, OutcomeLearner.restore, json.dumps(fields))
+
     def test_snapshot_cannot_assign_feedback_before_the_choice(self):
         model = OutcomeLearner(tuple("ab"))
         model.record("a", 1)
