@@ -61,8 +61,9 @@ assert (Character.__module__ == "semblance._native") == (backend == "native")
 assert (Agent.__module__ == "semblance._native_agent") == (backend == "native")
 assert semblance.ActionScore.__module__ == "semblance.decisions"
 assert not hasattr(semblance, "unknown_export")
+from semblance import *
 for name in semblance.__all__:
-    assert getattr(semblance, name) is vars(semblance)[name]
+    assert globals()[name] is getattr(semblance, name) is vars(semblance)[name]
 """
         subprocess.run([sys.executable, "-I", "-c", script], check=True)
 

@@ -82,7 +82,9 @@ _EXPORTS = {
     "Performance": ".decisions",
     "performance": ".decisions",
 }
-__all__ = ["backend", *_EXPORTS]
+# Type checkers resolve wildcard imports from the explicit re-exports above
+if not TYPE_CHECKING:
+    __all__ = ["backend", *_EXPORTS]
 
 
 def __getattr__(name):
@@ -94,7 +96,7 @@ def __getattr__(name):
 
 
 def __dir__():
-    return sorted(set(globals()) | set(__all__))
+    return sorted(globals().keys() | _EXPORTS.keys())
 
 
 # The extension imports Forecast during initialization.

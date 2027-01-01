@@ -1,4 +1,4 @@
-def _select():
+def _select() -> str:
     import os
 
     requested = os.environ.get("SEMBLANCE_BACKEND", "auto")
