@@ -23,7 +23,7 @@ The learners run locally in Python or C++20 without a game engine. Use an
 [agent](#generic-agents) to keep state in your own units. For NPCs whose reactions
 depend on personality and past encounters, use a [character](#character-simulation).
 
-The examples here use the 0.10 API. For an earlier release, use the README at
+The examples here use the 0.11 API. For an earlier release, use the README at
 its tag. The [Godot addon](integrations/godot/README.md) targets Godot 4.7.x on
 Windows and Linux x86-64.
 

@@ -357,6 +357,9 @@ if not restored.restore(snapshot):
 print(restored.inspect().emotion)
 ```
 
+Use the 0.11 addon or later to read `SC07` character saves. They keep physiological
+measurements separate from outcomes you report through `learn()`.
+
 A failed restore leaves the current object intact. Use UTF-8 without embedded nulls
 when exchanging text with Godot. If Godot cannot represent the text or you try to inspect
 an experience count above the signed 64-bit limit, the addon returns an error without
@@ -387,7 +390,7 @@ cmake --install build/godot --config Release --component godot --prefix /path/to
 Each build targets one platform. For a debug library, use a separate build directory and
 replace `Release` with `Debug` in the commands above. Distribute the Release build.
 
-To link against an installed Semblance 0.10 SDK, use
+To link against an installed Semblance 0.11 SDK, use
 `-S integrations/godot -DCMAKE_PREFIX_PATH=/path/to/sdk` in place of
 `-S . -DSEMBLANCE_BUILD_GODOT=ON`. Match the SDK's build configuration.
 
