@@ -172,11 +172,11 @@ def exchange(program, steps):
         imported.restore_adaptation(g.save_adaptation())
         for actor in (g, imported):
             send(actor.save())
-            copy = read()
-            assert actor.save() == copy.save()
-            copy.resolve_adaptation(8, 2, True)
-            send(copy.save())
-            assert read().save() == copy.save()
+            restored = read()
+            assert actor.save() == restored.save()
+            restored.resolve_adaptation(8, 2, True)
+            send(restored.save())
+            assert read().save() == restored.save()
 
         g.receive(
             SocialSignal(3, "alarm", "peer", "guard", "alarm", 0.9), expectation=Expectation(1, 3)
@@ -285,11 +285,11 @@ def exchange(program, steps):
                 result.scores[0].social.trust,
             )
             compare_row(step, reference, process.stdout.readline())
-            copy = read()
-            assert copy.inspect().adaptations[0].pending_id == step
-            assert not copy.interact(Interaction(now, key, who))
-            assert copy.receive(SocialSignal(now, key, who, "guard", "alarm", 0.45)) is None
-            previous = copy.save() if step % 2 else g.save()
+            restored = read()
+            assert restored.inspect().adaptations[0].pending_id == step
+            assert not restored.interact(Interaction(now, key, who))
+            assert restored.receive(SocialSignal(now, key, who, "guard", "alarm", 0.45)) is None
+            previous = restored.save() if step % 2 else g.save()
         process.stdin.close()
         assert process.wait() == 0
     print("SC01-SC05 archives and", steps, "portable continuations with inspection and ranking")
