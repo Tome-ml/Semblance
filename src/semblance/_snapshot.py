@@ -33,6 +33,15 @@ def _ordered(values):
         raise TypeError("Supply an ordered iterable of entries")
 
 
+def _name(value, *, shared=False, legacy=False):
+    if type(value) is not str or (not value and not shared):
+        raise ValueError("Expected a UTF-8 name")
+    if not legacy and (value.isspace() or "\0" in value):
+        raise ValueError("Names cannot be blank or contain null characters")
+    if not value.isascii():
+        value.encode("utf8")
+
+
 def _identifier(name, owner=None):
     if (
         type(name) is not str

@@ -50,7 +50,8 @@ on Ubuntu 24.04 with glibc 2.39. Compatibility with older Linux distributions is
 
 ## Independent learning
 
-Configure at least two distinct, nonempty choice names. Pass an `Array` or
+Use nonblank UTF-8 names without embedded nulls for choices and actions. The empty
+context `""` selects shared history. Supply at least two distinct choices in an `Array` or
 `PackedStringArray`. Omit the context to share one history, or use a string to keep
 histories separate. Omit the available list to predict over all configured choices.
 An explicit list must contain at least one known choice and no duplicates.
@@ -163,7 +164,7 @@ Use `get_value(name)` for one value, `set_value(name, value)` to assign it or
 `increment(name, delta)` to add to it. In `update(assignments, increments)`, each
 name can appear only once. If any change fails, the entire update is rejected.
 Bounds are optional inclusive pairs. State and observation names, including labels,
-must be nonblank and contain 1 to 64 printable ASCII characters. Use finite numbers
+follow the same UTF-8 rules as choices. Use finite numbers
 that fit a double exactly. Booleans are rejected.
 
 `observe(label, values, position)` needs only a label. The optional position uses

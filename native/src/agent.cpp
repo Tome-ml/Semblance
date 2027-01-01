@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "serialization.hpp"
 #include <limits>
 
 namespace semblance {
@@ -10,14 +11,16 @@ Agent::Agent(const NamedValues &initial, Bounds limits, std::optional<OutcomeLea
     require(limit && limit <= size_t(std::numeric_limits<std::ptrdiff_t>::max()),
             "Expected a positive observation limit");
     for (const auto &[key, value] : initial) {
-        require(identifier(key) && state.emplace(key, value).second, "Invalid or duplicate name");
+        require(serialization::valid_name(key) && state.emplace(key, value).second, "Invalid or duplicate name");
         validate(key, value);
     }
     for (const auto &[key, range] : bounds)
         require(state.contains(key) && std::isfinite(range.first) && std::isfinite(range.second),
                 "Expected finite bounds for an existing dimension");
-    if (model)
+    if (model) {
         model->validate_portable();
+        model->portable = true;
+    }
 }
 
 void Agent::validate(const std::string &name, double value) const {
@@ -50,14 +53,14 @@ void Agent::update(const NamedValues &assignments, const NamedValues &increments
 }
 
 void Agent::observe(Observation event) {
-    require(identifier(event.label), "Invalid observation label");
+    require(serialization::valid_name(event.label), "Invalid observation label");
     if (event.position)
         require(std::isfinite(*event.position) && (!cursor || *event.position >= *cursor),
                 "Expected a finite, nondecreasing position");
     std::ranges::sort(event.values, {}, &NamedValues::value_type::first);
     std::string_view previous;
     for (const auto &[name, value] : event.values) {
-        require(identifier(name) && name != previous && std::isfinite(value),
+        require(serialization::valid_name(name) && name != previous && std::isfinite(value),
                 "Expected distinct observation names with finite values");
         previous = name;
     }
@@ -72,7 +75,7 @@ void Agent::observe(Observation event) {
 }
 
 std::vector<Observation> Agent::recall(std::optional<std::string_view> label) const {
-    require(!label || identifier(*label), "Invalid observation label");
+    require(!label || serialization::valid_name(*label), "Invalid observation label");
     std::vector<Observation> events;
     for (const auto &event : earlier)
         if (!label || event.label == *label)
@@ -83,7 +86,7 @@ std::vector<Observation> Agent::recall(std::optional<std::string_view> label) co
 }
 
 size_t Agent::forget(std::string label) {
-    require(identifier(label), "Invalid observation label");
+    require(serialization::valid_name(label), "Invalid observation label");
     auto removed = std::erase_if(earlier, [&](const auto &e) { return e.label == label; });
     if (last && last->label == label) {
         ++removed;

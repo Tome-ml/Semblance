@@ -68,6 +68,15 @@ def exchange(program, steps):
                 assert reference.save() == data and reference.inspect() == actor.inspect()
             return actor
 
+        key = "\u6570\U0001f30a" * 128
+        model = OutcomeLearner(["\u00e9", "e\u0301", key])
+        model.record(key, context="\u591c")
+        agent = Agent({key: 1, "e\u0301": 2, "\u00e9": 3}, learner=model)
+        agent.observe(Observation(key, agent.inspect()))
+        for data in (model.save_bytes(), agent.save()):
+            send(data)
+            assert bytes.fromhex(process.stdout.readline()) == data
+
         rounds = OutcomeLearner(["short", "long"], decay=True)
         rounds.record("long", context="other")
         for step in range(2, 12):

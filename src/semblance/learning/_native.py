@@ -2,7 +2,8 @@ from collections.abc import Iterable
 
 import _semblance_native as _core
 
-from .outcomes import Forecast, _check, _context
+from .._snapshot import _name
+from .outcomes import Forecast, _check
 from .outcomes import OutcomeLearner as _Outcomes
 
 
@@ -13,12 +14,16 @@ class OutcomeLearner(_Outcomes):
         self._configure(choices, memory_limit, decay)
         self._core = _core.Outcomes(self._choices, memory_limit, decay)
 
+    def _context(self, context):
+        # The SDK checks existing context keys against its own snapshot
+        _name(context, shared=True, legacy=True)
+
     def predict(self, context: str = "", available=None) -> Forecast:
         return self._core.predict(context, self._available(context, available))
 
     def record(self, choice: str, consequence: float | None = None, context: str = "") -> int:
-        _context(context)
-        if not isinstance(choice, str):
+        self._context(context)
+        if type(choice) is not str:
             raise ValueError("Invalid choice")
         if consequence is not None:
             _check(consequence)
@@ -34,7 +39,7 @@ class OutcomeLearner(_Outcomes):
         return tuple((t, *pair) for t, pair in self._core.pending().items())
 
     def forget(self, context: str = "") -> bool:
-        _context(context)
+        self._context(context)
         return self._core.forget(context)
 
     def save(self) -> str:
@@ -48,7 +53,7 @@ class OutcomeLearner(_Outcomes):
     @classmethod
     def restore(cls, data: str | bytes) -> "OutcomeLearner":
         if not isinstance(data, bytes) or not data.startswith(b"SO"):
-            data = _Outcomes.restore(data)
+            data = _Outcomes.restore(data).save_bytes()
         return cls._from_core(_core.Outcomes.restore(data))
 
     @classmethod
@@ -59,6 +64,6 @@ class OutcomeLearner(_Outcomes):
         return model
 
 
-for _name, _method in vars(OutcomeLearner).items():
-    if not _name.startswith("_") and callable(_method):
-        _method.__doc__ = getattr(_Outcomes, _name).__doc__
+for _method_name, _method in vars(OutcomeLearner).items():
+    if not _method_name.startswith("_") and callable(_method):
+        _method.__doc__ = getattr(_Outcomes, _method_name).__doc__

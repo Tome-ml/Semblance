@@ -8,7 +8,7 @@ from sys import maxsize
 import _semblance_native as _core
 
 from ._backend import _Owner
-from ._snapshot import _check_revision, _identifier, _ordered
+from ._snapshot import _check_revision, _identifier, _name, _ordered
 from .actions import Action as _Action
 from .actions import ActionEvaluation, Goal, _restore_goals
 from .adaptation import Adaptation, _Adaptation
@@ -375,8 +375,9 @@ class Character(_Owner, _Character):
             raise ValueError("Expected a decision and boolean explanation flag")
         if other_id is not None:
             _identifier(other_id, self.character_id)
-        if not isinstance(context, str) or not valid(influence, 0, 1):
-            raise ValueError("Expected a named context and influence in [0, 1]")
+        _name(context, shared=True)
+        if not valid(influence, 0, 1):
+            raise ValueError("Expected influence in [0, 1]")
         if learner is not None and not isinstance(learner, OutcomeLearner):
             raise TypeError("Expected an OutcomeLearner")
         if type(actions) not in (list, tuple):
@@ -401,6 +402,6 @@ def _validate_body(demand, exertion):
         raise ValueError("Invalid demand or exertion")
 
 
-for _name, _method in vars(Character).items():
-    if not _name.startswith("_") and callable(_method):
-        _method.__doc__ = getattr(_Character, _name).__doc__
+for _method_name, _method in vars(Character).items():
+    if not _method_name.startswith("_") and callable(_method):
+        _method.__doc__ = getattr(_Character, _method_name).__doc__

@@ -80,11 +80,16 @@ target_link_libraries(game PRIVATE Semblance::semblance)
 ### Independent learning
 
 Use `OutcomeLearner` to predict the next choice in a context. Give it at least two
-distinct, nonempty choice names. In Python, pass an ordered iterable of names to
+distinct choice names. In Python, pass an ordered iterable of names to
 either learner and to `predict(available=...)`. Lists and generators work. To use
 single letters, write `["a", "b"]` or `tuple("ab")`. A bare string, binary buffer,
-mapping or set is invalid. Use UTF-8 text for choices and contexts. Omit the
-context to use one history for all choices. The learner needs no character or clock.
+mapping or set is invalid.
+
+Use nonblank UTF-8 names without null characters. This applies to actions and choices,
+including preferences. Use the same rules for named histories.
+The empty context `""` selects shared history. Names compare
+exactly, so composed and decomposed Unicode spellings can refer to different choices.
+Older snapshots retain their original keys. The learner needs no character or clock.
 Its configuration is fixed at construction. A copy has independent feedback tokens.
 
 ```python
@@ -194,7 +199,7 @@ raise an error. Bounds are optional inclusive pairs of finite endpoints. A rever
 range or a value outside the range is invalid. If any change fails, including arithmetic
 overflow, the entire update leaves state unchanged. `inspect()` returns a copy sorted by name.
 
-Labels and value names use 1 to 64 printable ASCII characters and cannot be blank.
+Labels and value names follow the same UTF-8 rules as choices, with no character limit.
 Numbers must fit a finite double exactly. Python accepts built-in floats and integers,
 excluding booleans. An observation owns a copy of its values in name order.
 Optional positions can represent turns or another game clock. They may repeat
@@ -211,7 +216,9 @@ independent copy of the learner. The game decides what outcome to report and kee
 token it needs to match later feedback. Agent snapshots include retained observations
 and pending feedback. The default uses `AG01`. A larger history or a position retained
 after forgetting the last observation requires `AG02`. Python and C++ can resume
-each other's snapshots. Use UTF-8 for learner text.
+each other's snapshots. Portable memory limits fit a positive signed 64-bit integer
+on supported 64-bit systems. A standalone C++ learner also supports opaque byte keys
+and unsigned `size_t` limits. Keep those out of agents and cross-language saves.
 
 The [SDK consumer](tests/consumer/main.cpp) shows the same API in C++20. Pass increments
 as the second argument to `update`. Copy `latest()` before another observation if you

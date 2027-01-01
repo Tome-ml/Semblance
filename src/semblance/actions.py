@@ -3,9 +3,9 @@ from collections.abc import Mapping
 from dataclasses import KW_ONLY, MISSING, asdict, dataclass, field
 from typing import NamedTuple
 
-from ._snapshot import _identifier, _ordered
+from ._snapshot import _identifier, _name, _ordered
 from .physiology import valid
-from .ranking import _action_name, _ranked
+from .ranking import _ranked
 from .social import Relationship
 
 _GOAL_LIMIT = 64
@@ -89,7 +89,7 @@ class Action:
     _social: bool = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
-        _action_name(self.name)
+        _name(self.name)
         if type(self.available) is not bool:
             raise ValueError("Action availability must be a boolean")
         if self.other_id is not None:

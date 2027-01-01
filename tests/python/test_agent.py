@@ -36,8 +36,19 @@ class Agents(unittest.TestCase):
         self.assertEqual(second.get("z"), -500)
         self.assertEqual(second.save(), Agent({"a": 2.25, "z": -500}).save())
 
+    def test_unicode_state_and_observations(self):
+        name = "\U0001f30a" * 256
+        agent = Agent({name: 0, "\u00e9": 1, "e\u0301": 2}, bounds={name: (0, 4)})
+        agent.increment(name, 3)
+        agent.observe(Observation(name, agent.inspect(), 0))
+        restored = Agent.restore(agent.save())
+        self.assertEqual(restored.recall(name)[0].values, {name: 3, "\u00e9": 1, "e\u0301": 2})
+        self.assertEqual(restored.forget(name), 1)
+        self.assertRaises(ValueError, restored.update, {name: 4, "\x00": 3})
+        self.assertEqual(restored.get(name), 3)
+
     def test_invalid_definitions(self):
-        for key in ("", " ", "x\t", "x\0", "x" * 65, "é", 3):
+        for key in ("", " ", "\t", "x\0", "\u3000", "\udfff", 3):
             self.assertRaises(ValueError, Agent, {key: 0})
             self.assertRaises(ValueError, Observation, key)
             self.assertRaises(ValueError, Observation, "ok", {key: 1})

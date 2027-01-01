@@ -6,12 +6,15 @@ from decimal import Decimal
 from struct import pack
 
 from semblance import (
+    Action,
+    Agent,
     Character,
     Experience,
     OutcomeLearner,
     Personality,
     PreferenceLearner,
     Profile,
+    evaluate_actions,
 )
 from semblance._snapshot import _checksum
 
@@ -35,6 +38,43 @@ class OutcomeLearning(unittest.TestCase):
         preferences = PreferenceLearner(["a", "b"])
         self.assertRaises(TypeError, preferences.replay, ["aba"])
         self.assertRaises(TypeError, preferences.replay, {("x", "", "a")})
+
+    def test_action_names_and_learning_keys(self):
+        choices = ("\u00e9", "e\u0301", "\U0001f6a2" * 128)
+        model = OutcomeLearner(choices)
+        context = "\u591c" * 100
+        preferences = PreferenceLearner(choices)
+        preferences.observe("", "", choices[0])
+        self.assertEqual(preferences.predict("", "").observations, 1)
+        tied = evaluate_actions(dict.fromkeys(choices, 1), learner=model, context=context)
+        self.assertEqual(tied.best, choices[0])
+        model.record(choices[2], context=context)
+        before = model.save_bytes()
+        for bad in (" ", "\u00a0\u3000", "x\0y", "\ud800", 1, None):
+            self.assertRaises(ValueError, Action, bad)
+            self.assertRaises(ValueError, evaluate_actions, [(bad, None)])
+            self.assertRaises(ValueError, OutcomeLearner, ["a", bad])
+            self.assertRaises(ValueError, PreferenceLearner, ["a", bad])
+            self.assertRaises(ValueError, preferences.observe, "", bad, choices[0])
+            self.assertRaises(ValueError, model.record, choices[0], context=bad)
+            self.assertRaises(ValueError, model.forget, bad)
+            self.assertRaises(ValueError, model.predict, bad)
+            self.assertRaises(ValueError, evaluate_actions, {}, context=bad)
+        self.assertEqual(model.save_bytes(), before)
+        self.assertEqual(OutcomeLearner.restore(before).predict(context), model.predict(context))
+
+    def test_legacy_choices_survive_text_and_binary_restore(self):
+        saved = '["SO01",[" ","a\\u0000b"],32,false,0,[],[]]'
+        model = OutcomeLearner.restore(saved)
+        token = model.record(" ")
+        fields = json.loads(model.save())
+        fields[5][0][0] = fields[6][0][1][0] = " "
+        restored = OutcomeLearner.restore(json.dumps(fields))
+        agent = Agent.restore(Agent(learner=restored).save())
+        agent.learner.resolve(token, 1)
+        self.assertEqual(agent.learner.predict(" ").previous, " ")
+        self.assertEqual(agent.learner.choices, (" ", "a\0b"))
+        self.assertTrue(agent.learner.forget(" "))
 
     def test_unencodable_names_cannot_displace_pending_feedback(self):
         self.assertRaises(ValueError, OutcomeLearner, ["a", "\ud800"])

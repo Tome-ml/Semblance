@@ -1,6 +1,6 @@
 import _semblance_native as _core
 
-from ._snapshot import _identifier
+from ._snapshot import _name
 from .agent import Agent as _Agent
 from .agent import Bounds, NamedValues, Observation, _bounds, _memory_limit, _values
 from .learning._native import OutcomeLearner
@@ -37,7 +37,7 @@ class Agent(_Agent):
         self._learner = OutcomeLearner._from_core(learner) if learner is not None else None
 
     def get(self, name: str) -> float:
-        _identifier(name)
+        _name(name)
         return self._core.get(name)
 
     def inspect(self) -> dict[str, float]:
@@ -53,11 +53,11 @@ class Agent(_Agent):
 
     def recall(self, label: str | None = None) -> tuple[Observation, ...]:
         if label is not None:
-            _identifier(label)
+            _name(label)
         return self._core.recall(label)
 
     def forget(self, label: str) -> int:
-        _identifier(label)
+        _name(label)
         return self._core.forget(label)
 
     def save(self) -> bytes:
@@ -72,6 +72,6 @@ class Agent(_Agent):
         return agent
 
 
-for _name, _method in vars(Agent).items():
-    if not _name.startswith("_") and callable(_method):
-        _method.__doc__ = getattr(_Agent, _name).__doc__
+for _method_name, _method in vars(Agent).items():
+    if not _method_name.startswith("_") and callable(_method):
+        _method.__doc__ = getattr(_Agent, _method_name).__doc__

@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from sys import float_info
 
-from ._snapshot import _identifier
+from ._snapshot import _identifier, _name
 from .actions import (
     _GOAL_LIMIT,
     Action,
@@ -460,8 +460,9 @@ class Character:
         ):
             if (type(value) is not float and type(value) is not int) or not 0 <= value <= 1:
                 raise ValueError("Expected decision tendencies in [0, 1]")
-        if not isinstance(context, str) or not valid(influence, 0, 1):
-            raise ValueError("Expected a named context and influence in [0, 1]")
+        _name(context, shared=True)
+        if not valid(influence, 0, 1):
+            raise ValueError("Expected influence in [0, 1]")
         if learner is not None and not isinstance(learner, OutcomeLearner):
             raise TypeError("Expected an OutcomeLearner")
         if influence and (not self.learning or learner is None):

@@ -7,7 +7,7 @@ from sys import maxsize
 
 from .._backend import _Owner
 from .._snapshot import _check as _check_snapshot
-from .._snapshot import _checksum, _ordered, _Reader, _Writer
+from .._snapshot import _checksum, _name, _ordered, _Reader, _Writer
 from .preferences import _choices
 
 
@@ -211,13 +211,6 @@ def _snapshot_fields(pairs):
 _SNAPSHOT_DECODER = json.JSONDecoder(object_pairs_hook=_snapshot_fields)
 
 
-def _context(name):
-    if not isinstance(name, str):
-        raise ValueError("Expected a named context")
-    if not name.isascii():
-        name.encode("utf8")
-
-
 class OutcomeLearner(_Owner):
     """Predict the next choice from records in the same context.
 
@@ -228,10 +221,10 @@ class OutcomeLearner(_Owner):
     memory_limit = property(lambda self: self._limit)
     decay = property(lambda self: self._decay)
 
-    def _configure(self, choices, limit, decay):
+    def _configure(self, choices, limit, decay, *, legacy=False):
         if type(limit) is not int or not 1 <= limit <= maxsize or type(decay) is not bool:
             raise ValueError("Invalid memory limit or decay flag")
-        self._choices = _choices(choices)
+        self._choices = _choices(choices, legacy=legacy)
         self._limit = limit
         self._decay = decay
 
@@ -243,7 +236,9 @@ class OutcomeLearner(_Owner):
 
     def __setstate__(self, state):
         # Python pickles through 0.9.1 stored the configuration under public names
-        self._configure(state.pop("choices"), state.pop("memory_limit"), state.pop("decay"))
+        self._configure(
+            state.pop("choices"), state.pop("memory_limit"), state.pop("decay"), legacy=True
+        )
         self.__dict__.update(state)
 
     def _distribution(self, context, keys):
@@ -274,13 +269,18 @@ class OutcomeLearner(_Owner):
             mass[key] /= total
         return mass, state
 
+    def _context(self, context):
+        # Older snapshots can contain blank or null-bearing keys
+        if type(context) is not str or context not in self._contexts:
+            _name(context, shared=True)
+
     def _available(self, context, available):
-        _context(context)
+        self._context(context)
         if available is None:
             return self._choices
         _ordered(available)
         keys = tuple(available)
-        if not keys or any(not isinstance(key, str) for key in keys):
+        if not keys or any(type(key) is not str for key in keys):
             raise ValueError("Expected named available choices")
         return keys
 
@@ -322,8 +322,8 @@ class OutcomeLearner(_Owner):
         return self._token
 
     def _validate_record(self, choice, consequence, context):
-        _context(context)
-        if not isinstance(choice, str) or choice not in self._choices or self._token >= 2**53 - 1:
+        self._context(context)
+        if type(choice) is not str or choice not in self._choices or self._token >= 2**53 - 1:
             raise ValueError("Invalid choice, context or observation count")
         if consequence is not None:
             _check(consequence)
@@ -340,7 +340,7 @@ class OutcomeLearner(_Owner):
 
     def forget(self, context: str = "") -> bool:
         """Discard one context and its pending feedback. Return whether it existed."""
-        _context(context)
+        self._context(context)
         if self._contexts.pop(context, None) is None:
             return False
         if self._pending:
@@ -492,7 +492,10 @@ class OutcomeLearner(_Owner):
                 or not isinstance(pending, list)
             ):
                 raise ValueError("Invalid choices")
-            model = cls(choices, memory_limit=limit, decay=decay)
+            model = cls.__new__(cls)
+            model._configure(choices, limit, decay, legacy=True)
+            model._contexts = {}
+            model._pending = {}
             if (
                 version not in ("SO01", "SO02")
                 or type(token) is not int
@@ -505,7 +508,7 @@ class OutcomeLearner(_Owner):
             clocks = set()
             observations = 0
             for key, values in contexts:
-                _context(key)
+                _name(key, shared=True, legacy=True)
                 if len(values) != len(_Context.__slots__):
                     raise ValueError("Incomplete context")
                 state = _Context(**values)

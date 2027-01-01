@@ -1,6 +1,30 @@
 #include "checks.hpp"
 
 static void check_agent() {
+    const std::string key = std::string(128, 'a') + "\xf0\x9f\x8c\x8a";
+    Agent names({{key, 1}}, {}, OutcomeLearner({key, "other"}));
+    names.observe({key, {{key, 2}}});
+    names.learner()->record(key, {}, key);
+    const auto snapshot = names.save();
+    check(Agent::restore(snapshot).recall(key).front().values.front().second == 2);
+    for (const std::string &bad : std::vector<std::string>{" ", "\xc2\xa0", "\xe3\x80\x80",
+                                                          std::string("a\0b", 3)}) {
+        rejects([&] { OutcomeLearner({bad, key}); });
+        rejects([&] { names.learner()->record(key, {}, bad); });
+        rejects([&] { evaluate_actions({{bad, {}}}); });
+        rejects([&] { names.observe({bad}); });
+    }
+    for (auto bad : {"\xff", "\xed\xa0\x80", "\xf0\x80\x80\x80", "\xe2"}) {
+        rejects([&] { Agent({{bad, 1}}); });
+        rejects([&] { names.observe({key, {{bad, 1}}}); });
+        rejects([&] { names.learner()->record(key, {}, bad); });
+        rejects([&] { evaluate_actions({{bad, 0}}); });
+        OutcomeLearner opaque({key, bad}, SIZE_MAX);
+        opaque.record(bad, {}, bad);
+        check(OutcomeLearner::restore(opaque.save()).predict(bad).previous == bad);
+        rejects([&] { Agent({}, {}, opaque); });
+    }
+    check(names.save() == snapshot);
     Agent empty;
     check(empty.inspect().empty() && !empty.latest() && !empty.position() && !empty.learner());
     rejects([&] { empty.set("new", 1); });

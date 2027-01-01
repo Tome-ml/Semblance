@@ -1,4 +1,4 @@
-#include <semblance/semblance.hpp>
+#include "serialization.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -12,6 +12,12 @@ void require(bool valid) {
     if (!valid)
         throw std::invalid_argument("Invalid choice, consequence or observation");
 }
+bool learner_key(std::string_view key, bool portable) {
+    // Standalone SDK histories may use opaque byte keys
+    return serialization::valid_name(key) ||
+           (!portable && key.find('\0') == key.npos && !serialization::utf8(key));
+}
+
 struct Parameters {
     double retention;
     std::array<double, 13> weights;
@@ -39,11 +45,19 @@ double Forecast::entropy() const {
 }
 
 OutcomeLearner::OutcomeLearner(std::vector<std::string> options, size_t memory_limit, bool discount)
+    : OutcomeLearner(std::move(options), memory_limit, discount, false) {}
+
+OutcomeLearner::OutcomeLearner(std::vector<std::string> options, size_t memory_limit, bool discount,
+                               bool restoring)
     : choices(std::move(options)), limit(memory_limit), decay(discount) {
     std::set<std::string_view> seen;
     require(limit && choices.size() >= 2);
     for (const auto &key : choices)
-        require(!key.empty() && seen.emplace(key).second);
+        require((restoring ? !key.empty() : learner_key(key, portable)) && seen.emplace(key).second);
+}
+
+void OutcomeLearner::validate_context(const std::string &key) const {
+    require(key.empty() || learner_key(key, portable) || contexts.contains(key));
 }
 
 void OutcomeLearner::Trace::update(double value, double retention) {
@@ -73,6 +87,7 @@ double OutcomeLearner::max_support(uint64_t count) const {
 
 Forecast OutcomeLearner::predict(const std::string &context,
                                  const std::vector<std::string> &available) const {
+    validate_context(context);
     return forecast(context, available, true);
 }
 
@@ -151,6 +166,7 @@ Forecast OutcomeLearner::forecast(const std::string &context,
 
 uint64_t OutcomeLearner::record(const std::string &choice, std::optional<double> value,
                                 const std::string &context) {
+    validate_context(context);
     validate_record(choice, value);
     commit(choice, value, context);
     if (!value) {
@@ -193,6 +209,7 @@ void OutcomeLearner::commit(const std::string &choice, std::optional<double> val
 }
 
 bool OutcomeLearner::forget(const std::string &context) {
+    validate_context(context);
     auto it = contexts.find(context);
     if (it == contexts.end())
         return false;

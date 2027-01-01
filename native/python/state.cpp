@@ -24,36 +24,9 @@ nb::tuple StateAccess::outcomes(const OutcomeLearner &model) {
     }
     return nb::make_tuple(model.snapshot_revision(), model.token, contexts, model.pending);
 }
-OutcomeLearner StateAccess::learner(nb::handle o) {
-    if (nb::isinstance<nb::bytes>(o)) {
-        const auto data = nb::borrow<nb::bytes>(o);
-        auto model = OutcomeLearner::restore({data.c_str(), data.size()});
-        model.validate_portable();
-        return model;
-    }
-    OutcomeLearner model(field<std::vector<std::string>>(o, "choices"),
-                         field<size_t>(o, "memory_limit"), field<bool>(o, "decay"));
-    model.token = field<uint64_t>(o, "_token");
-    model.pending = field<decltype(model.pending)>(o, "_pending");
-    for (auto [name, state] : field<nb::dict>(o, "_contexts")) {
-        auto &s = model.contexts[nb::cast<std::string>(name)];
-        s.previous = text(state, "previous");
-        s.feedback = optional(state, "feedback");
-        s.token = field<uint64_t>(state, "token");
-        s.n = field<uint64_t>(state, "n");
-        s.repeats = field<uint64_t>(state, "repeats");
-        s.run = field<uint64_t>(state, "run");
-        for (auto [key, t] : field<nb::dict>(state, "traces"))
-            s.traces[nb::cast<std::string>(key)] = {
-                field<uint64_t>(t, "count"),
-                field<uint64_t>(t, "when"),
-                field<std::map<std::string, uint64_t>>(t, "transitions"),
-                real(t, "support"),
-                real(t, "gain"),
-                real(t, "losses"),
-                real(t, "harm"),
-                optional(t, "latest")};
-    }
+OutcomeLearner StateAccess::learner(nb::bytes data) {
+    auto model = OutcomeLearner::restore({data.c_str(), data.size()});
+    model.validate_portable();
     return model;
 }
 nb::tuple StateAccess::adaptation(const Character &c) {

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from sys import maxsize
 from types import MappingProxyType
 
-from ._snapshot import _check, _checksum, _identifier, _number, _Reader, _Writer
+from ._snapshot import _check, _checksum, _name, _number, _ordered, _Reader, _Writer
 from .learning.outcomes import OutcomeLearner
 
 type NamedValues = Mapping[str, float] | Iterable[tuple[str, float]]
@@ -13,11 +13,11 @@ type Bounds = Mapping[str, tuple[float, float]]
 
 def _values(values):
     items = values.items() if isinstance(values, Mapping) else values
-    if isinstance(items, (str, bytes)):
+    if isinstance(items, (str, bytes, bytearray, memoryview)):
         raise TypeError("Supply a mapping or name and value pairs")
     result = {}
     for name, value in items:
-        _identifier(name)
+        _name(name)
         if name in result:
             raise ValueError("Duplicate name")
         result[name] = _number(value)
@@ -29,8 +29,10 @@ def _bounds(bounds):
     if bounds is not None:
         if not isinstance(bounds, Mapping):
             raise TypeError("Supply a mapping of names to inclusive bounds")
-        for name, (low, high) in bounds.items():
-            _identifier(name)
+        for name, interval in bounds.items():
+            _ordered(interval)
+            low, high = interval
+            _name(name)
             result[name] = _number(low), _number(high)
     return result
 
@@ -50,7 +52,7 @@ class Observation:
     position: float | None
 
     def __init__(self, label: str, values: NamedValues = (), position: float | None = None):
-        _identifier(label)
+        _name(label)
         ordered = dict(sorted(_values(values).items()))
         object.__setattr__(self, "label", label)
         object.__setattr__(self, "values", MappingProxyType(ordered))
@@ -119,12 +121,12 @@ class Agent:
         """Return retained observations in arrival order, optionally filtered by label."""
         if label is None:
             return tuple(self._events)
-        _identifier(label)
+        _name(label)
         return tuple(event for event in self._events if event.label == label)
 
     def forget(self, label: str) -> int:
         """Remove matching observations without rewinding position or changing learning."""
-        _identifier(label)
+        _name(label)
         count = len(self._events)
         self._events = deque(
             (e for e in self._events if e.label != label), maxlen=self.memory_limit
@@ -136,7 +138,7 @@ class Agent:
         return self._state.copy()
 
     def get(self, name: str) -> float:
-        _identifier(name)
+        _name(name)
         if name not in self._state:
             raise ValueError("Unknown state dimension")
         return self._state[name]

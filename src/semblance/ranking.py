@@ -2,16 +2,10 @@ from collections.abc import Iterable, Mapping
 from typing import NamedTuple
 
 from . import OutcomeLearner, backend
-from ._snapshot import _number, _ordered
-from .learning.outcomes import _context
+from ._snapshot import _name, _number, _ordered
 
 if backend == "native":
     import _semblance_native as _core
-
-
-def _action_name(name):
-    if type(name) is not str or not name.strip(" \t\n\r\v\f") or "\0" in name:
-        raise ValueError("Expected a nonblank action name without null characters")
 
 
 def _ranked(scores):
@@ -50,7 +44,7 @@ def evaluate_actions(
     """
     if learner is not None and not isinstance(learner, OutcomeLearner):
         raise TypeError("Expected an OutcomeLearner")
-    _context(context)
+    _name(context, shared=True)
     influence = _number(influence)
     if influence and learner is None:
         raise ValueError("Nonzero influence requires an OutcomeLearner")
@@ -61,7 +55,7 @@ def evaluate_actions(
         items = utilities
     actions = {}
     for name, utility in items:
-        _action_name(name)
+        _name(name)
         if name in actions:
             raise ValueError("Duplicate action name")
         actions[name] = None if utility is None else _number(utility)

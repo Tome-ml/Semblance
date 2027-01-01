@@ -111,7 +111,7 @@ OutcomeLearner OutcomeLearner::restore(std::string_view data) {
     std::vector<std::string> choices;
     for (auto n = in.number(in.data.size() / 8); n; --n)
         in(choices.emplace_back());
-    OutcomeLearner model(std::move(choices), limit, decay);
+    OutcomeLearner model(std::move(choices), limit, decay, true);
     model.token = token;
     std::map<uint64_t, uint64_t> clocks;
     std::vector<uint64_t> visits;
@@ -240,7 +240,6 @@ Agent Agent::restore(std::string_view data) {
         auto &[name, value] = initial.emplace_back();
         bool bounded;
         in(name, value, bounded);
-        check(identifier(name));
         if (bounded) {
             auto &range = bounds[name];
             in(range.first, range.second);
@@ -282,6 +281,7 @@ Agent Agent::restore(std::string_view data) {
     if (learning) {
         agent.model = OutcomeLearner::restore(in.data);
         agent.model->validate_portable();
+        agent.model->portable = true;
     } else
         check(in.data.empty());
     return agent;

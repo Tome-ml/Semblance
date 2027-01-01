@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from . import Action, ActionEvaluation, Character, Decision, OutcomeLearner, backend
-from ._snapshot import _ordered
+from ._snapshot import _name, _ordered
 
 if backend == "native":
     from ._native import _core
@@ -27,9 +27,9 @@ class ActionRequest(NamedTuple):
             raise TypeError("Supply a tuple of actions in tie-breaking order")
         if self.learner is not None and not isinstance(self.learner, OutcomeLearner):
             raise TypeError("Expected an OutcomeLearner")
+        _name(self.context, shared=True)
         if (
             type(self.explain) is not bool
-            or not isinstance(self.context, str)
             or type(self.influence) not in (float, int)
             or not 0 <= self.influence <= 1
             or (self.other_id is not None and type(self.other_id) is not str)

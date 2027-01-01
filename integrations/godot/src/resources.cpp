@@ -9,6 +9,9 @@ std::string text(const Variant &v, const char *key, bool allow_empty) {
     const String value = v;
     if (!allow_empty && value.strip_edges().is_empty())
         throw std::invalid_argument(std::string(key) + " cannot be blank");
+    for (char32_t c : std::u32string_view(value.ptr(), value.length()))
+        if (!c || (c >= 0xd800 && c <= 0xdfff) || c > 0x10ffff)
+            throw std::invalid_argument(std::string(key) + " must be Unicode text without nulls");
     auto bytes = value.utf8();
     return {bytes.get_data(), static_cast<size_t>(bytes.length())};
 }
@@ -191,7 +194,7 @@ Variant SemblanceAction::get_field(int index) const {
 
 sim::Action SemblanceAction::action() const {
     auto n = [&](const char *key) { return number(fields[key], key); };
-    sim::Action a{text(fields["name"], "action name"),
+    sim::Action a{text(fields["name"], "action name", true),
                   n("bias"),
                   n("self_preservation"),
                   n("cooperation"),

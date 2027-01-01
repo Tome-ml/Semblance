@@ -53,7 +53,7 @@ sim::NamedValues named_values(const Variant &values) {
     sim::NamedValues result;
     result.reserve(data.size());
     for (const Variant &key : data.keys())
-        result.emplace_back(text(key, "name"), number(data[key], "value"));
+        result.emplace_back(text(key, "name", true), number(data[key], "value"));
     return result;
 }
 
@@ -65,7 +65,7 @@ sim::Agent::Bounds bounds(const Variant &limits) {
         if (range.size() != 2)
             throw std::invalid_argument("Supply [minimum, maximum] for each bound");
         if (!result
-                 .try_emplace(text(key, "name"), number(range[0], "minimum"),
+                 .try_emplace(text(key, "name", true), number(range[0], "minimum"),
                               number(range[1], "maximum"))
                  .second)
             throw std::invalid_argument("Duplicate bound");
@@ -311,19 +311,19 @@ Dictionary SemblanceAgent::inspect() {
 }
 
 Variant SemblanceAgent::get_value(const Variant &name) {
-    return checked(error, "get_value", [&] { return Variant(agent().get(text(name, "name"))); });
+    return checked(error, "get_value", [&] { return Variant(agent().get(text(name, "name", true))); });
 }
 
 bool SemblanceAgent::set_value(const Variant &name, const Variant &value) {
     return checked(error, "set_value", [&] {
-        agent().set(text(name, "name"), number(value, "value"));
+        agent().set(text(name, "name", true), number(value, "value"));
         return true;
     });
 }
 
 bool SemblanceAgent::increment(const Variant &name, const Variant &delta) {
     return checked(error, "increment", [&] {
-        agent().increment(text(name, "name"), number(delta, "delta"));
+        agent().increment(text(name, "name", true), number(delta, "delta"));
         return true;
     });
 }
@@ -338,7 +338,7 @@ bool SemblanceAgent::update(const Variant &assignments, const Variant &increment
 bool SemblanceAgent::observe(const Variant &label, const Variant &values, const Variant &position) {
     return checked(error, "observe", [&] {
         agent().observe(
-            {text(label, "label"), named_values(values), optional(position, "position")});
+            {text(label, "label", true), named_values(values), optional(position, "position")});
         return true;
     });
 }
@@ -365,7 +365,7 @@ Array SemblanceAgent::recall(const Variant &label) {
     return checked(error, "recall", [&] {
         std::optional<std::string> key;
         if (label.get_type() != Variant::NIL)
-            key = text(label, "label");
+            key = text(label, "label", true);
         Array result;
         for (const auto &event : agent().recall(key))
             result.append(observation(event));
@@ -374,7 +374,7 @@ Array SemblanceAgent::recall(const Variant &label) {
 }
 
 int64_t SemblanceAgent::forget(const Variant &label) {
-    return checked(error, "forget", [&] { return agent().forget(text(label, "label")); });
+    return checked(error, "forget", [&] { return agent().forget(text(label, "label", true)); });
 }
 
 PackedByteArray SemblanceAgent::save() {

@@ -63,7 +63,7 @@ namespace semblance {
 struct StateAccess {
     static nb::tuple configuration(const OutcomeLearner &model);
     static nb::tuple outcomes(const OutcomeLearner &model);
-    static OutcomeLearner learner(nb::handle o);
+    static OutcomeLearner learner(nb::bytes data);
     static nb::tuple adaptation(const Character &c);
     static void import_adaptation(Character &c, nb::handle a);
     static void import_social(Character &c, nb::handle source);

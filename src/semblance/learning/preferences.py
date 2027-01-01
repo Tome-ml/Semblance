@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 
-from .._snapshot import _ordered
+from .._snapshot import _name, _ordered
 
 
 @dataclass(frozen=True)
@@ -22,22 +22,19 @@ class Preference:
         return (p * (1 - p) / (self.evidence + (len(self.probabilities) + 1))) ** 0.5
 
 
-def _choices(choices):
+def _choices(choices, *, legacy=False):
     _ordered(choices)
     choices = tuple(choices)
     for name in choices:
-        if not isinstance(name, str) or not name:
-            raise ValueError("Expected nonempty choice names")
-        if not name.isascii():
-            name.encode("utf8")
+        _name(name, legacy=legacy)
     if len(choices) < 2 or len(set(choices)) != len(choices):
         raise ValueError("Provide at least two distinct choices")
     return choices
 
 
 def _key(agent, context):
-    if not isinstance(agent, str) or not isinstance(context, str):
-        raise ValueError("Use string keys for the agent and context")
+    _name(agent, shared=True)
+    _name(context, shared=True)
     return agent, context
 
 
@@ -70,7 +67,7 @@ class PreferenceLearner:
 
     def observe(self, agent: str, context: str, choice: str) -> Preference:
         """Count the choice and return the prediction made before the update."""
-        if choice not in self.choices:
+        if type(choice) is not str or choice not in self.choices:
             raise ValueError("Unknown choice")
         prediction = self.predict(agent, context)
         if prediction.observations >= 2**53 - 1:

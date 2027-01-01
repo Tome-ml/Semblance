@@ -266,6 +266,7 @@ Decision Character::respond_choice(const Experience &event, OutcomeLearner &lear
         require(std::ranges::find(learner.choices, event.label) != learner.choices.end());
         return respond(event);
     }
+    learner.validate_context(event.location);
     learner.validate_record(event.label, event.consequence);
     const auto forecast = learner.forecast(event.location, learner.choices, false);
     const double prior = forecast.probabilities.at(event.label);

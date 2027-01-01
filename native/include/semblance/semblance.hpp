@@ -259,6 +259,7 @@ class OutcomeLearner {
     std::vector<std::string> choices;
     size_t limit;
     bool decay;
+    bool portable = false;
     uint64_t token = 0;
     std::map<std::string, Context> contexts;
     std::map<uint64_t, std::pair<std::string, std::string>> pending;
@@ -266,7 +267,9 @@ class OutcomeLearner {
     friend Ranking evaluate_actions(const Utilities &, const OutcomeLearner *, const std::string &,
                                     double);
     double max_support(uint64_t count) const;
+    OutcomeLearner(std::vector<std::string>, size_t, bool decay, bool restoring);
     void validate_portable() const;
+    void validate_context(const std::string &) const;
     std::string_view snapshot_revision() const;
     Forecast forecast(const std::string &context, const std::vector<std::string> &available,
                       bool details) const;
