@@ -108,16 +108,17 @@ Forecast OutcomeLearner::forecast(const std::string &context,
         result.feedback = state->feedback;
     }
     double peak = -std::numeric_limits<double>::infinity();
+    const bool uniform = !state || available.size() == 1;
     bool unseen = false;
     for (const auto &key : available) {
-        double score = 0;
+        double score = uniform ? 1. / available.size() : 0.;
         const Trace *t = nullptr;
         if (state) {
             auto trace = state->traces.find(key);
             if (trace != state->traces.end())
                 t = &trace->second;
         }
-        if (t) {
+        if (t && !uniform) {
             auto transition = row->find(key);
             const bool repeat = key == state->previous;
             double value = repeat ? state->feedback.value_or(0) : 0;
@@ -158,6 +159,8 @@ Forecast OutcomeLearner::forecast(const std::string &context,
                 break;
         require(matched == available.size());
     }
+    if (uniform)
+        return result;
     double total = 0;
     for (auto &[_, v] : result.probabilities) {
         v = std::exp(v - peak);

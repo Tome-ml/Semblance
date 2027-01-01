@@ -450,7 +450,8 @@ class Character:
                 raise ValueError("Invalid choice")
             return self.respond(event)
         learner._validate_record(event.label, event.consequence, event.location)
-        prior = learner.predict(event.location).probabilities[event.label]
+        probabilities, _ = learner._distribution(event.location, learner.choices)
+        prior = probabilities[event.label]
         decision = self.respond(event)
         learner._commit(event.label, event.consequence, event.location)
         return replace(

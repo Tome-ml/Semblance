@@ -51,9 +51,10 @@ class _Trace:
 
     def history(self):
         last = self.latest or 0.0
+        denominator = 1 + self.support
         return (
-            self.gain / (1 + self.support),
-            self.losses / (1 + self.support),
+            self.gain / denominator,
+            self.losses / denominator,
             self.harm / (1 + self.losses),
             last if last > 0 else 0.0,
             -last if last < 0 else 0.0,
@@ -105,8 +106,7 @@ class _Context:
             log1p(self.traces[self.previous].transitions.get(choice, 0)),
             value if value > 0 else 0.0,
             -value if value < 0 else 0.0,
-            *trace.history(),
-        )
+        ) + trace.history()
 
     def record(self, choice, value, token, retention):
         if self.previous is not None:
@@ -373,9 +373,10 @@ class OutcomeLearner(_Owner):
     def resolve(self, token: int, consequence: float) -> None:
         """Apply a consequence in [-1, 1] once, before the token or its context expires."""
         _check(consequence)
-        if type(token) is not int or token not in self._pending:
+        pending = self._pending.pop(token, None) if type(token) is int else None
+        if pending is None:
             raise ValueError("Unknown, expired or already resolved feedback token")
-        context, choice = self._pending.pop(token)
+        context, choice = pending
         state = self._contexts[context]
         if token == state.token:
             state.feedback = consequence

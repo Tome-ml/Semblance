@@ -29,6 +29,16 @@ class HostUtilities(unittest.TestCase):
         self.assertEqual(evaluate_actions({"x": None}), (None, (), ("x",)))
         self.assertEqual(evaluate_actions([("free", 0), ("cost", -20)]).best, "free")
 
+    def test_ties_after_learning_follow_the_host_order(self):
+        model = OutcomeLearner(tuple("abc"))
+        token = model.record("c")
+        options = [("c", None), ("b", -2), ("a", -2)]
+        result = evaluate_actions(iter(options), learner=model, influence=-1)
+        self.assertEqual(result.best, "b")
+        self.assertEqual([row.name for row in result.ranked], ["b", "a"])
+        self.assertEqual([row.score for row in result.scores], [-2.5, -2.5])
+        self.assertEqual(model.pending_feedback(), ((token, "", "c"),))
+
     def test_prediction_is_optional_and_separate_from_utility(self):
         model = OutcomeLearner(["short", "long", "custom"])
         for _ in range(12):

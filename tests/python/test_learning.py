@@ -236,6 +236,18 @@ class OutcomeLearning(unittest.TestCase):
         self.assertEqual(m.predict("port").feedback, 0)
         self.assertEqual(m.predict("gate").evidence["a"], 1)
 
+    def test_single_available_choice_keeps_evidence_and_feedback(self):
+        model = OutcomeLearner(tuple("ab"), decay=True)
+        model.record("b", -0.5)
+        token = model.record("b")
+        model.resolve(token, 1)
+        forecast = model.predict(available=["b"])
+        self.assertEqual(forecast.probabilities, {"b": 1.0})
+        self.assertEqual(forecast.evidence, {"b": 1.0})
+        self.assertEqual(forecast.expected, {"b": -0.25})
+        self.assertEqual(forecast.feedback, 1)
+        self.assertRaises(ValueError, model.predict, available=["unknown"])
+
     def test_rejected_operations_preserve_both_states(self):
         m = OutcomeLearner(tuple("ab"), memory_limit=1)
         expired = m.record("a")

@@ -63,19 +63,22 @@ def evaluate_actions(
         model = learner._core if learner is not None else None
         return _core.evaluate_actions(list(actions.items()), model, context, influence)
 
-    available = [name for name, value in actions.items() if value is not None]
-    probabilities = {}
-    if learner is not None and available:
-        probabilities, _ = learner._distribution(context, available)
+    probabilities = None
+    if learner is not None:
+        available = [name for name, value in actions.items() if value is not None]
+        if available:
+            probabilities, _ = learner._distribution(context, available)
+    best = best_score = None
     scores = []
     excluded = []
     for name, utility in actions.items():
         if utility is None:
             excluded.append(name)
             continue
-        probability = probabilities.get(name)
+        probability = probabilities[name] if probabilities else None
         learned = influence * probability if probability is not None else 0.0
         score = _number(utility + learned)
+        if best_score is None or score > best_score:
+            best, best_score = name, score
         scores.append(UtilityScore(name, score, utility, learned, probability))
-    best = max(scores, key=lambda entry: entry.score, default=None)
-    return Ranking(best.name if best else None, tuple(scores), tuple(excluded))
+    return Ranking(best, tuple(scores), tuple(excluded))
